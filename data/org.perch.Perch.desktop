@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Perch
+GenericName=Camera Viewer
+Comment=Watch cameras and events from a Frigate NVR
+Exec=perch
+Icon=camera-web
+Categories=Qt;KDE;AudioVideo;Video;
+Terminal=false
