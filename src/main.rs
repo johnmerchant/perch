@@ -1,21 +1,15 @@
 mod client_object;
-mod frigate;
-mod qml_auth;
-
-use cxx_qt_lib::{QGuiApplication, QQmlApplicationEngine, QString, QUrl};
+mod events;
+mod instance;
+mod native;
+mod proxy;
+mod session;
 
 fn main() {
-    let mut app = QGuiApplication::new();
-    if let Some(mut app) = app.as_mut() {
-        app.as_mut().set_application_name(&QString::from("perch"));
-        app.as_mut().set_organization_name(&QString::from("perch"));
+    // ureq and tungstenite share rustls; pick its crypto once for both.
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    if !instance::claim() {
+        return; // the running copy shows its window instead
     }
-    let mut engine = QQmlApplicationEngine::new();
-    if let Some(mut engine) = engine.as_mut() {
-        qml_auth::install_auth_factory(engine.as_mut());
-        engine.load(&QUrl::from("qrc:/qt/qml/org/perch/qml/Main.qml"));
-    }
-    if let Some(app) = app.as_mut() {
-        app.exec();
-    }
+    std::process::exit(native::run_app());
 }

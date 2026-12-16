@@ -2,79 +2,95 @@ import QtQuick
 import QtQuick.Controls as Controls
 import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
+import org.kde.kirigamiaddons.formcard as FormCard
+import org.perch
 
-Kirigami.Page {
+FormCard.FormCardPage {
     id: page
-    required property var client
-    title: "Connect"
+    title: qsTr("Connect")
 
     function submit() {
-        page.client.serverUrl = address.text
-        page.client.username = user.text
+        App.client.serverUrl = address.text.trim()
+        App.client.username = user.text.trim()
         if (password.text !== "")
-            page.client.login(password.text, remember.checked)
+            App.client.login(password.text, remember.checked)
         else
-            page.client.connectToServer()
+            App.client.connectToServer()
     }
 
-    ColumnLayout {
-        anchors.centerIn: parent
-        width: Math.min(parent.width, Kirigami.Units.gridUnit * 24)
-        spacing: Kirigami.Units.largeSpacing
+    Kirigami.Icon {
+        Layout.alignment: Qt.AlignHCenter
+        Layout.topMargin: Kirigami.Units.gridUnit * 2
+        source: "qrc:/qt/qml/org/perch/data/icons/hicolor/scalable/apps/org.perch.Perch.svg"
+        implicitWidth: Kirigami.Units.iconSizes.enormous
+        implicitHeight: implicitWidth
+    }
+    Kirigami.Heading {
+        Layout.alignment: Qt.AlignHCenter
+        Layout.topMargin: Kirigami.Units.largeSpacing
+        text: qsTr("Welcome to Perch")
+    }
+    Controls.Label {
+        Layout.alignment: Qt.AlignHCenter
+        Layout.maximumWidth: Kirigami.Units.gridUnit * 24
+        horizontalAlignment: Text.AlignHCenter
+        wrapMode: Text.WordWrap
+        text: qsTr("Connect to your Frigate server to watch your cameras and get its alerts on this desktop.")
+        opacity: 0.8
+    }
 
-        Kirigami.Heading {
-            text: "Connect to Frigate"
-            Layout.alignment: Qt.AlignHCenter
+    FormCard.FormCard {
+        Layout.topMargin: Kirigami.Units.gridUnit
+        FormCard.FormTextFieldDelegate {
+            id: address
+            label: qsTr("Server")
+            placeholderText: "https://frigate.example"
+            text: App.client.serverUrl
+            onAccepted: user.forceActiveFocus()
         }
-
-        Kirigami.FormLayout {
-            Layout.fillWidth: true
-
-            Controls.TextField {
-                id: address
-                Kirigami.FormData.label: "Server:"
-                placeholderText: "https://frigate.example"
-                text: page.client.serverUrl
-                onAccepted: page.submit()
-            }
-            Controls.TextField {
-                id: user
-                Kirigami.FormData.label: "Username:"
-                text: page.client.username
-                onAccepted: password.forceActiveFocus()
-            }
-            Kirigami.PasswordField {
-                id: password
-                Kirigami.FormData.label: "Password:"
-                placeholderText: page.client.needsLogin ? "" : "Not needed on port 5000"
-                onAccepted: page.submit()
-            }
-            Controls.CheckBox {
-                id: remember
-                text: "Remember password in KWallet"
-                checked: true
-            }
+        FormCard.FormDelegateSeparator {}
+        FormCard.FormTextFieldDelegate {
+            id: user
+            label: qsTr("Username")
+            text: App.client.username
+            onAccepted: password.forceActiveFocus()
         }
-
-        Controls.Button {
-            Layout.alignment: Qt.AlignHCenter
-            text: page.client.busy ? "Connecting…" : "Connect"
-            enabled: !page.client.busy
+        FormCard.FormDelegateSeparator {}
+        FormCard.FormPasswordFieldDelegate {
+            id: password
+            label: qsTr("Password")
+            placeholderText: App.client.needsLogin ? "" : qsTr("Not needed on port 5000")
+            onAccepted: page.submit()
+        }
+        FormCard.FormDelegateSeparator {}
+        FormCard.FormCheckDelegate {
+            id: remember
+            text: qsTr("Remember the password in KWallet")
+            checked: true
+        }
+        FormCard.FormDelegateSeparator {}
+        FormCard.FormButtonDelegate {
+            text: App.client.busy ? qsTr("Connecting…") : qsTr("Connect")
+            icon.name: "network-connect"
+            enabled: !App.client.busy && address.text.trim() !== ""
             onClicked: page.submit()
         }
+    }
 
-        Kirigami.InlineMessage {
-            Layout.fillWidth: true
-            type: Kirigami.MessageType.Error
-            text: page.client.error
-            visible: text !== ""
-        }
+    Kirigami.InlineMessage {
+        Layout.fillWidth: true
+        Layout.maximumWidth: Kirigami.Units.gridUnit * 30
+        Layout.alignment: Qt.AlignHCenter
+        Layout.margins: Kirigami.Units.largeSpacing
+        type: Kirigami.MessageType.Error
+        text: App.client.error
+        visible: text !== ""
     }
 
     Connections {
-        target: page.client
+        target: App.client
         function onNeedsLoginChanged() {
-            if (page.client.needsLogin)
+            if (App.client.needsLogin)
                 (user.text === "" ? user : password).forceActiveFocus()
         }
     }

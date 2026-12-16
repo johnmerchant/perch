@@ -1,14 +1,14 @@
-//! The `FrigateClient` QML element: connection, login, camera list, events
-//! and clips. Network calls run on a background thread; results are queued
-//! back to the Qt thread.
+//! `FrigateClient`, the one QML element that talks to Frigate: connecting
+//! and logging in, a generic authenticated `request`, downloads, URLs the
+//! media player can open, and the event socket's messages as a signal.
+//! Network calls run on background threads; results are queued back to the
+//! Qt thread.
 
 #[cxx_qt::bridge]
 pub mod qobject {
     unsafe extern "C++" {
         include!("cxx-qt-lib/qstring.h");
         type QString = cxx_qt_lib::QString;
-        include!("cxx-qt-lib/qstringlist.h");
-        type QStringList = cxx_qt_lib::QStringList;
         include!("cxx-qt-lib/qurl.h");
         type QUrl = cxx_qt_lib::QUrl;
     }
@@ -24,11 +24,10 @@ pub mod qobject {
         #[qproperty(bool, connected)]
         /// Frigate asked for a login and no saved password worked.
         #[qproperty(bool, needs_login, cxx_name = "needsLogin")]
-        #[qproperty(QStringList, cameras)]
-        #[qproperty(QString, events_json, cxx_name = "eventsJson")]
-        /// A downloaded clip, ready to play; set by `fetchClip`.
-        #[qproperty(QUrl, clip_file, cxx_name = "clipFile")]
-        #[qproperty(bool, clip_busy, cxx_name = "clipBusy")]
+        /// The event socket is open.
+        #[qproperty(bool, online)]
+        /// Frigate's `/api/config`, as JSON.
+        #[qproperty(QString, config_json, cxx_name = "configJson")]
         type FrigateClient = super::FrigateClientRust;
 
         /// Connect to `serverUrl`, logging in with the password saved for
@@ -42,35 +41,93 @@ pub mod qobject {
         #[qinvokable]
         fn login(self: Pin<&mut Self>, password: &QString, remember: bool);
 
-        /// Fetch recent events into `eventsJson`; an empty camera means all.
+        /// Disconnect; `forget` also deletes the saved password.
         #[qinvokable]
-        #[cxx_name = "refreshEvents"]
-        fn refresh_events(self: Pin<&mut Self>, camera: &QString);
+        fn logout(self: Pin<&mut Self>, forget: bool);
 
-        /// Download an event's clip; `clipFile` changes when it is ready.
+        /// Send `method` to `path` (with its query) on Frigate, with an
+        /// optional JSON body. Answers with `replied(id, status, body)`;
+        /// status 0 means the request never got an answer.
         #[qinvokable]
-        #[cxx_name = "fetchClip"]
-        fn fetch_clip(self: Pin<&mut Self>, id: &QString);
+        fn request(self: Pin<&mut Self>, method: &QString, path: &QString, body: &QString) -> i32;
+
+        /// Save `path` to the local file `dest`, or to the cache when it is
+        /// empty. Answers with `downloaded(id, ok, fileUrl or error)`.
+        #[qinvokable]
+        fn download(self: Pin<&mut Self>, path: &QString, dest: &QString) -> i32;
+
+        /// Publish to Frigate's event socket (e.g. `onConnect`).
+        #[qinvokable]
+        fn publish(self: Pin<&mut Self>, topic: &QString, payload: &QString);
+
+        /// A URL for QML images: straight to Frigate (the QML network access
+        /// manager adds the token).
+        #[qinvokable]
+        #[cxx_name = "apiUrl"]
+        fn api_url(&self, path: &QString) -> QUrl;
+
+        /// A URL the media player can open for a Frigate path, through the
+        /// loopback proxy.
+        #[qinvokable]
+        #[cxx_name = "mediaUrl"]
+        fn media_url(&self, path: &QString) -> QUrl;
+
+        /// A go2rtc stream's live video, as an endless MP4 through the proxy.
+        #[qinvokable]
+        #[cxx_name = "liveUrl"]
+        fn live_url(&self, stream: &QString) -> QUrl;
+
+        /// An environment variable, for test hooks.
+        #[qinvokable]
+        fn env(&self, name: &QString) -> QString;
+
+        /// Started by the session at login (`--background`): stay in the tray.
+        #[qinvokable]
+        #[cxx_name = "startedInBackground"]
+        fn started_in_background(&self) -> bool;
+
+        /// Whether perch starts when the user logs in.
+        #[qinvokable]
+        fn autostart(&self) -> bool;
 
         #[qinvokable]
-        #[cxx_name = "snapshotUrl"]
-        fn snapshot_url(&self, camera: &QString, height: i32) -> QUrl;
+        #[cxx_name = "setAutostart"]
+        fn set_autostart(&self, enabled: bool) -> bool;
 
+        /// Hand a Wayland activation token (from a notification or another
+        /// launch) to Qt, so the next window activation is allowed.
         #[qinvokable]
-        #[cxx_name = "eventThumbnailUrl"]
-        fn event_thumbnail_url(&self, id: &QString) -> QUrl;
+        #[cxx_name = "setActivationToken"]
+        fn set_activation_token(&self, token: &QString);
+
+        #[qsignal]
+        fn replied(self: Pin<&mut Self>, id: i32, status: i32, body: QString);
+
+        #[qsignal]
+        fn downloaded(self: Pin<&mut Self>, id: i32, ok: bool, result: QString);
+
+        /// A message from Frigate's event socket.
+        #[qsignal]
+        #[cxx_name = "eventReceived"]
+        fn event_received(self: Pin<&mut Self>, topic: QString, payload: QString);
+
+        /// Another copy of the app was started: show the window.
+        #[qsignal]
+        #[cxx_name = "activationRequested"]
+        fn activation_requested(self: Pin<&mut Self>, token: QString);
     }
 
     impl cxx_qt::Threading for FrigateClient {}
+    impl cxx_qt::Initialize for FrigateClient {}
 }
 
-use crate::{frigate, qml_auth};
+use crate::{events, instance, proxy, session};
 use core::pin::Pin;
 use cxx_qt::{CxxQtType, Threading};
-use cxx_qt_lib::{QString, QStringList, QUrl};
+use cxx_qt_lib::{QString, QUrl};
+use session::Session;
 use std::path::PathBuf;
-
-const KEYRING_SERVICE: &str = "perch";
+use std::sync::Arc;
 
 #[derive(Default)]
 pub struct FrigateClientRust {
@@ -81,172 +138,179 @@ pub struct FrigateClientRust {
     busy: bool,
     connected: bool,
     needs_login: bool,
-    cameras: QStringList,
-    events_json: QString,
-    clip_file: QUrl,
-    clip_busy: bool,
-    /// The session token from the last login, if any.
-    token: Option<String>,
+    online: bool,
+    config_json: QString,
     /// Bumped by each connection attempt, so a slower, older one that
-    /// finishes later cannot undo a newer one (a login racing the startup
-    /// reconnect).
+    /// finishes later cannot undo a newer one.
     attempt: u64,
+    next_id: i32,
+    outbox: Option<events::Outbox>,
 }
 
-/// What a connection attempt came to.
 enum Outcome {
     Connected {
+        session: Arc<Session>,
         version: String,
-        cameras: Vec<String>,
-        token: Option<String>,
+        config: String,
     },
     NeedsLogin(Option<String>),
     Failed(String),
 }
 
-fn keyring_entry(base: &str, user: &str) -> Option<keyring::Entry> {
-    keyring::Entry::new(
-        KEYRING_SERVICE,
-        &format!("{user}@{}", frigate::origin(base)),
-    )
-    .ok()
-}
-
-/// Connect with `token`; on a 401, log in with `password` (or the saved one).
-fn connect(base: &str, token: Option<String>, user: &str, password: Option<String>) -> Outcome {
-    let mut client = frigate::Client::new(base).with_token(token);
-    let mut tried_login = false;
-    if let Some(pw) = &password {
-        if let Err(e) = client.login(user, pw) {
-            return login_failed(&e);
-        }
-        tried_login = true;
-    }
-    loop {
-        let result: Result<_, frigate::BoxError> = (|| Ok((client.version()?, client.config()?)))();
-        match result {
-            Ok((version, config)) => {
-                let cameras = config
-                    .cameras
-                    .into_iter()
-                    .filter(|(_, c)| c.enabled)
-                    .map(|(name, _)| name)
-                    .collect();
-                return Outcome::Connected {
-                    version,
-                    cameras,
-                    token: client.token().map(str::to_owned),
-                };
+fn connect(base: &str, user: &str, password: Option<&str>) -> Outcome {
+    let s = Session::new(base, user);
+    if let Some(pw) = password {
+        match s.login(pw) {
+            Ok(()) => {}
+            Err(e) if e.is::<session::Unauthorized>() => {
+                return Outcome::NeedsLogin(Some("Wrong username or password.".into()))
             }
-            Err(e) if frigate::is_unauthorized(&e) && !tried_login => {
-                tried_login = true;
-                let saved = (!user.is_empty())
-                    .then(|| keyring_entry(base, user)?.get_password().ok())
-                    .flatten();
-                let Some(pw) = saved else {
-                    return Outcome::NeedsLogin(None);
-                };
-                if let Err(e) = client.login(user, &pw) {
-                    return login_failed(&e);
-                }
-            }
-            Err(e) if frigate::is_unauthorized(&e) => {
-                return Outcome::NeedsLogin(Some("Frigate refused the login.".into()))
-            }
-            Err(e) => return Outcome::Failed(format!("Could not reach Frigate: {e}")),
+            Err(e) => return Outcome::Failed(format!("Could not log in: {e}")),
         }
     }
-}
-
-fn login_failed(e: &frigate::BoxError) -> Outcome {
-    if frigate::is_unauthorized(e) {
-        Outcome::NeedsLogin(Some("Wrong username or password.".into()))
-    } else {
-        Outcome::Failed(format!("Could not log in: {e}"))
+    // Without a token this works on Frigate's unauthenticated port; on the
+    // authenticated one, `send` logs in with a saved password if there is one.
+    let get = |path: &str| -> Result<(u16, String), session::BoxError> {
+        let mut r = s.send("GET", path, None, &[])?;
+        Ok((r.status().as_u16(), r.body_mut().read_to_string()?))
+    };
+    match get("/api/config") {
+        Ok((200, config)) => {
+            let version = match get("/api/version") {
+                Ok((200, v)) => v.trim().to_owned(),
+                _ => String::new(),
+            };
+            Outcome::Connected {
+                session: s,
+                version,
+                config,
+            }
+        }
+        Ok((401, _)) => {
+            Outcome::NeedsLogin(password.map(|_| "Frigate refused the login.".to_owned()))
+        }
+        Ok((status, _)) => Outcome::Failed(format!("Frigate answered HTTP {status}.")),
+        Err(e) => Outcome::Failed(format!("Could not reach Frigate: {e}")),
     }
 }
 
-fn clip_dir() -> PathBuf {
-    std::env::var_os("XDG_RUNTIME_DIR")
+fn autostart_file() -> Option<PathBuf> {
+    let config = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
+    Some(config.join("autostart").join("org.perch.Perch.desktop"))
+}
+
+fn cache_dir() -> PathBuf {
+    std::env::var_os("XDG_CACHE_HOME")
+        .map(PathBuf::from)
+        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
         .unwrap_or_else(std::env::temp_dir)
-        .join("perch-clips")
+        .join("perch")
+}
+
+/// Drop cached files (notification images) older than a day.
+fn prune_cache() {
+    let Ok(entries) = std::fs::read_dir(cache_dir()) else {
+        return;
+    };
+    let day = std::time::Duration::from_secs(24 * 3600);
+    for e in entries.flatten() {
+        let old = e
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .is_some_and(|age| age > day);
+        if old {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+}
+
+impl cxx_qt::Initialize for qobject::FrigateClient {
+    fn initialize(self: Pin<&mut Self>) {
+        proxy::start();
+        std::thread::spawn(prune_cache);
+        let qt_thread = self.qt_thread();
+        instance::listen(move |token| {
+            let _ = qt_thread
+                .queue(move |this| this.activation_requested(QString::from(token.as_str())));
+        });
+    }
 }
 
 impl qobject::FrigateClient {
-    fn base(&self) -> String {
-        self.server_url().to_string()
-    }
-
     fn start_connect(mut self: Pin<&mut Self>, password: Option<String>, remember: bool) {
-        let base = self.base();
+        let base = self.server_url().to_string();
         if base.trim().is_empty() {
             self.as_mut()
                 .set_error(QString::from("Enter the address of your Frigate server."));
             return;
         }
         let user = self.username().to_string();
-        let token = self.rust().token.clone();
         self.as_mut().rust_mut().attempt += 1;
         let attempt = self.rust().attempt;
         self.as_mut().set_busy(true);
         self.as_mut().set_error(QString::default());
         let qt_thread = self.qt_thread();
         std::thread::spawn(move || {
-            let outcome = connect(&base, token, &user, password.clone());
+            let outcome = connect(&base, &user, password.as_deref());
             let mut keyring_error = None;
             if let (Outcome::Connected { .. }, Some(pw), true) = (&outcome, &password, remember) {
-                if let Err(e) = keyring_entry(&base, &user)
-                    .ok_or(keyring::Error::NoEntry)
-                    .and_then(|entry| entry.set_password(pw))
-                {
+                if let Err(e) = session::save_password(&base, &user, pw) {
                     keyring_error = Some(format!("Logged in, but the password was not saved: {e}"));
                 }
             }
-            qt_thread
-                .queue(move |mut this| {
-                    if this.rust().attempt != attempt {
-                        return;
+            let _ = qt_thread.queue(move |mut this| {
+                if this.rust().attempt != attempt {
+                    return;
+                }
+                this.as_mut().set_busy(false);
+                match outcome {
+                    Outcome::Connected {
+                        session,
+                        version,
+                        config,
+                    } => {
+                        session::set_current(Some(session.clone()));
+                        this.as_mut().start_events(session);
+                        this.as_mut().set_version(QString::from(version.as_str()));
+                        this.as_mut()
+                            .set_config_json(QString::from(config.as_str()));
+                        this.as_mut().set_needs_login(false);
+                        if let Some(e) = keyring_error {
+                            this.as_mut().set_error(QString::from(e.as_str()));
+                        }
+                        this.as_mut().set_connected(true);
                     }
-                    this.as_mut().set_busy(false);
-                    match outcome {
-                        Outcome::Connected {
-                            version,
-                            cameras,
-                            token,
-                        } => {
-                            qml_auth::set_qml_auth(
-                                &frigate::origin(&base),
-                                token.as_deref().unwrap_or(""),
-                            );
-                            this.as_mut().rust_mut().token = token;
-                            let mut list = QStringList::default();
-                            for name in &cameras {
-                                list.append(QString::from(name.as_str()));
-                            }
-                            this.as_mut().set_version(QString::from(version.as_str()));
-                            this.as_mut().set_cameras(list);
-                            this.as_mut().set_needs_login(false);
-                            if let Some(e) = keyring_error {
-                                this.as_mut().set_error(QString::from(e.as_str()));
-                            }
-                            this.as_mut().set_connected(true);
-                        }
-                        Outcome::NeedsLogin(message) => {
-                            this.as_mut().rust_mut().token = None;
-                            this.as_mut().set_connected(false);
-                            this.as_mut().set_needs_login(true);
-                            this.as_mut()
-                                .set_error(QString::from(message.unwrap_or_default().as_str()));
-                        }
-                        Outcome::Failed(message) => {
-                            this.as_mut().set_connected(false);
-                            this.as_mut().set_error(QString::from(message.as_str()));
-                        }
+                    Outcome::NeedsLogin(message) => {
+                        this.as_mut().set_connected(false);
+                        this.as_mut().set_needs_login(true);
+                        this.as_mut()
+                            .set_error(QString::from(message.unwrap_or_default().as_str()));
                     }
-                })
-                .ok();
+                    Outcome::Failed(message) => {
+                        this.as_mut().set_connected(false);
+                        this.as_mut().set_error(QString::from(message.as_str()));
+                    }
+                }
+            });
         });
+    }
+
+    fn start_events(mut self: Pin<&mut Self>, session: Arc<Session>) {
+        let qt_thread = self.qt_thread();
+        let outbox = events::spawn(session, move |event| {
+            let _ = qt_thread.queue(move |mut this| match event {
+                events::Event::Connected(up) => this.as_mut().set_online(up),
+                events::Event::Message { topic, payload } => this.as_mut().event_received(
+                    QString::from(topic.as_str()),
+                    QString::from(payload.as_str()),
+                ),
+            });
+        });
+        self.as_mut().rust_mut().outbox = Some(outbox);
     }
 
     pub fn connect_to_server(self: Pin<&mut Self>) {
@@ -257,81 +321,163 @@ impl qobject::FrigateClient {
         self.start_connect(Some(password.to_string()), remember);
     }
 
-    pub fn refresh_events(self: Pin<&mut Self>, camera: &QString) {
-        let base = self.base();
-        let token = self.rust().token.clone();
-        let camera = camera.to_string();
-        let qt_thread = self.qt_thread();
-        std::thread::spawn(move || {
-            let client = frigate::Client::new(&base).with_token(token);
-            let cam = (!camera.is_empty()).then_some(camera.as_str());
-            let result = client.events(cam, 50);
-            qt_thread
-                .queue(move |mut this| match result {
-                    Ok(events) => {
-                        let json = serde_json::to_string(&events).unwrap_or_else(|_| "[]".into());
-                        this.as_mut().set_events_json(QString::from(json.as_str()));
-                    }
-                    Err(e) => this.as_mut().set_error(QString::from(
-                        format!("Could not load events: {e}").as_str(),
-                    )),
-                })
-                .ok();
-        });
-    }
-
-    pub fn fetch_clip(mut self: Pin<&mut Self>, id: &QString) {
-        let id = id.to_string();
-        // Event ids are like `1765843200.123-abc123`; refuse anything that
-        // could escape the clip directory.
-        if id.is_empty()
-            || !id
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
-        {
-            return;
+    pub fn logout(mut self: Pin<&mut Self>, forget: bool) {
+        if let Some(s) = session::current() {
+            if forget {
+                session::forget_password(&s.base, &s.user);
+            }
+            std::thread::spawn(move || {
+                let _ = s.send("GET", "/api/logout", None, &[]);
+            });
         }
-        let base = self.base();
-        let token = self.rust().token.clone();
-        self.as_mut().set_clip_busy(true);
+        session::set_current(None);
+        self.as_mut().rust_mut().attempt += 1;
+        self.as_mut().rust_mut().outbox = None;
+        self.as_mut().set_online(false);
+        self.as_mut().set_connected(false);
+        self.as_mut().set_needs_login(true);
+    }
+
+    fn next_id(mut self: Pin<&mut Self>) -> i32 {
+        let id = self.rust().next_id.wrapping_add(1).max(1);
+        self.as_mut().rust_mut().next_id = id;
+        id
+    }
+
+    pub fn request(
+        mut self: Pin<&mut Self>,
+        method: &QString,
+        path: &QString,
+        body: &QString,
+    ) -> i32 {
+        let id = self.as_mut().next_id();
+        let method = method.to_string().to_uppercase();
+        let path = path.to_string();
+        let body = body.to_string();
         let qt_thread = self.qt_thread();
         std::thread::spawn(move || {
-            let dir = clip_dir();
-            let dest = dir.join(format!("{id}.mp4"));
-            let result = if dest.exists() {
-                Ok(())
-            } else {
-                std::fs::create_dir_all(&dir)
-                    .map_err(Into::into)
-                    .and_then(|_| {
-                        frigate::Client::new(&base)
-                            .with_token(token)
-                            .download_clip(&id, &dest)
-                    })
-            };
-            qt_thread
-                .queue(move |mut this| {
-                    this.as_mut().set_clip_busy(false);
-                    match result {
-                        Ok(()) => {
-                            let url = format!("file://{}", dest.display());
-                            this.as_mut().set_clip_file(QUrl::from(url.as_str()));
+            let (status, text) = match session::current() {
+                None => (0, "Not connected.".to_owned()),
+                Some(s) => {
+                    let body = (!body.is_empty()).then_some(body.as_bytes());
+                    match s.send(&method, &path, body, &[]) {
+                        Ok(mut r) => {
+                            let status = r.status().as_u16() as i32;
+                            let text = r
+                                .body_mut()
+                                .with_config()
+                                .limit(64 * 1024 * 1024)
+                                .read_to_string()
+                                .unwrap_or_default();
+                            (status, text)
                         }
-                        Err(e) => this.as_mut().set_error(QString::from(
-                            format!("Could not load the clip: {e}").as_str(),
-                        )),
+                        Err(e) => (0, e.to_string()),
+                    }
+                }
+            };
+            let _ =
+                qt_thread.queue(move |this| this.replied(id, status, QString::from(text.as_str())));
+        });
+        id
+    }
+
+    pub fn download(mut self: Pin<&mut Self>, path: &QString, dest: &QString) -> i32 {
+        let id = self.as_mut().next_id();
+        let path = path.to_string();
+        let dest = dest.to_string();
+        let dest = if dest.is_empty() {
+            // Name cache files after the path, so a repeat is free.
+            let name: String = path
+                .chars()
+                .map(|c| {
+                    if c.is_ascii_alphanumeric() || c == '.' || c == '-' {
+                        c
+                    } else {
+                        '_'
                     }
                 })
-                .ok();
+                .collect();
+            cache_dir().join(name)
+        } else {
+            PathBuf::from(dest.strip_prefix("file://").unwrap_or(&dest))
+        };
+        let qt_thread = self.qt_thread();
+        std::thread::spawn(move || {
+            let result = match session::current() {
+                None => Err("Not connected.".into()),
+                Some(_) if dest.starts_with(cache_dir()) && dest.exists() => Ok(()),
+                Some(s) => s.download(&path, &dest),
+            };
+            let (ok, text) = match result {
+                Ok(()) => (true, format!("file://{}", dest.display())),
+                Err(e) => (false, e.to_string()),
+            };
+            let _ =
+                qt_thread.queue(move |this| this.downloaded(id, ok, QString::from(text.as_str())));
         });
+        id
     }
 
-    pub fn snapshot_url(&self, camera: &QString, height: i32) -> QUrl {
-        let url = frigate::snapshot_url(&self.base(), &camera.to_string(), height.max(1) as u32);
-        QUrl::from(url.as_str())
+    pub fn publish(self: Pin<&mut Self>, topic: &QString, payload: &QString) {
+        if let Some(outbox) = &self.rust().outbox {
+            let _ = outbox.send((topic.to_string(), payload.to_string()));
+        }
     }
 
-    pub fn event_thumbnail_url(&self, id: &QString) -> QUrl {
-        QUrl::from(frigate::event_thumbnail_url(&self.base(), &id.to_string()).as_str())
+    pub fn api_url(&self, path: &QString) -> QUrl {
+        let base = session::current()
+            .map(|s| s.base.clone())
+            .unwrap_or_else(|| session::normalize_base(&self.server_url().to_string()));
+        QUrl::from(format!("{base}{path}").as_str())
+    }
+
+    pub fn media_url(&self, path: &QString) -> QUrl {
+        QUrl::from(proxy::media_url(&path.to_string()).as_str())
+    }
+
+    pub fn live_url(&self, stream: &QString) -> QUrl {
+        QUrl::from(proxy::live_url(&stream.to_string()).as_str())
+    }
+
+    pub fn env(&self, name: &QString) -> QString {
+        QString::from(std::env::var(name.to_string()).unwrap_or_default().as_str())
+    }
+
+    pub fn started_in_background(&self) -> bool {
+        std::env::args().any(|a| a == "--background")
+    }
+
+    pub fn autostart(&self) -> bool {
+        autostart_file().is_some_and(|f| f.exists())
+    }
+
+    pub fn set_autostart(&self, enabled: bool) -> bool {
+        let Some(file) = autostart_file() else {
+            return false;
+        };
+        let result = if enabled {
+            std::fs::create_dir_all(file.parent().unwrap()).and_then(|_| {
+                std::fs::write(
+                    &file,
+                    "[Desktop Entry]\nType=Application\nName=Perch\nExec=perch --background\n\
+                     Icon=org.perch.Perch\nX-GNOME-Autostart-enabled=true\nNoDisplay=true\n",
+                )
+            })
+        } else {
+            match std::fs::remove_file(&file) {
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                r => r,
+            }
+        };
+        result.is_ok()
+    }
+
+    pub fn set_activation_token(&self, token: &QString) {
+        let token = token.to_string();
+        if !token.is_empty() {
+            // Read (and cleared) by Qt's Wayland plugin on requestActivate().
+            // SAFETY: only the Qt thread touches the environment here.
+            unsafe { std::env::set_var("XDG_ACTIVATION_TOKEN", token) };
+        }
     }
 }

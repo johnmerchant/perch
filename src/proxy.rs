@@ -1,0 +1,266 @@
+//! A loopback HTTP server for Qt's media player, which cannot send Frigate's
+//! login token. It listens on 127.0.0.1 on a random port, answers only paths
+//! under a random secret (so other local users cannot borrow the session),
+//! and serves:
+//!
+//! - `/<secret>/f/<path>`: GET `<path>` from Frigate with the token, passing
+//!   Range through so clips seek and HLS (`/vod/...`) works.
+//! - `/<secret>/live/<stream>`: a camera's live stream as one endless
+//!   fragmented MP4, bridged from go2rtc's MSE WebSocket.
+
+use crate::session;
+use std::io::Read;
+use std::sync::mpsc;
+use std::sync::OnceLock;
+use tiny_http::{Header, Response, Server, StatusCode};
+
+/// The codecs we accept from go2rtc; FFmpeg plays them all.
+const MSE_CODECS: &str =
+    "avc1.640029,avc1.64002A,avc1.640033,hvc1.1.6.L153.B0,mp4a.40.2,mp4a.40.5,flac,opus";
+
+struct Proxy {
+    port: u16,
+    secret: String,
+}
+
+static PROXY: OnceLock<Proxy> = OnceLock::new();
+
+fn random_secret() -> String {
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes).expect("random bytes");
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Start the server once; later calls do nothing.
+pub fn start() {
+    PROXY.get_or_init(|| {
+        let server = Server::http("127.0.0.1:0").expect("bind the media proxy");
+        let port = server.server_addr().to_ip().expect("an IP listener").port();
+        let secret = random_secret();
+        let prefix = format!("/{secret}/");
+        std::thread::Builder::new()
+            .name("media-proxy".into())
+            .spawn(move || {
+                for request in server.incoming_requests() {
+                    let prefix = prefix.clone();
+                    std::thread::spawn(move || handle(request, &prefix));
+                }
+            })
+            .expect("spawn the media proxy");
+        Proxy { port, secret }
+    });
+}
+
+fn base() -> String {
+    let p = PROXY.get().expect("proxy started");
+    format!("http://127.0.0.1:{}/{}", p.port, p.secret)
+}
+
+/// A URL the media player can open for a Frigate path such as
+/// `/vod/front/start/1/end/2/index.m3u8`.
+pub fn media_url(path: &str) -> String {
+    format!("{}/f{path}", base())
+}
+
+pub fn live_url(stream: &str) -> String {
+    format!("{}/live/{}", base(), percent_encode(stream))
+}
+
+fn handle(request: tiny_http::Request, prefix: &str) {
+    let url = request.url().to_owned();
+    let Some(rest) = url.strip_prefix(prefix) else {
+        let _ = request.respond(Response::empty(404));
+        return;
+    };
+    let result = if let Some(path) = rest.strip_prefix('f') {
+        forward(request, path)
+    } else if let Some(stream) = rest.strip_prefix("live/") {
+        live(request, &percent_decode(stream))
+    } else {
+        request.respond(Response::empty(404)).map_err(Into::into)
+    };
+    if let Err(e) = result {
+        log::debug!("media proxy {url}: {e}");
+    }
+}
+
+fn header(name: &str, value: &str) -> Option<Header> {
+    Header::from_bytes(name.as_bytes(), value.as_bytes()).ok()
+}
+
+fn forward(request: tiny_http::Request, path: &str) -> Result<(), session::BoxError> {
+    if !path.starts_with('/') || request.method() != &tiny_http::Method::Get {
+        request.respond(Response::empty(400))?;
+        return Ok(());
+    }
+    let Some(s) = session::current() else {
+        request.respond(Response::empty(503))?;
+        return Ok(());
+    };
+    let range = request
+        .headers()
+        .iter()
+        .find(|h| h.field.equiv("range"))
+        .map(|h| h.value.as_str().to_owned());
+    let mut headers = vec![("accept-encoding", "identity")];
+    if let Some(r) = &range {
+        headers.push(("range", r.as_str()));
+    }
+    let resp = match s.send("GET", path, None, &headers) {
+        Ok(r) => r,
+        Err(e) => {
+            request.respond(Response::from_string(e.to_string()).with_status_code(502))?;
+            return Ok(());
+        }
+    };
+    let status = resp.status().as_u16();
+    let mut out_headers = Vec::new();
+    let mut length = None;
+    for name in [
+        "content-type",
+        "content-range",
+        "accept-ranges",
+        "content-length",
+    ] {
+        if let Some(v) = resp.headers().get(name).and_then(|v| v.to_str().ok()) {
+            if name == "content-length" {
+                length = v.parse::<usize>().ok();
+            } else if let Some(h) = header(name, v) {
+                out_headers.push(h);
+            }
+        }
+    }
+    let body = resp.into_body().into_with_config().limit(u64::MAX).reader();
+    request.respond(Response::new(
+        StatusCode(status),
+        out_headers,
+        body,
+        length,
+        None,
+    ))?;
+    Ok(())
+}
+
+/// Bytes from a channel, as a reader the HTTP response can stream.
+struct ChannelReader {
+    rx: mpsc::Receiver<Vec<u8>>,
+    buf: Vec<u8>,
+    pos: usize,
+}
+
+impl Read for ChannelReader {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        if self.pos >= self.buf.len() {
+            match self.rx.recv() {
+                Ok(chunk) => {
+                    self.buf = chunk;
+                    self.pos = 0;
+                }
+                Err(_) => return Ok(0),
+            }
+        }
+        let n = out.len().min(self.buf.len() - self.pos);
+        out[..n].copy_from_slice(&self.buf[self.pos..self.pos + n]);
+        self.pos += n;
+        Ok(n)
+    }
+}
+
+fn live(request: tiny_http::Request, stream: &str) -> Result<(), session::BoxError> {
+    let Some(s) = session::current() else {
+        request.respond(Response::empty(503))?;
+        return Ok(());
+    };
+    let path = format!("/live/mse/api/ws?src={}", percent_encode(stream));
+    let mut ws = match s.websocket(&path) {
+        Ok(ws) => ws,
+        Err(e) => {
+            request.respond(Response::from_string(e.to_string()).with_status_code(502))?;
+            return Ok(());
+        }
+    };
+    ws.send(tungstenite::Message::text(
+        serde_json::json!({ "type": "mse", "value": MSE_CODECS }).to_string(),
+    ))?;
+    // A few seconds of video at most; if the player stops reading, the
+    // bridge blocks rather than buffering without bound.
+    let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(256);
+    let stream_name = stream.to_owned();
+    std::thread::spawn(move || {
+        loop {
+            match ws.read() {
+                Ok(tungstenite::Message::Binary(data)) => {
+                    if tx.send(data.to_vec()).is_err() {
+                        break; // the player hung up
+                    }
+                }
+                Ok(tungstenite::Message::Text(t)) => {
+                    log::debug!("live {stream_name}: {t}");
+                    if t.contains("\"error\"") {
+                        break;
+                    }
+                }
+                Ok(tungstenite::Message::Close(_)) => break,
+                Ok(_) => {}
+                Err(e) => {
+                    log::debug!("live {stream_name}: {e}");
+                    break;
+                }
+            }
+        }
+        let _ = ws.close(None);
+    });
+    let reader = ChannelReader {
+        rx,
+        buf: Vec::new(),
+        pos: 0,
+    };
+    let headers = vec![
+        header("content-type", "video/mp4").unwrap(),
+        header("cache-control", "no-store").unwrap(),
+    ];
+    request.respond(Response::new(StatusCode(200), headers, reader, None, None))?;
+    Ok(())
+}
+
+fn percent_encode(s: &str) -> String {
+    s.bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                (b as char).to_string()
+            }
+            _ => format!("%{b:02X}"),
+        })
+        .collect()
+}
+
+fn percent_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let Ok(b) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                out.push(b);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn percent_round_trip() {
+        for s in ["front", "back yard", "a/b%c", "ünï"] {
+            assert_eq!(percent_decode(&percent_encode(s)), s);
+        }
+        assert_eq!(percent_encode("back yard"), "back%20yard");
+    }
+}

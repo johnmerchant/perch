@@ -2,25 +2,47 @@
 
 A native desktop client for the [Frigate](https://frigate.video) NVR, built
 with Qt 6, Kirigami and Rust ([cxx-qt](https://github.com/KDAB/cxx-qt)), so it
-looks and behaves like any other KDE Plasma app.
+looks and behaves like any other KDE Plasma app: Breeze styling, a sidebar,
+KWallet for the password, KNotifications for alerts, and a system tray icon.
 
-## Status
+## What it does
 
-Early scaffold. What works:
+- **Live**: every camera in a grid (snapshots or live video), and a camera
+  view with low-latency live video from go2rtc, the camera's switches
+  (detection, recording, snapshots, audio, alerts, detections), PTZ controls
+  where the camera has them, and its recent activity.
+- **Review**: alerts and detections by day, filtered by camera, with
+  unreviewed counts; play an item, mark it reviewed (or not), save its clip,
+  export it, or delete it.
+- **Explore**: tracked objects by camera, object and time, or by description
+  when Frigate has semantic search; snapshot, clip, details and AI
+  descriptions; keep forever, set a sub-label, delete.
+- **History**: a day's recordings on a timeline of motion and review items,
+  playing straight through and jumping between events.
+- **Exports**: start an export from History or a review item; play, save,
+  rename and delete exports.
+- **System**: version and updates, detectors, GPUs, per-camera rates,
+  storage, service logs, and restarting Frigate.
+- **Tray and notifications**: a tray icon that shows when alerts await
+  review, with a popup of every camera's latest picture and recent alerts;
+  desktop notifications with a thumbnail for new alerts (and, if wanted,
+  detections), per camera, which open the item or mark it reviewed. They
+  can be paused from the tray. Closing the window keeps Perch in the tray,
+  and it can start with the session.
 
-- Connect to a Frigate server, logging in if it asks (Frigate's
-  authenticated port, 8971, or a proxy in front of it). The address and
-  username are remembered; the password can be kept in KWallet (or any
-  Secret Service store), and perch logs in with it on startup.
-- Camera grid with snapshots refreshed every few seconds.
-- Camera view with a near-live picture (latest snapshot each second) and the
-  camera's recent events; selecting an event with a clip downloads and plays it.
+Logging in works against Frigate's authenticated port (8971) or a proxy in
+front of it. The address and username are remembered; the password can be
+kept in KWallet (or any Secret Service store), and Perch logs in again with
+it when the session expires.
 
-Next up:
+Not done: Frigate's configuration editor, face and license plate libraries,
+user management, and two-way audio.
 
-- Real live video (go2rtc RTSP/MSE restream) instead of polled snapshots.
-- Review items, event filtering (label, zone, date), and the timeline.
-- Notifications for new detections through KNotifications.
+### Playback sources
+
+Recorded video plays from Frigate's VOD (HLS) endpoints when they work, and
+falls back to the MP4 clip endpoints otherwise. If seeking in History is slow
+on your server, check that `/vod/` answers through your proxy.
 
 ## Building
 
@@ -33,19 +55,49 @@ cargo run
 
 or `nix build` / `nix run`.
 
-Without Nix you need Rust, Qt 6 (Base, Declarative, Multimedia) and Kirigami 6.
-cxx-qt finds Qt through `qmake`; set `QMAKE` if the right one isn't first on
-`PATH`.
+Qt loads the desktop's own plugins (the Plasma style and platform theme), so
+Perch must be built against the same Qt as the desktop. On NixOS, make the
+flake follow the system's nixpkgs:
+
+```nix
+inputs.perch.url = "github:johnmerchant/perch";
+inputs.perch.inputs.nixpkgs.follows = "nixpkgs";
+```
+
+Without Nix you need Rust, Qt 6 (Base, Declarative, Multimedia, SVG),
+Kirigami, Kirigami Addons, qqc2-desktop-style, KNotifications and
+layer-shell-qt. cxx-qt finds Qt through `qmake`; set `QMAKE` if the right one
+isn't first on `PATH`.
 
 ## Layout
 
-- `src/frigate.rs`: blocking client for Frigate's HTTP API.
-- `src/client_object.rs`: the `FrigateClient` QML element, which runs API calls
-  on a background thread and updates its properties on the Qt thread.
-- `src/qml_auth.rs`, `cpp/auth_nam.cpp`: a network access manager for the QML
-  engine that adds the login token to requests for Frigate (and only Frigate),
-  so camera images load.
-- `qml/`: the Kirigami UI.
+- `src/session.rs`: the logged-in session: HTTP, downloads and websockets to
+  Frigate, logging in again when the token expires.
+- `src/events.rs`: Frigate's event websocket (reviews, camera state, stats).
+- `src/proxy.rs`: a local HTTP server, private to the app, that streams
+  recordings and go2rtc's live MSE video to Qt Multimedia.
+- `src/client_object.rs`: the `FrigateClient` QML element, which runs all of
+  the above off the Qt thread.
+- `src/instance.rs`: one instance per user; launching again raises it.
+- `cpp/`: the application setup, and a network access manager that adds the
+  login token to the QML engine's requests for Frigate (and only Frigate).
+- `qml/`: the Kirigami UI. `App.qml` holds the shared state; `Main.qml` the
+  window, navigation, tray and notifications. Files stay in one directory:
+  cxx-qt names compiled QML by file name.
+- `data/`: desktop file, icons, and the KNotifications event file.
+
+## Testing hooks
+
+For screenshots and headless checks (for example under
+`kwin_wayland --virtual`):
+
+- `PERCH_PAGE` opens a page once connected: a section (`review`, `explore`,
+  `history`, `exports`, `system`, `settings`, `about`), `camera[:name]`,
+  `history[:name]`, `playback`, `event`, `popup` (the tray popup), or
+  `notify` (sends the latest alert as a notification).
+- `PERCH_SCREENSHOT=file.png` saves the window after
+  `PERCH_SCREENSHOT_DELAY` milliseconds and quits; other open windows go
+  beside it as `file-1.png` and so on.
 
 ## License
 

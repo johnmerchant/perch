@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#3daee9"/>
+      <stop offset="1" stop-color="#1d7fb8"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="56" height="56" rx="12" fill="url(#bg)"/>
+  <!-- the perch: a camera on its mount -->
+  <rect x="12" y="25" width="34" height="20" rx="5" fill="#fcfcfc"/>
+  <path d="M46 30 L54 26 V44 L46 40 Z" fill="#fcfcfc"/>
+  <circle cx="26" cy="35" r="6.5" fill="#232629"/>
+  <circle cx="26" cy="35" r="3" fill="#3daee9"/>
+  <rect x="27" y="45" width="4" height="7" fill="#fcfcfc"/>
+  <rect x="21" y="51" width="16" height="3" rx="1.5" fill="#fcfcfc"/>
+  <!-- the bird -->
+  <path d="M33 25 C33 19 37 16 41 17 L45 15 L43.5 18.5 C45 20.5 44.5 24 42 25 Z" fill="#232629"/>
+  <circle cx="40.5" cy="19.5" r="0.9" fill="#fcfcfc"/>
+</svg>

@@ -1,0 +1,20 @@
+[Global]
+IconName=org.perch.Perch
+Comment=Perch
+DesktopEntry=org.perch.Perch
+
+[Event/alert]
+Name=Alert
+Comment=Frigate raised an alert
+Action=Popup
+Urgency=Critical
+
+[Event/detection]
+Name=Detection
+Comment=Frigate made a detection
+Action=Popup
+
+[Event/connection]
+Name=Connection
+Comment=The connection to Frigate was lost or restored
+Action=Popup

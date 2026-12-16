@@ -1,0 +1,124 @@
+import QtQuick
+import QtQuick.Controls as Controls
+import QtQuick.Layouts
+import org.kde.kirigami as Kirigami
+import org.kde.kirigamiaddons.formcard as FormCard
+import org.perch
+
+FormCard.FormCardPage {
+    id: page
+    title: qsTr("Settings")
+
+    FormCard.FormHeader { title: qsTr("Account") }
+    FormCard.FormCard {
+        FormCard.FormTextDelegate {
+            icon.name: "network-server"
+            text: App.client.serverUrl
+            description: App.client.username !== "" ? qsTr("Signed in as %1").arg(App.client.username)
+                                                    : qsTr("No login needed")
+        }
+        FormCard.FormDelegateSeparator {}
+        FormCard.FormButtonDelegate {
+            icon.name: "system-log-out"
+            text: qsTr("Sign Out")
+            description: qsTr("Also forgets the password saved in KWallet")
+            onClicked: { App.client.logout(true); applicationWindow().showConnect() }
+        }
+    }
+
+    FormCard.FormHeader { title: qsTr("Notifications") }
+    FormCard.FormCard {
+        FormCard.FormSwitchDelegate {
+            text: qsTr("Alerts")
+            description: qsTr("When Frigate raises an alert, such as a person in a zone that matters")
+            checked: App.settings.notifyAlerts
+            onToggled: App.settings.notifyAlerts = checked
+        }
+        FormCard.FormDelegateSeparator {}
+        FormCard.FormSwitchDelegate {
+            text: qsTr("Detections")
+            description: qsTr("Every detection, not only alerts")
+            checked: App.settings.notifyDetections
+            onToggled: App.settings.notifyDetections = checked
+        }
+        FormCard.FormDelegateSeparator {}
+        FormCard.FormSwitchDelegate {
+            text: qsTr("Connection")
+            description: qsTr("When the connection to Frigate is lost for a while")
+            checked: App.settings.notifyConnection
+            onToggled: App.settings.notifyConnection = checked
+        }
+        FormCard.FormDelegateSeparator {}
+        FormCard.FormButtonDelegate {
+            icon.name: "preferences-desktop-notification"
+            text: qsTr("Sounds and Popups…")
+            description: qsTr("In System Settings")
+            onClicked: Qt.openUrlExternally("systemsettings://kcm_notifications")
+        }
+    }
+
+    FormCard.FormHeader { title: qsTr("Notify for These Cameras") }
+    FormCard.FormCard {
+        Repeater {
+            model: App.cameras
+            FormCard.FormCheckDelegate {
+                required property string modelData
+                text: App.cameraName(modelData)
+                checked: !App.isCameraMuted(modelData)
+                onToggled: App.setCameraMuted(modelData, !checked)
+            }
+        }
+    }
+
+    FormCard.FormHeader { title: qsTr("Live View") }
+    FormCard.FormCard {
+        FormCard.FormComboBoxDelegate {
+            text: qsTr("Stream")
+            description: qsTr("The sub-stream uses less bandwidth, where a camera has one")
+            model: [qsTr("Main stream"), qsTr("Sub-stream")]
+            currentIndex: App.settings.streamQuality === "sub" ? 1 : 0
+            onActivated: index => App.settings.streamQuality = index === 1 ? "sub" : "main"
+        }
+        FormCard.FormDelegateSeparator {}
+        FormCard.FormSwitchDelegate {
+            text: qsTr("Live video in the camera grid")
+            description: qsTr("Otherwise snapshots, which are much lighter")
+            checked: App.settings.gridVideo
+            onToggled: App.settings.gridVideo = checked
+        }
+        FormCard.FormDelegateSeparator {}
+        FormCard.FormSpinBoxDelegate {
+            label: qsTr("Refresh snapshots every (seconds)")
+            from: 1; to: 60
+            value: App.settings.snapshotInterval
+            onValueChanged: App.settings.snapshotInterval = value
+        }
+    }
+
+    FormCard.FormHeader { title: qsTr("System Tray and Startup") }
+    FormCard.FormCard {
+        FormCard.FormSwitchDelegate {
+            text: qsTr("Show in the system tray")
+            checked: App.settings.showTray
+            onToggled: App.settings.showTray = checked
+        }
+        FormCard.FormDelegateSeparator {}
+        FormCard.FormSwitchDelegate {
+            text: qsTr("Keep running in the tray when the window is closed")
+            enabled: App.settings.showTray
+            checked: App.settings.closeToTray
+            onToggled: App.settings.closeToTray = checked
+        }
+        FormCard.FormDelegateSeparator {}
+        FormCard.FormSwitchDelegate {
+            id: autostartSwitch
+            text: qsTr("Start when I log in")
+            description: qsTr("In the tray, ready to notify")
+            checked: App.client.autostart()
+            onToggled: if (!App.client.setAutostart(checked)) {
+                checked = !checked
+                App.showError(qsTr("Could not change the login item."))
+            }
+        }
+    }
+}

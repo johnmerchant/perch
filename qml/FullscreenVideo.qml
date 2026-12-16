@@ -1,0 +1,31 @@
+import QtQuick
+import QtQuick.Controls as Controls
+import org.kde.kirigami as Kirigami
+import org.perch
+
+// A video alone on the whole screen; Escape or a double click leaves.
+Window {
+    id: win
+    property var sources: []
+    property bool live: false
+    property real startTime: 0
+    property real position: 0
+
+    title: qsTr("Perch")
+    color: "black"
+    visibility: Window.FullScreen
+
+    VideoView {
+        id: video
+        anchors.fill: parent
+        sources: win.sources
+        live: win.live
+        startTime: win.startTime
+        onFullscreenRequested: win.close()
+        Component.onCompleted: if (win.position > 0) seekTimer.start()
+    }
+    Timer { id: seekTimer; interval: 500; onTriggered: video.player.position = win.position }
+
+    Shortcut { sequences: [StandardKey.Cancel, "F"]; onActivated: win.close() }
+    onClosing: destroy()
+}

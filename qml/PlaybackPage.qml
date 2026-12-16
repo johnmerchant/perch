@@ -1,0 +1,153 @@
+import QtQuick
+import QtQuick.Controls as Controls
+import QtQuick.Layouts
+import org.kde.kirigami as Kirigami
+import org.kde.kirigamiaddons.formcard as FormCard
+import org.perch
+
+// A recorded moment: a review segment, with its details and actions.
+Kirigami.Page {
+    id: page
+    required property var review
+    padding: 0
+    title: App.labelsText(review) + " · " + App.cameraName(review.camera)
+
+    // Frigate's own UI starts a few seconds early.
+    readonly property real padStart: 5
+    readonly property real start: review.start_time - padStart
+    readonly property real end: (review.end_time || Date.now() / 1000) + 5
+
+    // Watching an item reviews it, as in Frigate's own UI. (PERCH_PAGE test
+    // runs leave the server's data alone.)
+    Component.onCompleted: if (!review.has_been_reviewed && App.client.env("PERCH_PAGE") === "") App.markReviewed([review.id])
+
+    actions: [
+        Kirigami.Action {
+            icon.name: "view-history"
+            text: qsTr("Show in History")
+            onTriggered: applicationWindow().openHistory(page.review.camera, page.review.start_time)
+        },
+        Kirigami.Action {
+            icon.name: "document-export"
+            text: qsTr("Export…")
+            onTriggered: applicationWindow().exportRange(page.review.camera, page.start, page.end)
+        },
+        Kirigami.Action {
+            icon.name: "document-save"
+            text: qsTr("Save Clip…")
+            onTriggered: applicationWindow().saveFile("/api/review/" + page.review.id + "/clip.mp4",
+                page.review.camera + "-" + Qt.formatDateTime(new Date(page.review.start_time * 1000), "yyyyMMdd-HHmmss") + ".mp4")
+        },
+        Kirigami.Action {
+            icon.name: "mail-mark-unread"
+            text: qsTr("Mark Unreviewed")
+            displayHint: Kirigami.DisplayHint.AlwaysHide
+            onTriggered: App.send("POST", "/api/reviews/viewed", { ids: [page.review.id], reviewed: false }, () => App.refreshSummary())
+        },
+        Kirigami.Action {
+            icon.name: "edit-delete"
+            text: qsTr("Delete…")
+            displayHint: Kirigami.DisplayHint.AlwaysHide
+            onTriggered: deleteDialog.open()
+        }
+    ]
+
+    Kirigami.PromptDialog {
+        id: deleteDialog
+        title: qsTr("Delete this review item?")
+        subtitle: qsTr("Its recordings are kept; only the review item goes.")
+        standardButtons: Kirigami.Dialog.Cancel
+        customFooterActions: Kirigami.Action {
+            text: qsTr("Delete")
+            icon.name: "edit-delete"
+            onTriggered: App.send("POST", "/api/reviews/delete", { ids: [page.review.id] }, ok => {
+                deleteDialog.close()
+                if (ok) applicationWindow().pageStack.pop()
+                else App.showError(qsTr("Could not delete the review item."))
+            })
+        }
+    }
+
+    RowLayout {
+        anchors.fill: parent
+        spacing: 0
+
+        VideoView {
+            id: video
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            sources: App.recordingSources(page.review.camera, page.start, page.end)
+            startTime: page.start
+            fallbackImage: App.image(App.filePath(page.review.thumb_path))
+            onFullscreenRequested: applicationWindow().fullscreen(sources, false, page.start, player.position)
+        }
+
+        Kirigami.Separator { Layout.fillHeight: true }
+
+        Controls.ScrollView {
+            id: details
+            Layout.preferredWidth: Kirigami.Units.gridUnit * 18
+            Layout.fillHeight: true
+            visible: page.width > Kirigami.Units.gridUnit * 36
+            Controls.ScrollBar.horizontal.policy: Controls.ScrollBar.AlwaysOff
+            ColumnLayout {
+                width: details.availableWidth
+                spacing: 0
+                FormCard.FormHeader { title: qsTr("Details") }
+                FormCard.FormCard {
+                    FormCard.FormTextDelegate { text: qsTr("Severity"); description: page.review.severity === "alert" ? qsTr("Alert") : qsTr("Detection") }
+                    FormCard.FormDelegateSeparator {}
+                    FormCard.FormTextDelegate { text: qsTr("Camera"); description: App.cameraName(page.review.camera) }
+                    FormCard.FormDelegateSeparator {}
+                    FormCard.FormTextDelegate { text: qsTr("Started"); description: App.dateTime(page.review.start_time) }
+                    FormCard.FormDelegateSeparator {}
+                    FormCard.FormTextDelegate {
+                        text: qsTr("Duration")
+                        description: page.review.end_time ? App.duration(page.review.end_time - page.review.start_time) : qsTr("ongoing")
+                    }
+                    FormCard.FormDelegateSeparator {}
+                    FormCard.FormTextDelegate { text: qsTr("Objects"); description: App.labelsText(page.review) }
+                    FormCard.FormDelegateSeparator { visible: zonesText.description !== "" }
+                    FormCard.FormTextDelegate {
+                        id: zonesText
+                        visible: description !== ""
+                        text: qsTr("Zones")
+                        description: ((page.review.data && page.review.data.zones) || []).map(App.labelName).join(", ")
+                    }
+                    FormCard.FormDelegateSeparator { visible: summary.visible }
+                    FormCard.FormTextDelegate {
+                        id: summary
+                        readonly property var meta: page.review.data && page.review.data.metadata
+                        visible: !!(meta && (meta.scene || meta.title))
+                        text: meta && meta.title ? meta.title : qsTr("Summary")
+                    }
+                    // Generative AI summaries come as Markdown.
+                    FormCard.FormSectionText {
+                        visible: summary.visible
+                        text: summary.meta ? (summary.meta.scene || "") : ""
+                        textFormat: Text.MarkdownText
+                        opacity: 0.8
+                    }
+                }
+                FormCard.FormHeader {
+                    title: qsTr("Tracked Objects")
+                    visible: objectRepeater.count > 0
+                }
+                FormCard.FormCard {
+                    visible: objectRepeater.count > 0
+                    Repeater {
+                        id: objectRepeater
+                        model: (page.review.data && page.review.data.detections) || []
+                        FormCard.FormButtonDelegate {
+                            required property string modelData
+                            text: qsTr("Tracked object")
+                            description: modelData
+                            icon.name: "search"
+                            onClicked: applicationWindow().openEventId(modelData)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

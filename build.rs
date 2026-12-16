@@ -1,15 +1,42 @@
-use cxx_qt_build::{CxxQtBuilder, QmlModule};
+use cxx_qt_build::{CxxQtBuilder, QmlFile, QmlModule};
+use std::path::{Path, PathBuf};
+
+/// Every .qml file under `dir`, sorted, so adding a page needs no edit here.
+fn qml_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    let mut entries: Vec<_> = std::fs::read_dir(dir)
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .collect();
+    entries.sort();
+    for path in entries {
+        if path.is_dir() {
+            qml_files(&path, out);
+        } else if path.extension().is_some_and(|e| e == "qml") {
+            out.push(path);
+        }
+    }
+}
 
 fn main() {
-    CxxQtBuilder::new_qml_module(
-        QmlModule::new("org.perch")
-            .qml_file("qml/Main.qml")
-            .qml_file("qml/ConnectPage.qml")
-            .qml_file("qml/CamerasPage.qml")
-            .qml_file("qml/CameraPage.qml"),
-    )
-    .qt_module("Network")
-    .files(["src/client_object.rs", "src/qml_auth.rs"])
-    .cpp_file("cpp/auth_nam.cpp")
-    .build();
+    println!("cargo::rerun-if-changed=qml");
+    let mut files = Vec::new();
+    qml_files(Path::new("qml"), &mut files);
+    let module = QmlModule::new("org.perch").qml_files(files.iter().map(|p| {
+        // App.qml holds the shared state: one instance, as a singleton.
+        QmlFile::from(p.clone()).singleton(p.file_name().is_some_and(|n| n == "App.qml"))
+    }));
+
+    CxxQtBuilder::new_qml_module(module)
+        .qrc_resources([
+            "data/icons/hicolor/scalable/apps/org.perch.Perch.svg",
+            "data/icons/hicolor/scalable/apps/org.perch.Perch-alert.svg",
+        ])
+        .qt_module("Network")
+        .files(["src/client_object.rs", "src/native.rs"])
+        .cpp_files(["cpp/auth_nam.cpp", "cpp/app.cpp"])
+        .qt_module("Widgets")
+        .qt_module("QuickControls2")
+        .qt_module("Quick")
+        .build();
 }
