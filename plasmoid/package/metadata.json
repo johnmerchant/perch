@@ -1,0 +1,21 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "John Merchant"
+            }
+        ],
+        "Category": "Applications",
+        "Description": "Frigate cameras and alerts in the system tray",
+        "EnabledByDefault": true,
+        "Icon": "org.perch.Perch",
+        "Id": "org.perch.tray",
+        "License": "GPL-3.0-or-later",
+        "Name": "Perch",
+        "Version": "1"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0",
+    "X-Plasma-NotificationArea": "true",
+    "X-Plasma-NotificationAreaCategory": "ApplicationStatus"
+}

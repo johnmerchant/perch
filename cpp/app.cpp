@@ -1,5 +1,4 @@
 #include "perch/cpp/app.h"
-#include "perch/cpp/auth_nam.h"
 
 #include <QtCore/QTimer>
 #include <QtCore/QUrl>
@@ -27,13 +26,16 @@ std::int32_t run_app()
     QApplication::setWindowIcon(QIcon::fromTheme(QStringLiteral("org.perch.Perch"),
                                                  QIcon::fromTheme(QStringLiteral("camera-web"))));
     // The window closes to the system tray; Quit is in the tray menu.
+    // Perch keeps running in the tray with no window, and on Plasma with no
+    // tray icon of its own either (the applet asks it instead): it quits
+    // only when asked, never because nothing is shown.
     QApplication::setQuitOnLastWindowClosed(false);
+    QCoreApplication::setQuitLockEnabled(false);
 
     if (qEnvironmentVariableIsEmpty("QT_QUICK_CONTROLS_STYLE"))
         QQuickStyle::setStyle(QStringLiteral("org.kde.desktop"));
 
     QQmlApplicationEngine engine;
-    install_auth_factory(engine);
     engine.load(QUrl(QStringLiteral("qrc:/qt/qml/org/perch/qml/Main.qml")));
     if (engine.rootObjects().isEmpty())
         return 1;

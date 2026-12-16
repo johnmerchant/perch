@@ -23,12 +23,17 @@ KWallet for the password, KNotifications for alerts, and a system tray icon.
   rename and delete exports.
 - **System**: version and updates, detectors, GPUs, per-camera rates,
   storage, service logs, and restarting Frigate.
-- **Tray and notifications**: a tray icon that shows when alerts await
-  review, with a popup of every camera's latest picture and recent alerts;
-  desktop notifications with a thumbnail for new alerts (and, if wanted,
-  detections), per camera, which open the item or mark it reviewed. They
-  can be paused from the tray. Closing the window keeps Perch in the tray,
-  and it can start with the session.
+- **Tray and notifications**: on Plasma, a system tray applet with a
+  symbolic icon that marks waiting alerts, and a popup of every camera's
+  latest picture and the day's alerts (open one, or mark it reviewed).
+  Elsewhere a plain tray icon with a menu. Desktop notifications with a
+  thumbnail for new alerts (and, if wanted, detections), per camera, which
+  open the item or mark it reviewed; they can be paused from the tray or
+  the menu. Closing the window keeps Perch running, and it can start with
+  the session.
+- **Main menu**: File, View, Go, Notifications, Settings and Help, as KDE
+  apps have; Ctrl+M hides it behind a button in the sidebar. Live video in
+  the camera grid is a lasting toggle (View, the Live page, or Settings).
 
 Logging in works against Frigate's authenticated port (8971) or a proxy in
 front of it. The address and username are remembered; the password can be
@@ -78,9 +83,17 @@ isn't first on `PATH`.
   recordings and go2rtc's live MSE video to Qt Multimedia.
 - `src/client_object.rs`: the `FrigateClient` QML element, which runs all of
   the above off the Qt thread.
-- `src/instance.rs`: one instance per user; launching again raises it.
-- `cpp/`: the application setup, and a network access manager that adds the
-  login token to the QML engine's requests for Frigate (and only Frigate).
+- `src/instance.rs`: one instance per user; launching again raises it. The
+  same socket answers the tray applet, for this user only.
+- `src/tray.rs`: what the applet shows (`perch --tray-status`) and its
+  actions (`perch --tray <command>`).
+- `cpp/`: the application setup. It stays C++ because cxx-qt-lib has no
+  QApplication. Images in QML load through the local proxy, which adds the
+  login token, so the QML engine never sees it.
+- `plasmoid/`: the Plasma tray applet. It runs in plasmashell and holds no
+  session: it asks the app. Packages install it to
+  `share/plasma/plasmoids/org.perch.tray` with the app's absolute path in
+  place of `@PERCH@`.
 - `qml/`: the Kirigami UI. `App.qml` holds the shared state; `Main.qml` the
   window, navigation, tray and notifications. Files stay in one directory:
   cxx-qt names compiled QML by file name.

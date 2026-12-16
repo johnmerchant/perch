@@ -1,0 +1,98 @@
+// A muted video: a camera's live stream or a clip, from the app's local
+// proxy. Plays only while `active`. No Plasma import, so it can be drawn
+// headless.
+import QtQuick
+import QtMultimedia
+import org.kde.kirigami as Kirigami
+
+Rectangle {
+    id: preview
+
+    property url source
+    property bool live: false
+    property bool active: true
+    /// A picture to show until the video starts (a snapshot or thumbnail).
+    property url poster
+
+    color: "black"
+    radius: Kirigami.Units.cornerRadius
+    clip: true
+
+    MediaPlayer {
+        id: player
+        source: preview.active ? preview.source : ""
+        videoOutput: output
+        audioOutput: AudioOutput { muted: true }
+        onSourceChanged: if (source.toString() !== "") play()
+        // A live stream that ends or fails: start it again shortly.
+        onMediaStatusChanged: if (preview.live && preview.active
+                                  && (mediaStatus === MediaPlayer.EndOfMedia || mediaStatus === MediaPlayer.InvalidMedia))
+                                  retry.restart()
+        onErrorOccurred: if (preview.live && preview.active) retry.restart()
+    }
+    Timer { id: retry; interval: 2000; onTriggered: { player.stop(); player.play() } }
+
+    Image {
+        anchors.fill: parent
+        fillMode: Image.PreserveAspectFit
+        source: preview.poster
+        visible: !player.hasVideo || player.playbackState !== MediaPlayer.PlayingState
+        asynchronous: true
+    }
+    VideoOutput {
+        id: output
+        anchors.fill: parent
+        fillMode: VideoOutput.PreserveAspectFit
+    }
+
+    // Clips pause, play, or play again on a click; live video only plays.
+    MouseArea {
+        anchors.fill: parent
+        enabled: !preview.live
+        cursorShape: Qt.PointingHandCursor
+        onClicked: {
+            if (player.playbackState === MediaPlayer.PlayingState) {
+                player.pause()
+            } else {
+                if (player.mediaStatus === MediaPlayer.EndOfMedia) player.position = 0
+                player.play()
+            }
+        }
+    }
+    Rectangle {
+        anchors.centerIn: parent
+        visible: !preview.live && player.hasVideo && player.playbackState !== MediaPlayer.PlayingState
+        width: Kirigami.Units.gridUnit * 2.5; height: width; radius: width / 2
+        color: Qt.rgba(0, 0, 0, 0.5)
+        Kirigami.Icon {
+            anchors.centerIn: parent
+            width: Kirigami.Units.iconSizes.medium; height: width
+            source: player.mediaStatus === MediaPlayer.EndOfMedia ? "media-playlist-repeat" : "media-playback-start"
+            color: "white"
+            isMask: true
+        }
+    }
+    Rectangle {
+        visible: preview.live && player.hasVideo
+        anchors { top: parent.top; left: parent.left; margins: Kirigami.Units.smallSpacing }
+        width: liveLabel.implicitWidth + Kirigami.Units.smallSpacing * 2
+        height: liveLabel.implicitHeight + 2
+        radius: 3
+        color: Kirigami.Theme.negativeTextColor
+        Text { id: liveLabel; anchors.centerIn: parent; text: qsTr("LIVE"); color: "white"; font.bold: true; font.pixelSize: Kirigami.Units.gridUnit * 0.55 }
+    }
+    // Where a clip is.
+    Rectangle {
+        visible: !preview.live && player.duration > 0
+        anchors { left: parent.left; bottom: parent.bottom }
+        height: 3
+        width: parent.width * player.position / Math.max(1, player.duration)
+        color: Kirigami.Theme.highlightColor
+    }
+    Text {
+        anchors.centerIn: parent
+        visible: player.error !== MediaPlayer.NoError && !preview.live && !player.hasVideo
+        text: qsTr("Could not play")
+        color: "white"
+    }
+}

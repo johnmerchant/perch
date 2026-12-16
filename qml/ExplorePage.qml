@@ -11,6 +11,10 @@ Kirigami.ScrollablePage {
 
     property string camera: ""
     property string label: ""
+    property string zone: ""
+    /// One day's local midnight (Unix seconds), overriding the range; or 0.
+    property real day: 0
+    readonly property var zones: App.zonesFor(camera)
     property int range: 1 // index into ranges
     property string search: ""
     property bool loading: false
@@ -36,18 +40,20 @@ Kirigami.ScrollablePage {
             return
         loading = true
         const secs = ranges[range].seconds
-        const after = secs ? Math.floor(Date.now() / 1000 - secs) : undefined
+        const after = day > 0 ? day : secs ? Math.floor(Date.now() / 1000 - secs) : undefined
+        const before = day > 0 ? day + 86400 : undefined
         let path
         if (search !== "") {
             // Semantic search ranks by similarity; it does not page.
             path = "/api/events/search" + App.query({
                 query: search, search_type: "description,thumbnail", limit: 50,
-                cameras: camera || "all", labels: label || "all", after: after
+                cameras: camera || "all", labels: label || "all", zones: zone || "all",
+                after: after, before: before
             })
         } else {
             path = "/api/events" + App.query({
-                cameras: camera || "all", labels: label || "all", limit: 60,
-                offset: events.count, after: after, include_thumbnails: 0
+                cameras: camera || "all", labels: label || "all", zones: zone || "all", limit: 60,
+                offset: events.count, after: after, before: before, include_thumbnails: 0
             })
         }
         App.get(path, (ok, data) => {
@@ -62,8 +68,10 @@ Kirigami.ScrollablePage {
         })
     }
     Component.onCompleted: reload()
-    onCameraChanged: reload()
+    onCameraChanged: { if (zone !== "" && zones.indexOf(zone) < 0) zone = ""; reload() }
     onLabelChanged: reload()
+    onZoneChanged: reload()
+    onDayChanged: reload()
     onRangeChanged: reload()
     onSearchChanged: reload()
 
@@ -91,9 +99,20 @@ Kirigami.ScrollablePage {
                 onActivated: index => page.label = index === 0 ? "" : App.labels[index - 1]
             }
             Controls.ComboBox {
+                visible: page.zones.length > 0
+                model: [qsTr("All zones")].concat(page.zones.map(App.labelName))
+                currentIndex: page.zone === "" ? 0 : page.zones.indexOf(page.zone) + 1
+                onActivated: index => page.zone = index === 0 ? "" : page.zones[index - 1]
+            }
+            Controls.ComboBox {
+                visible: page.day === 0
                 model: page.ranges.map(r => r.text)
                 currentIndex: page.range
                 onActivated: index => page.range = index
+            }
+            DayButton {
+                day: page.day
+                onDayChanged: page.day = day
             }
         }
     }

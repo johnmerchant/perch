@@ -100,6 +100,17 @@ pub mod qobject {
         #[cxx_name = "setActivationToken"]
         fn set_activation_token(&self, token: &QString);
 
+        /// The GPL's full text, for the About page.
+        #[qinvokable]
+        #[cxx_name = "licenseText"]
+        fn license_text(&self) -> QString;
+
+        /// What the Plasma tray applet shows (see `perch --tray-status`), as
+        /// JSON: connection, cameras, unreviewed alerts, recent reviews.
+        #[qinvokable]
+        #[cxx_name = "setTrayState"]
+        fn set_tray_state(&self, json: &QString);
+
         #[qsignal]
         fn replied(self: Pin<&mut Self>, id: i32, status: i32, body: QString);
 
@@ -115,13 +126,23 @@ pub mod qobject {
         #[qsignal]
         #[cxx_name = "activationRequested"]
         fn activation_requested(self: Pin<&mut Self>, token: QString);
+
+        /// The tray applet asked for its status: it is in the panel.
+        #[qsignal]
+        #[cxx_name = "trayPolled"]
+        fn tray_polled(self: Pin<&mut Self>);
+
+        /// An action from the tray applet: one of instance::COMMANDS.
+        #[qsignal]
+        #[cxx_name = "trayCommand"]
+        fn tray_command(self: Pin<&mut Self>, name: QString, arg: QString);
     }
 
     impl cxx_qt::Threading for FrigateClient {}
     impl cxx_qt::Initialize for FrigateClient {}
 }
 
-use crate::{events, instance, proxy, session};
+use crate::{events, instance, proxy, session, tray};
 use core::pin::Pin;
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{QString, QUrl};
@@ -201,7 +222,7 @@ fn autostart_file() -> Option<PathBuf> {
     Some(config.join("autostart").join("org.perch.Perch.desktop"))
 }
 
-fn cache_dir() -> PathBuf {
+pub fn cache_dir() -> PathBuf {
     std::env::var_os("XDG_CACHE_HOME")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
@@ -233,9 +254,22 @@ impl cxx_qt::Initialize for qobject::FrigateClient {
         proxy::start();
         std::thread::spawn(prune_cache);
         let qt_thread = self.qt_thread();
-        instance::listen(move |token| {
-            let _ = qt_thread
-                .queue(move |this| this.activation_requested(QString::from(token.as_str())));
+        instance::listen(move |request| match request {
+            instance::Request::Activate(token) => {
+                let _ = qt_thread
+                    .queue(move |this| this.activation_requested(QString::from(token.as_str())));
+                None
+            }
+            instance::Request::Status { expanded } => {
+                let _ = qt_thread.queue(|this| this.tray_polled());
+                Some(tray::status(expanded))
+            }
+            instance::Request::Command(name, arg) => {
+                let _ = qt_thread.queue(move |this| {
+                    this.tray_command(QString::from(name.as_str()), QString::from(arg.as_str()))
+                });
+                Some(String::new())
+            }
         });
     }
 }
@@ -470,6 +504,14 @@ impl qobject::FrigateClient {
             }
         };
         result.is_ok()
+    }
+
+    pub fn license_text(&self) -> QString {
+        QString::from(include_str!("../LICENSE"))
+    }
+
+    pub fn set_tray_state(&self, json: &QString) {
+        tray::set_state(json.to_string());
     }
 
     pub fn set_activation_token(&self, token: &QString) {

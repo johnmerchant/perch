@@ -9,12 +9,14 @@ Kirigami.ScrollablePage {
     title: qsTr("Live")
 
     actions: [
+        // A setting, kept between runs (also in View and in Settings).
         Kirigami.Action {
-            icon.name: App.settings.gridVideo ? "view-preview" : "media-playback-start"
-            text: App.settings.gridVideo ? qsTr("Snapshots") : qsTr("Live Video")
-            tooltip: App.settings.gridVideo ? qsTr("Show snapshots, refreshed every few seconds")
-                                            : qsTr("Play every camera's live video")
-            onTriggered: App.settings.gridVideo = !App.settings.gridVideo
+            icon.name: "media-playback-start"
+            text: qsTr("Live Video")
+            tooltip: qsTr("Play every camera's live video, instead of snapshots refreshed every few seconds")
+            checkable: true
+            checked: App.settings.gridVideo
+            onToggled: App.settings.gridVideo = checked
         }
     ]
 

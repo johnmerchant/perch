@@ -31,10 +31,12 @@ fn main() {
         .qrc_resources([
             "data/icons/hicolor/scalable/apps/org.perch.Perch.svg",
             "data/icons/hicolor/scalable/apps/org.perch.Perch-alert.svg",
+            "data/icons/hicolor/scalable/apps/org.perch.Perch-symbolic.svg",
+            "data/icons/hicolor/scalable/apps/org.perch.Perch-alert-symbolic.svg",
         ])
         .qt_module("Network")
         .files(["src/client_object.rs", "src/native.rs"])
-        .cpp_files(["cpp/auth_nam.cpp", "cpp/app.cpp"])
+        .cpp_files(["cpp/app.cpp"])
         .qt_module("Widgets")
         .qt_module("QuickControls2")
         .qt_module("Quick")

@@ -21,8 +21,16 @@ Kirigami.ApplicationWindow {
     property string section: ""
     /// Notifications are paused until this time (ms since epoch); Infinity for good.
     property real pausedUntil: 0
-    readonly property bool paused: pausedUntil > Date.now()
-    readonly property bool trayInUse: App.settings.showTray && tray.available
+    readonly property bool paused: pausedUntil > now
+    /// A clock for the bindings above and below, to the half minute.
+    property real now: Date.now()
+    Timer { interval: 30000; running: true; repeat: true; onTriggered: root.now = Date.now() }
+
+    /// When the Plasma tray applet last asked for its status (ms). While it
+    /// asks, it is the tray, and the plain tray icon stays hidden.
+    property real appletSeen: 0
+    readonly property bool appletHosted: now - appletSeen < 45000
+    readonly property bool trayInUse: appletHosted || (App.settings.showTray && tray.available)
 
     pageStack.globalToolBar.style: Kirigami.ApplicationHeaderStyle.ToolBar
     pageStack.globalToolBar.showNavigationButtons: Kirigami.ApplicationHeaderStyle.ShowBackButton
@@ -74,8 +82,7 @@ Kirigami.ApplicationWindow {
     }
     // Test hook: PERCH_PAGE opens a section ("review"), a camera
     // ("camera:front"), its history ("history:front"), the latest review
-    // item ("playback") or tracked object ("event"), the tray popup
-    // ("popup"), the date picker, a System tab ("system:logs"), Review's
+    // item ("playback") or tracked object ("event"), the date picker, a System tab ("system:logs"), Review's
     // detections ("review:detection"), the export dialog, full screen, the
     // live video grid ("livevideo", which saves that setting: run with a
     // scratch XDG_CONFIG_HOME) or the connect page after signing out
@@ -89,7 +96,6 @@ Kirigami.ApplicationWindow {
         else if (kind === "history") openHistory(arg || App.cameras[0], Date.now() / 1000 - 1800)
         else if (kind === "playback") App.get("/api/review?limit=1", (ok, d) => { if (ok && d.length) openReview(d[0]) })
         else if (kind === "event") App.get("/api/events?limit=1", (ok, d) => { if (ok && d.length) openEvent(d[0]) })
-        else if (kind === "popup") trayPopup.toggle()
         else if (kind === "datepicker") { go("history"); pageStack.currentItem.pickDate() }
         else if (kind === "system") go("system", { tab: arg || "overview" })
         else if (kind === "review") go("review", { severity: arg || "alert" })
@@ -192,6 +198,184 @@ Kirigami.ApplicationWindow {
             showMain()
     }
 
+    // ---- Actions --------------------------------------------------------------
+    // Shared by the sidebar and the main menu, so each shortcut is defined once.
+
+    component Section: Kirigami.Action {
+        property string name
+        checkable: true
+        checked: root.section === name
+        enabled: App.connected
+        onTriggered: root.go(name)
+    }
+    Section { id: liveAction; name: "live"; text: qsTr("Live"); icon.name: "camera-web"; shortcut: "Ctrl+1" }
+    Section {
+        id: reviewAction; name: "review"; icon.name: "view-media-recent"; shortcut: "Ctrl+2"
+        text: App.unreviewedAlerts > 0 ? qsTr("Review (%1)").arg(App.unreviewedAlerts) : qsTr("Review")
+    }
+    Section { id: exploreAction; name: "explore"; text: qsTr("Explore"); icon.name: "search"; shortcut: "Ctrl+3" }
+    Section { id: historyAction; name: "history"; text: qsTr("History"); icon.name: "view-history"; shortcut: "Ctrl+4" }
+    Section { id: exportsAction; name: "exports"; text: qsTr("Exports"); icon.name: "document-export"; shortcut: "Ctrl+5" }
+    Section { id: systemAction; name: "system"; text: qsTr("System"); icon.name: "computer"; shortcut: "Ctrl+6" }
+    Kirigami.Action { id: separatorAction; separator: true }
+    Section { id: settingsAction; name: "settings"; text: qsTr("Configure Perch…"); icon.name: "configure"; shortcut: StandardKey.Preferences }
+    Section { id: aboutAction; name: "about"; text: qsTr("About Perch"); icon.name: "help-about" }
+
+    Kirigami.Action {
+        id: liveVideoAction
+        text: qsTr("Live Video")
+        icon.name: "media-playback-start"
+        tooltip: qsTr("Play every camera's live video in the grid, instead of snapshots")
+        shortcut: "Ctrl+L"
+        checkable: true
+        checked: App.settings.gridVideo
+        onToggled: App.settings.gridVideo = checked
+    }
+    Kirigami.Action {
+        id: menubarAction
+        text: qsTr("Show Menubar")
+        icon.name: "show-menu"
+        shortcut: "Ctrl+M"
+        checkable: true
+        checked: App.settings.showMenubar
+        onToggled: App.settings.showMenubar = checked
+    }
+    Kirigami.Action {
+        id: fullScreenAction
+        text: qsTr("Full Screen Mode")
+        icon.name: "view-fullscreen"
+        shortcut: StandardKey.FullScreen
+        checkable: true
+        checked: root.visibility === Window.FullScreen
+        onTriggered: root.visibility === Window.FullScreen ? root.showNormal() : root.showFullScreen()
+    }
+
+    // ---- Main menu ------------------------------------------------------------
+    // A menu bar, as KDE apps have; Ctrl+M hides it, and the same menus then
+    // open from the button at the top of the sidebar.
+
+    Component {
+        id: fileMenu
+        Controls.Menu {
+            title: qsTr("&File")
+            Controls.MenuItem {
+                text: qsTr("Connect to Server…"); icon.name: "network-connect"
+                onTriggered: root.showConnect()
+            }
+            Controls.MenuItem {
+                text: qsTr("Open Frigate in Browser"); icon.name: "internet-web-browser"
+                enabled: App.connected
+                onTriggered: Qt.openUrlExternally(App.client.apiUrl("/"))
+            }
+            Controls.MenuSeparator {}
+            Controls.MenuItem {
+                text: qsTr("Close Window"); icon.name: "window-close"
+                onTriggered: root.close()
+            }
+            Controls.MenuItem {
+                text: qsTr("&Quit"); icon.name: "application-exit"
+                onTriggered: Qt.quit()
+            }
+        }
+    }
+    Component {
+        id: viewMenu
+        Controls.Menu {
+            title: qsTr("&View")
+            Controls.MenuItem { action: liveVideoAction }
+            Controls.MenuSeparator {}
+            Controls.MenuItem { action: fullScreenAction }
+            Controls.MenuItem { action: menubarAction }
+        }
+    }
+    Component {
+        id: goMenu
+        Controls.Menu {
+            title: qsTr("&Go")
+            Controls.MenuItem { action: liveAction }
+            Controls.MenuItem { action: reviewAction }
+            Controls.MenuItem { action: exploreAction }
+            Controls.MenuItem { action: historyAction }
+            Controls.MenuItem { action: exportsAction }
+            Controls.MenuItem { action: systemAction }
+            Controls.MenuSeparator {}
+            Controls.Menu {
+                title: qsTr("Cameras")
+                enabled: App.connected
+                Repeater {
+                    model: App.cameras
+                    Controls.MenuItem {
+                        required property string modelData
+                        text: App.cameraName(modelData)
+                        icon.name: "camera-web"
+                        onTriggered: root.openCamera(modelData)
+                    }
+                }
+            }
+        }
+    }
+    Component {
+        id: notificationsMenu
+        Controls.Menu {
+            title: qsTr("&Notifications")
+            Controls.MenuItem { text: qsTr("Pause for 30 Minutes"); onTriggered: root.pauseFor(30) }
+            Controls.MenuItem { text: qsTr("Pause for 1 Hour"); onTriggered: root.pauseFor(60) }
+            Controls.MenuItem { text: qsTr("Pause for 8 Hours"); onTriggered: root.pauseFor(480) }
+            Controls.MenuItem { text: qsTr("Pause Until I Resume"); onTriggered: root.pauseFor(0) }
+            Controls.MenuItem {
+                text: qsTr("Resume"); icon.name: "media-playback-start"
+                enabled: root.paused
+                onTriggered: root.pausedUntil = 0
+            }
+            Controls.MenuSeparator {}
+            Controls.MenuItem {
+                text: qsTr("Configure Notifications…"); icon.name: "preferences-desktop-notification"
+                onTriggered: Qt.openUrlExternally("systemsettings://kcm_notifications")
+            }
+        }
+    }
+    Component {
+        id: settingsMenu
+        Controls.Menu {
+            title: qsTr("&Settings")
+            Controls.MenuItem { action: menubarAction }
+            Controls.MenuSeparator {}
+            Controls.MenuItem { action: settingsAction }
+        }
+    }
+    Component {
+        id: helpMenu
+        Controls.Menu {
+            title: qsTr("&Help")
+            Controls.MenuItem {
+                text: qsTr("Frigate Documentation"); icon.name: "help-contents"
+                onTriggered: Qt.openUrlExternally("https://docs.frigate.video")
+            }
+            Controls.MenuItem {
+                text: qsTr("Report a Bug…"); icon.name: "tools-report-bug"
+                onTriggered: Qt.openUrlExternally("https://github.com/johnmerchant/perch/issues")
+            }
+            Controls.MenuSeparator {}
+            Controls.MenuItem { action: aboutAction }
+        }
+    }
+    readonly property var menus: [fileMenu, viewMenu, goMenu, notificationsMenu, settingsMenu, helpMenu]
+
+    menuBar: Controls.MenuBar {
+        id: menuBar
+        visible: App.settings.showMenubar
+        Component.onCompleted: { for (const m of root.menus) addMenu(m.createObject(menuBar)) }
+    }
+    Controls.Menu {
+        id: hamburger
+        Component.onCompleted: { for (const m of root.menus) addMenu(m.createObject(hamburger)) }
+    }
+
+    function pauseFor(minutes) {
+        now = Date.now()
+        pausedUntil = minutes > 0 ? now + minutes * 60000 : Infinity
+    }
+
     // ---- Sidebar -----------------------------------------------------------
 
     globalDrawer: Kirigami.GlobalDrawer {
@@ -199,30 +383,26 @@ Kirigami.ApplicationWindow {
         isMenu: false
         modal: !root.wideScreen
         collapsible: true
-        enabled: App.connected
         handleVisible: modal && App.connected
         width: Kirigami.Units.gridUnit * 12
-
-        component Section: Kirigami.Action {
-            property string name
-            checkable: true
-            checked: root.section === name
-            onTriggered: root.go(name)
+        header: Controls.ToolBar {
+            visible: !App.settings.showMenubar
+            contentItem: RowLayout {
+                Item { Layout.fillWidth: true }
+                Controls.ToolButton {
+                    id: hamburgerButton
+                    icon.name: "application-menu"
+                    text: qsTr("Main Menu")
+                    display: Controls.AbstractButton.IconOnly
+                    onClicked: hamburger.popup(hamburgerButton, 0, height)
+                    Controls.ToolTip.text: text; Controls.ToolTip.visible: hovered
+                }
+            }
         }
 
         actions: [
-            Section { name: "live"; text: qsTr("Live"); icon.name: "camera-web"; shortcut: "Ctrl+1" },
-            Section {
-                name: "review"; icon.name: "view-media-recent"; shortcut: "Ctrl+2"
-                text: App.unreviewedAlerts > 0 ? qsTr("Review (%1)").arg(App.unreviewedAlerts) : qsTr("Review")
-            },
-            Section { name: "explore"; text: qsTr("Explore"); icon.name: "search"; shortcut: "Ctrl+3" },
-            Section { name: "history"; text: qsTr("History"); icon.name: "view-history"; shortcut: "Ctrl+4" },
-            Section { name: "exports"; text: qsTr("Exports"); icon.name: "document-export"; shortcut: "Ctrl+5" },
-            Section { name: "system"; text: qsTr("System"); icon.name: "computer"; shortcut: "Ctrl+6" },
-            Kirigami.Action { separator: true },
-            Section { name: "settings"; text: qsTr("Settings"); icon.name: "settings-configure"; shortcut: StandardKey.Preferences },
-            Section { name: "about"; text: qsTr("About Perch"); icon.name: "help-about" }
+            liveAction, reviewAction, exploreAction, historyAction, exportsAction, systemAction,
+            separatorAction, settingsAction, aboutAction
         ]
     }
 
@@ -245,16 +425,20 @@ Kirigami.ApplicationWindow {
 
     // ---- Tray ----------------------------------------------------------------
 
+    // On Plasma the tray is Perch's applet (plasmoid/), which runs in
+    // plasmashell and asks the app for what to show (perch --tray-status).
+    // Elsewhere, or until the applet is added, a plain tray icon does.
     Platform.SystemTrayIcon {
         id: tray
-        visible: App.settings.showTray
-        icon.source: root.iconBase + (App.unreviewedAlerts > 0 ? "org.perch.Perch-alert.svg" : "org.perch.Perch.svg")
-        tooltip: !App.connected ? qsTr("Perch — not connected")
-               : App.unreviewedAlerts > 0 ? (App.unreviewedAlerts === 1 ? qsTr("Perch — 1 alert to review") : qsTr("Perch — %1 alerts to review").arg(App.unreviewedAlerts))
-               : (App.cameras.length === 1 ? qsTr("Perch — watching 1 camera") : qsTr("Perch — watching %1 cameras").arg(App.cameras.length))
+        visible: App.settings.showTray && !root.appletHosted
+        // The SVG itself, not a theme name: the panel may not find the name in
+        // its own icon theme (a user install, a Flatpak), and then shows a
+        // blank slot. White, as symbolic tray icons are on Plasma's panels.
+        icon.source: root.iconBase + (App.unreviewedAlerts > 0 ? "org.perch.Perch-alert-symbolic.svg" : "org.perch.Perch-symbolic.svg")
+        tooltip: root.trayTooltip
         onActivated: reason => {
-            if (reason === Platform.SystemTrayIcon.Trigger) trayPopup.toggle()
-            else if (reason === Platform.SystemTrayIcon.MiddleClick) root.visible ? root.hide() : root.showMain()
+            if (reason === Platform.SystemTrayIcon.Trigger || reason === Platform.SystemTrayIcon.MiddleClick)
+                root.visible && root.active ? root.hide() : root.showMain()
         }
         menu: Platform.Menu {
             Platform.MenuItem { text: qsTr("Open Perch"); onTriggered: root.showMain() }
@@ -281,10 +465,10 @@ Kirigami.ApplicationWindow {
             Platform.MenuSeparator {}
             Platform.Menu {
                 title: root.paused ? qsTr("Notifications Paused") : qsTr("Pause Notifications")
-                Platform.MenuItem { text: qsTr("For 30 Minutes"); onTriggered: root.pausedUntil = Date.now() + 30 * 60000 }
-                Platform.MenuItem { text: qsTr("For 1 Hour"); onTriggered: root.pausedUntil = Date.now() + 3600000 }
-                Platform.MenuItem { text: qsTr("For 8 Hours"); onTriggered: root.pausedUntil = Date.now() + 8 * 3600000 }
-                Platform.MenuItem { text: qsTr("Until I Resume"); onTriggered: root.pausedUntil = Infinity }
+                Platform.MenuItem { text: qsTr("For 30 Minutes"); onTriggered: root.pauseFor(30) }
+                Platform.MenuItem { text: qsTr("For 1 Hour"); onTriggered: root.pauseFor(60) }
+                Platform.MenuItem { text: qsTr("For 8 Hours"); onTriggered: root.pauseFor(480) }
+                Platform.MenuItem { text: qsTr("Until I Resume"); onTriggered: root.pauseFor(0) }
                 Platform.MenuSeparator {}
                 Platform.MenuItem { text: qsTr("Resume"); enabled: root.paused; onTriggered: root.pausedUntil = 0 }
             }
@@ -293,13 +477,82 @@ Kirigami.ApplicationWindow {
         }
     }
 
-    TrayPopup {
-        id: trayPopup
-        paused: root.paused
-        onPauseToggled: p => root.pausedUntil = p ? Infinity : 0
-        onOpenCamera: camera => root.openCamera(camera)
-        onOpenReview: item => root.openReview(item)
-        onOpenApp: name => { if (App.connected) root.go(name); root.showMain() }
+    readonly property string trayTooltip: !App.connected ? qsTr("Not connected")
+        : !App.client.online ? qsTr("Reconnecting…")
+        : App.unreviewedAlerts > 0 ? (App.unreviewedAlerts === 1 ? qsTr("1 alert to review") : qsTr("%1 alerts to review").arg(App.unreviewedAlerts))
+        : (App.cameras.length === 1 ? qsTr("Watching 1 camera") : qsTr("Watching %1 cameras").arg(App.cameras.length))
+
+    // What the applet shows: published to the app's Rust side, which adds
+    // camera snapshots and answers the applet.
+    property var trayRecent: []
+    property var trayThumbs: ({})
+    function refreshTrayRecent() {
+        if (!App.connected) { trayRecent = []; return }
+        // The day's alerts and detections: the applet's timeline.
+        App.get("/api/review" + App.query({ limit: 40, after: Math.floor(Date.now() / 1000 - 86400) }), (ok, data) => {
+            if (!ok || !Array.isArray(data)) return
+            trayRecent = data
+            for (const r of data) {
+                if (r.thumb_path && !trayThumbs[r.id])
+                    App.download(App.filePath(r.thumb_path), "", (ok, file) => {
+                        if (!ok) return
+                        const t = Object.assign({}, root.trayThumbs); t[r.id] = file; root.trayThumbs = t
+                    })
+            }
+        })
+    }
+    Timer { interval: 60000; running: App.connected; repeat: true; triggeredOnStart: true; onTriggered: root.refreshTrayRecent() }
+    Connections {
+        target: App
+        function onReviewUpdate(u) { if (u.type === "new" || u.type === "end") trayRefresh.restart() }
+    }
+    Timer { id: trayRefresh; interval: 2000; onTriggered: root.refreshTrayRecent() }
+
+    readonly property string trayState: JSON.stringify({
+        connected: App.connected,
+        online: App.client.online,
+        tooltip: trayTooltip,
+        unreviewedAlerts: App.unreviewedAlerts,
+        paused: paused,
+        pausedUntil: pausedUntil === Infinity ? -1 : pausedUntil,
+        // Live video and clips play through the app's local proxy (for this
+        // user only), which holds the login.
+        cameras: App.cameras.map(c => ({ name: c, title: App.cameraName(c), live: App.liveUrl(c).toString() })),
+        recent: trayRecent.map(root.trayItem),
+        notifications: trayNotifications
+    })
+    function trayItem(r) {
+        return {
+            id: r.id, camera: r.camera, cameraTitle: App.cameraName(r.camera),
+            labels: App.labelsText(r), time: App.time(r.start_time), ago: App.ago(r.start_time),
+            start: r.start_time, end: r.end_time || 0,
+            severity: r.severity, reviewed: !!r.has_been_reviewed, thumb: trayThumbs[r.id] || "",
+            // The camera's recording over the item's span: that endpoint
+            // supports range requests, which the player needs to seek;
+            // /api/review/<id>/clip.mp4 does not.
+            clip: App.media("/api/" + r.camera + "/start/" + Math.floor(r.start_time - 2) + "/end/"
+                            + Math.ceil((r.end_time || Date.now() / 1000) + 2) + "/clip.mp4").toString()
+        }
+    }
+    /// What Perch has notified, newest first, for the applet.
+    property var trayNotifications: []
+    function rememberNotification(entry) {
+        trayNotifications = [Object.assign({ at: Date.now() }, entry)].concat(trayNotifications).slice(0, 20)
+    }
+    onTrayStateChanged: App.client.setTrayState(trayState)
+
+    Connections {
+        target: App.client
+        function onTrayPolled() { root.appletSeen = root.now = Date.now() }
+        function onTrayCommand(name, arg) {
+            if (name === "open") root.showMain()
+            else if (name === "section") { if (root.sections[arg]) { root.go(arg); root.showMain() } }
+            else if (name === "camera") { if (App.cameras.indexOf(arg) >= 0) root.openCamera(arg) }
+            else if (name === "review") App.get("/api/review/" + encodeURIComponent(arg), (ok, item) => { if (ok && item && item.id) root.openReview(item) })
+            else if (name === "reviewed") { App.markReviewed([arg]); trayRefresh.restart() }
+            else if (name === "pause") root.pauseFor(parseInt(arg) || 0)
+            else if (name === "resume") root.pausedUntil = 0
+        }
     }
 
     // ---- Notifications -------------------------------------------------------
@@ -343,6 +596,7 @@ Kirigami.ApplicationWindow {
         })
         if (image) n.urls = [new URL(image)]
         n.sendEvent()
+        rememberNotification(Object.assign(trayItem(item), { title: n.title, text: n.text, thumb: image || "" }))
     }
 
     Component {
@@ -387,6 +641,7 @@ Kirigami.ApplicationWindow {
                 title: qsTr("Lost the connection to Frigate"),
                 text: qsTr("Perch keeps trying; alerts may be missed until it is back.")
             }).sendEvent()
+            root.rememberNotification({ title: qsTr("Lost the connection to Frigate"), text: "", severity: "connection" })
         }
     }
     Connections {
@@ -398,6 +653,7 @@ Kirigami.ApplicationWindow {
                     title: qsTr("Connected to Frigate again"),
                     text: ""
                 }).sendEvent()
+                root.rememberNotification({ title: qsTr("Connected to Frigate again"), text: "", severity: "connection" })
             }
         }
     }

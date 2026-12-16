@@ -26,6 +26,7 @@ QtObject {
         property bool showTray: true
         property bool closeToTray: true
         property bool startHidden: false
+        property bool showMenubar: true
     }
 
     readonly property FrigateClient client: FrigateClient {
@@ -72,6 +73,17 @@ QtObject {
         for (const c of Object.values(config.cameras))
             for (const t of (c.objects && c.objects.track) || [])
                 set[t] = true
+        return Object.keys(set).sort()
+    }
+
+    /// Zone names on `camera`, or on any camera when it is "".
+    function zonesFor(camera) {
+        if (!config)
+            return []
+        const set = {}
+        for (const name of camera ? [camera] : Object.keys(config.cameras))
+            for (const z of Object.keys((config.cameras[name] && config.cameras[name].zones) || {}))
+                set[z] = true
         return Object.keys(set).sort()
     }
 
@@ -148,7 +160,8 @@ QtObject {
         }
         return diskPath
     }
-    function image(path) { return path ? client.apiUrl(path) : "" }
+    // Images load through the local proxy, which adds the login token.
+    function image(path) { return path ? client.mediaUrl(path) : "" }
     function media(path) { return client.mediaUrl(path) }
 
     /// The go2rtc stream to watch for a camera, by the quality setting.

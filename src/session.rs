@@ -29,12 +29,6 @@ pub fn current() -> Option<Arc<Session>> {
 }
 
 pub fn set_current(session: Option<Arc<Session>>) {
-    let token = session.as_ref().and_then(|s| s.token());
-    let origin = session
-        .as_ref()
-        .map(|s| origin(&s.base))
-        .unwrap_or_default();
-    crate::native::set_qml_auth(&origin, token.as_deref().unwrap_or(""));
     *CURRENT.write().unwrap() = session;
 }
 
@@ -71,11 +65,7 @@ impl Session {
     }
 
     fn set_token(&self, token: Option<String>) {
-        *self.token.write().unwrap() = token.clone();
-        // Only the current session's token goes to QML's image loader.
-        if current().is_some_and(|c| std::ptr::eq(&*c, self)) {
-            crate::native::set_qml_auth(&origin(&self.base), token.as_deref().unwrap_or(""));
-        }
+        *self.token.write().unwrap() = token;
     }
 
     pub fn url(&self, path: &str) -> String {

@@ -19,7 +19,6 @@
         kirigami-addons
         qqc2-desktop-style
         knotifications
-        layer-shell-qt
         breeze-icons
       ];
       # cxx-qt asks qmake where Qt's libraries live and expects every module
@@ -43,6 +42,12 @@
           postInstall = ''
             mkdir -p $out/share
             cp -r data/applications data/knotifications6 data/icons $out/share/
+            # The tray applet, with the app's absolute path: plasmashell's PATH
+            # need not have it.
+            applet=$out/share/plasma/plasmoids/org.perch.tray
+            mkdir -p $applet
+            cp -r plasmoid/package/. $applet/
+            substituteInPlace $applet/contents/ui/main.qml --replace-fail '"@PERCH@"' "\"$out/bin/perch\""
           '';
           meta = {
             description = "Native Qt/KDE client for the Frigate NVR";

@@ -11,6 +11,11 @@ Kirigami.ScrollablePage {
 
     property string severity: "alert"
     property string camera: ""
+    property string label: ""
+    property string zone: ""
+    /// One day's local midnight (Unix seconds), or 0 for any.
+    property real day: 0
+    readonly property var zones: App.zonesFor(camera)
     property bool showReviewed: false
     property bool loading: false
     property bool exhausted: false
@@ -27,9 +32,11 @@ Kirigami.ScrollablePage {
             return
         loading = true
         const last = items.count ? items.get(items.count - 1).item.start_time : undefined
+        const dayEnd = day > 0 ? day + 86400 : undefined
         App.get("/api/review" + App.query({
-            severity: severity, cameras: camera || "all", limit: 50,
-            reviewed: showReviewed ? undefined : 0, before: last
+            severity: severity, cameras: camera || "all", labels: label || "all", zones: zone || "all",
+            limit: 50, reviewed: showReviewed ? undefined : 0,
+            before: last !== undefined ? last : dayEnd, after: day > 0 ? day : undefined
         }), (ok, data) => {
             loading = false
             if (!ok || !Array.isArray(data)) {
@@ -43,14 +50,20 @@ Kirigami.ScrollablePage {
     }
     Component.onCompleted: reload()
     onSeverityChanged: reload()
-    onCameraChanged: reload()
+    onCameraChanged: { if (zone !== "" && zones.indexOf(zone) < 0) zone = ""; reload() }
+    onLabelChanged: reload()
+    onZoneChanged: reload()
+    onDayChanged: reload()
     onShowReviewedChanged: reload()
 
     Connections {
         target: App
         function onReviewUpdate(u) {
-            if (u.type === "new" && u.after.severity === page.severity
-                    && (page.camera === "" || u.after.camera === page.camera))
+            const d = u.after.data || {}
+            if (u.type === "new" && u.after.severity === page.severity && page.day === 0
+                    && (page.camera === "" || u.after.camera === page.camera)
+                    && (page.label === "" || (d.objects || []).indexOf(page.label) >= 0)
+                    && (page.zone === "" || (d.zones || []).indexOf(page.zone) >= 0))
                 items.insert(0, { item: u.after, day: App.day(u.after.start_time) })
         }
     }
@@ -99,6 +112,21 @@ Kirigami.ScrollablePage {
                 model: [qsTr("All cameras")].concat(App.cameras.map(App.cameraName))
                 currentIndex: page.camera === "" ? 0 : App.cameras.indexOf(page.camera) + 1
                 onActivated: index => page.camera = index === 0 ? "" : App.cameras[index - 1]
+            }
+            Controls.ComboBox {
+                model: [qsTr("All objects")].concat(App.labels.map(App.labelName))
+                currentIndex: page.label === "" ? 0 : App.labels.indexOf(page.label) + 1
+                onActivated: index => page.label = index === 0 ? "" : App.labels[index - 1]
+            }
+            Controls.ComboBox {
+                visible: page.zones.length > 0
+                model: [qsTr("All zones")].concat(page.zones.map(App.labelName))
+                currentIndex: page.zone === "" ? 0 : page.zones.indexOf(page.zone) + 1
+                onActivated: index => page.zone = index === 0 ? "" : page.zones[index - 1]
+            }
+            DayButton {
+                day: page.day
+                onDayChanged: page.day = day
             }
             Controls.Switch {
                 text: qsTr("Show reviewed")

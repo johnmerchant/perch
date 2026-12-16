@@ -3,19 +3,21 @@ import org.kde.kirigamiaddons.formcard as FormCard
 import org.perch
 
 FormCard.AboutPage {
+    id: page
+
     aboutData: ({
         displayName: "Perch",
         productName: "perch",
         componentName: "perch",
         shortDescription: qsTr("A desktop client for the Frigate NVR"),
-        homepage: "",
-        bugAddress: "",
+        homepage: "https://github.com/johnmerchant/perch",
+        bugAddress: "https://github.com/johnmerchant/perch/issues",
         version: Qt.application.version || "0.1.0",
         otherText: App.client.version ? qsTr("Connected to Frigate %1").arg(App.client.version) : "",
         authors: [{ name: "John Merchant", task: qsTr("Author"), emailAddress: "", webAddress: "", avatarUrl: "" }],
         credits: [],
         translators: [],
-        licenses: [{ name: "GNU General Public License v3 or later", text: "", spdx: "GPL-3.0-or-later" }],
+        licenses: [{ name: "GNU General Public License v3 or later", text: App.client.licenseText(), spdx: "GPL-3.0-or-later" }],
         copyrightStatement: "© 2026 John Merchant",
         desktopFileName: "org.perch.Perch"
     })
