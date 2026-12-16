@@ -49,6 +49,17 @@ Recorded video plays from Frigate's VOD (HLS) endpoints when they work, and
 falls back to the MP4 clip endpoints otherwise. If seeking in History is slow
 on your server, check that `/vod/` answers through your proxy.
 
+## Installing
+
+Each [release](https://github.com/johnmerchant/perch/releases) has packages
+for Debian, Ubuntu, Fedora, openSUSE and Arch, and a Flatpak bundle. Every
+file is signed with the release key `perch-release-key.asc`, fingerprint
+
+    A9E4 314A 5C43 878D 32AF  EBDF C946 D2A0 DA75 CF44
+
+and carries GitHub build provenance (`gh attestation verify FILE --repo
+johnmerchant/perch`). See [docs/packaging.md](docs/packaging.md#signing).
+
 ## Building
 
 The Nix flake provides everything:
