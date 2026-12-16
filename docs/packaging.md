@@ -231,7 +231,10 @@ the smoke test installs layer-shell-qt itself before it starts Perch. This
 happens in the test only: no package depends on it. Delete that block from
 `smoke-test.sh` once the import is gone. The Flatpak doesn't have
 layer-shell-qt, and the KDE runtime doesn't either, so a Flatpak built
-before the import is removed fails at start-up.
+before the import is removed fails at start-up. On Debian 13 and Leap 16.0,
+layer-shell-qt (6.3 and 6.4) is too old for
+`LayerShell.Window.activateOnShow`. Their start-up checks fail until the
+import goes, even though every type check passes there.
 
 ### The other CI jobs
 
