@@ -2,3 +2,7 @@
 /result
 .direnv
 /.qmlls.ini
+/dist
+/.flatpak-builder
+/build-dir
+/repo

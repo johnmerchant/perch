@@ -1,0 +1,63 @@
+id: org.perch.Perch
+runtime: org.kde.Platform
+runtime-version: '6.11'
+sdk: org.kde.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+  # lld: cxx-qt needs lld, gold or mold to link, and the SDK has only ld.bfd.
+  - org.freedesktop.Sdk.Extension.llvm22
+command: perch
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  # Frigate, of course. Sharing the network namespace also shares the
+  # abstract Unix socket namespace, which src/instance.rs uses to keep one
+  # copy running and to raise it.
+  - --share=network
+  # Audio from cameras.
+  - --socket=pulseaudio
+  # The password, in KWallet or any Secret Service store.
+  - --talk-name=org.freedesktop.secrets
+  # Alerts, and the tray icon (Qt's StatusNotifierItem).
+  - --talk-name=org.freedesktop.Notifications
+  - --talk-name=org.kde.StatusNotifierWatcher
+  # Saving clips and exports.
+  - --filesystem=xdg-download
+
+modules:
+  # Kirigami, Kirigami Addons, qqc2-desktop-style and KNotifications all come
+  # with the KDE runtime.
+  - name: perch
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin:/usr/lib/sdk/llvm22/bin
+      env:
+        CARGO_HOME: /run/build/perch/cargo
+        CARGO_NET_OFFLINE: 'true'
+        QMAKE: /usr/bin/qmake
+    build-commands:
+      - cargo --offline build --release --locked
+      - packaging/install.sh "" /app
+      # Flatpak exports only icons named after the app id.
+      - desktop-file-edit --set-icon=org.perch.Perch /app/share/applications/org.perch.Perch.desktop
+    sources:
+      # For a Flathub submission, replace this with the release tag:
+      #   - type: git
+      #     url: https://github.com/johnmerchant/perch.git
+      #     tag: vX.Y.Z
+      #     commit: <sha>
+      - type: dir
+        path: ../..
+        skip:
+          - target
+          - dist
+          - result
+          - .flatpak-builder
+          - build-dir
+          - repo
+      # Every crate in Cargo.lock, fetched by flatpak-builder so cargo can
+      # build offline. Regenerate with packaging/flatpak/update-cargo-sources.sh
+      # whenever Cargo.lock changes.
+      - cargo-sources.json

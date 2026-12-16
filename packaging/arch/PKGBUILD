@@ -1,0 +1,50 @@
+# Maintainer: John Merchant <john@johnmerchant.dev>
+#
+# For the AUR. The release workflow publishes this file, with pkgver and the
+# source checksum filled in, and its .SRCINFO as release assets.
+pkgname=perch
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Desktop client for the Frigate NVR"
+arch=(x86_64 aarch64)
+url="https://github.com/johnmerchant/perch"
+license=(GPL-3.0-or-later)
+depends=(
+    dbus
+    gcc-libs
+    glibc
+    hicolor-icon-theme
+    kirigami
+    kirigami-addons
+    knotifications
+    qqc2-desktop-style
+    qt6-base
+    qt6-declarative
+    qt6-imageformats
+    qt6-multimedia
+    qt6-multimedia-ffmpeg
+    qt6-svg
+)
+makedepends=(cargo lld)
+options=(!lto !debug)
+source=("$pkgname-$pkgver.tar.gz::$url/archive/v$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+prepare() {
+    cd "$pkgname-$pkgver"
+    export RUSTUP_TOOLCHAIN=stable
+    cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+    cd "$pkgname-$pkgver"
+    export RUSTUP_TOOLCHAIN=stable
+    export CARGO_TARGET_DIR=target
+    export QMAKE=/usr/bin/qmake6
+    cargo build --frozen --release
+}
+
+package() {
+    cd "$pkgname-$pkgver"
+    sh packaging/install.sh "$pkgdir" /usr
+}

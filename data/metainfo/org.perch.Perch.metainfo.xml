@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Copyright John Merchant -->
+<component type="desktop-application">
+  <id>org.perch.Perch</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>Perch</name>
+  <summary>Watch cameras and events from a Frigate NVR</summary>
+  <developer id="dev.johnmerchant">
+    <name>John Merchant</name>
+  </developer>
+  <description>
+    <p>
+      Perch is a native desktop client for the Frigate network video
+      recorder, built with Qt and Kirigami so it looks and behaves like any
+      other KDE Plasma app.
+    </p>
+    <ul>
+      <li>Live: every camera in a grid, and low-latency live video with the camera's switches and PTZ controls</li>
+      <li>Review: alerts and detections by day, with unreviewed counts; play, mark reviewed, save, export or delete</li>
+      <li>Explore: tracked objects by camera, object and time, or by description with semantic search</li>
+      <li>History: a day's recordings on a timeline of motion and review items</li>
+      <li>Exports: start, play, save, rename and delete exports</li>
+      <li>System: detectors, GPUs, per-camera rates, storage and service logs</li>
+      <li>A tray icon and desktop notifications for new alerts</li>
+    </ul>
+    <p>
+      The password can be kept in KWallet or any Secret Service store.
+    </p>
+  </description>
+  <launchable type="desktop-id">org.perch.Perch.desktop</launchable>
+  <provides>
+    <binary>perch</binary>
+  </provides>
+  <url type="homepage">https://github.com/johnmerchant/perch</url>
+  <url type="bugtracker">https://github.com/johnmerchant/perch/issues</url>
+  <url type="vcs-browser">https://github.com/johnmerchant/perch</url>
+  <categories>
+    <category>AudioVideo</category>
+    <category>Video</category>
+  </categories>
+  <keywords>
+    <keyword>Frigate</keyword>
+    <keyword>NVR</keyword>
+    <keyword>camera</keyword>
+    <keyword>CCTV</keyword>
+    <keyword>surveillance</keyword>
+  </keywords>
+  <requires>
+    <internet>always</internet>
+  </requires>
+  <supports>
+    <control>pointing</control>
+    <control>keyboard</control>
+  </supports>
+  <content_rating type="oars-1.1"/>
+  <releases>
+    <release version="0.1.0" date="2026-12-17">
+      <description>
+        <p>First release.</p>
+      </description>
+    </release>
+  </releases>
+</component>

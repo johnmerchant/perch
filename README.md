@@ -70,8 +70,9 @@ inputs.perch.inputs.nixpkgs.follows = "nixpkgs";
 ```
 
 Without Nix you need Rust, Qt 6 (Base, Declarative, Multimedia, SVG),
-Kirigami, Kirigami Addons, qqc2-desktop-style, KNotifications and
-layer-shell-qt. cxx-qt finds Qt through `qmake`; set `QMAKE` if the right one
+Kirigami, Kirigami Addons, qqc2-desktop-style and KNotifications. Packages
+for Debian, Ubuntu, Fedora, openSUSE, Arch and Flatpak are built by CI; see
+[docs/packaging.md](docs/packaging.md). cxx-qt finds Qt through `qmake`; set `QMAKE` if the right one
 isn't first on `PATH`.
 
 ## Layout
