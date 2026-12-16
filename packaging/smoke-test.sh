@@ -20,6 +20,24 @@ mkdir -m700 "$XDG_RUNTIME_DIR"
 
 status=0
 
+# Temporary: qml/TrayPopup.qml still imports org.kde.layershell, which is on
+# its way out and so is not a package dependency. While the import is there,
+# install it for the test only. Delete this block once it is gone.
+if grep -q 'org\.kde\.layershell' "$src"/qml/*.qml; then
+    echo "== installing layer-shell-qt for the test (qml/ still imports it)"
+    if command -v apt-get >/dev/null; then
+        apt-get install -y --no-install-recommends qml6-module-org-kde-layershell
+    elif command -v dnf >/dev/null; then
+        dnf -y install layer-shell-qt
+    elif command -v zypper >/dev/null; then
+        zypper --non-interactive install --no-recommends layer-shell-qt6-imports
+    elif command -v pacman >/dev/null; then
+        pacman -S --noconfirm --needed layer-shell-qt
+    else
+        echo "   no package manager here; start-up will fail on the import"
+    fi
+fi
+
 # 1. Types. Each `Alias.Type` the UI uses is compiled inside a Component (so
 #    nothing is shown); an unknown type or a too-old module fails.
 qml=

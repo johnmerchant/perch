@@ -43,7 +43,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - run: pip install --user aiohttp tomlkit
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.x'
+      - run: python3 -m pip install aiohttp tomlkit
       - run: packaging/flatpak/update-cargo-sources.sh
       - name: Check for changes
         run: |
@@ -144,6 +147,9 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+      # Sigstore build provenance for every asset.
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v7
       - name: Check the tag matches Cargo.toml
@@ -164,8 +170,24 @@ jobs:
           cp artifacts/arch/aur/PKGBUILD assets/PKGBUILD
           cp artifacts/arch/aur/.SRCINFO assets/SRCINFO
           cp packaging/flatpak/org.perch.Perch.yml packaging/flatpak/cargo-sources.json assets/
-          (cd assets && sha256sum -- * > SHA256SUMS)
+      - name: Sign
+        env:
+          PERCH_SIGNING_KEY: ${{ secrets.PERCH_SIGNING_KEY }}
+          PERCH_SIGNING_PASSPHRASE: ${{ secrets.PERCH_SIGNING_PASSPHRASE }}
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends rpm
+          packaging/sign.sh assets
           ls -l assets
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: |
+            assets/*.deb
+            assets/*.rpm
+            assets/*.pkg.tar.zst
+            assets/*.flatpak
+            assets/SHA256SUMS
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}

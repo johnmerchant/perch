@@ -78,7 +78,7 @@ sh packaging/install.sh %{buildroot} %{_prefix}
 # rpm's own %%license handles the licence file.
 rm -rf %{buildroot}%{_datadir}/licenses/perch
 # The tray applet is installed only once plasmoid/package exists.
-: > extra.files
+echo '%%dir %{_datadir}/knotifications6' > extra.files
 if [ -d %{buildroot}%{_datadir}/plasma/plasmoids/org.perch.tray ]; then
     echo %{_datadir}/plasma/plasmoids/org.perch.tray >> extra.files
 fi
@@ -95,7 +95,6 @@ appstreamcli validate --no-net %{buildroot}%{_datadir}/metainfo/org.perch.Perch.
 %{_datadir}/knotifications6/perch.notifyrc
 %{_datadir}/metainfo/org.perch.Perch.metainfo.xml
 %{_datadir}/icons/hicolor/*/apps/org.perch.Perch*
-%dir %{_datadir}/knotifications6
 
 %changelog
 * Thu Dec 17 2026 John Merchant <john@johnmerchant.dev> - 0.1.0-1

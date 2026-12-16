@@ -8,6 +8,7 @@ publishes them as a GitHub release.
 - [What Perch needs](#what-perch-needs)
 - [Distribution support](#distribution-support)
 - [How each package is built](#how-each-package-is-built)
+- [Signing](#signing)
 - [Cutting a release](#cutting-a-release)
 - [Submitting to Flathub and the AUR](#submitting-to-flathub-and-the-aur)
 
@@ -20,9 +21,11 @@ publishes them as a GitHub release.
 | KDE Frameworks | 6.5 | Kirigami Addons 1.6 requires it; `Kirigami.Units.cornerRadius` needs 6.2. |
 | Kirigami Addons | 1.6 | `FormCard.FormPlaceholderMessageDelegate` first shipped in 1.6.0. `FormCardDialog` needs 1.1; `DateAndTime.DatePopup` has existed since 0.2. |
 
-The Qt and KDE floors were found by reading the code's imports and the
-upstream history of each type it uses. The oldest stack actually built and
-run is Debian 13 (Qt 6.8, KF 6.13, Kirigami Addons 1.7).
+The Qt and KDE floors come from reading the code's imports and the upstream
+history of each type it uses. They hold at the type level only: every package
+build runs `packaging/smoke-test.sh`, which checks that each type resolves
+and that the app starts. Start-up only reaches the connect page, though, so
+the properties used on later pages aren't checked against old versions.
 
 **Build tools:** a C++17 compiler, `pkg-config`, the D-Bus headers
 (`libdbus-1-dev` / `dbus-devel`, for the `keyring` crate), and **`lld`**.
@@ -79,10 +82,11 @@ Versions as of December 2026.
   distribution's Rust when it is new enough and otherwise install a stable
   toolchain with rustup. Rust is only needed to build: the package depends on
   nothing from it.
-- **Fedora's FFmpeg** (`ffmpeg-free`) can't decode H.264 or HEVC, which is
-  what most cameras record. Live MSE video and recordings then won't play.
-  Swap in RPM Fusion's `ffmpeg-libs`, or use the Flatpak; the freedesktop
-  runtime's `codecs-extra` extension includes them.
+- **Fedora's FFmpeg** (`ffmpeg-free`) leaves out patent-encumbered codecs.
+  H.264 decoding goes through Cisco's openh264, which Fedora installs, and
+  HEVC isn't available at all. A camera that records HEVC needs RPM Fusion's
+  `ffmpeg-libs`, or the Flatpak, whose freedesktop runtime has a
+  `codecs-extra` extension. Video playback on Fedora wasn't tested.
 - Packages are built for **x86_64** only. The scripts work on aarch64, but CI
   doesn't run there.
 
@@ -203,12 +207,92 @@ flatpak-builder --user --install --install-deps-from=flathub --force-clean \
 Install a bundle with `flatpak install --user org.perch.Perch.flatpak`; it
 fetches the KDE runtime from Flathub.
 
+### The smoke test
+
+At the end, each package build script:
+
+1. Installs the package it just built, as a user would, so a wrong dependency
+   name fails the build.
+2. Runs [`packaging/smoke-test.sh`](../packaging/smoke-test.sh), without a
+   display or a Frigate server.
+
+The smoke test does two things:
+
+1. With Qt's `qml` tool, it compiles every Kirigami, Kirigami Addons,
+   notification, tray, multimedia and dialog type the UI uses, against the
+   distribution's versions.
+2. It starts Perch offscreen and waits for the screenshot hook to save the
+   window.
+
+Set `PERCH_SMOKE_TEST=0` to skip both.
+
+*Temporary:* while `qml/TrayPopup.qml` still imports `org.kde.layershell`,
+the smoke test installs layer-shell-qt itself before it starts Perch. This
+happens in the test only: no package depends on it. Delete that block from
+`smoke-test.sh` once the import is gone. The Flatpak doesn't have
+layer-shell-qt, and the KDE runtime doesn't either, so a Flatpak built
+before the import is removed fails at start-up.
+
 ### The other CI jobs
 
 - **check:** `cargo fmt --check`, `cargo clippy -- -D warnings` and
   `cargo test`, all in the flake's dev shell.
 - **nix:** `nix build`.
 - **cargo-sources:** checks that the Flatpak's crate list matches `Cargo.lock`.
+
+## Signing
+
+Every release asset is signed twice:
+
+- **Sigstore build provenance.** The release job attests each package and
+  `SHA256SUMS` with `actions/attest-build-provenance`. This needs no key.
+  Anyone can check that a file was built by this repository's workflow from
+  the tagged commit:
+
+  ```sh
+  gh attestation verify perch_0.2.0-1~debian13_amd64.deb --repo johnmerchant/perch
+  ```
+
+- **The OpenPGP release key**, by
+  [`packaging/sign.sh`](../packaging/sign.sh):
+  - RPMs carry an embedded signature.
+  - Arch packages get a detached `.sig`, as pacman expects.
+  - Every file gets a detached `.asc`, including `SHA256SUMS`.
+  - The public key is published with each release as `perch-release-key.asc`.
+  - The script verifies every signature before the release is created.
+  - If the key isn't configured, the release job fails rather than publish
+    unsigned packages.
+
+### Setting up the release key (once)
+
+1. Make a signing-only key and keep the secret key safe offline:
+
+   ```sh
+   gpg --quick-gen-key "Perch release signing <john@johnmerchant.dev>" ed25519 sign 3y
+   gpg --armor --export-secret-keys <fingerprint> > perch-release-secret.asc
+   ```
+
+2. Store it in the repository's Actions secrets:
+
+   ```sh
+   gh secret set PERCH_SIGNING_KEY < perch-release-secret.asc
+   gh secret set PERCH_SIGNING_PASSPHRASE    # leave unset if the key has none
+   ```
+
+3. Delete the exported file, and publish the fingerprint somewhere users can
+   check it, such as the README.
+
+Better still, put the secrets on a protected `release` environment that only
+`v*` tags may use, and add `environment: release` to the release job.
+
+### Verifying a download
+
+```sh
+gpg --import perch-release-key.asc
+gpg --verify SHA256SUMS.asc SHA256SUMS && sha256sum --check --ignore-missing SHA256SUMS
+sudo rpm --import perch-release-key.asc && rpm --checksig perch-0.2.0-1.fc45.x86_64.rpm
+pacman-key --add perch-release-key.asc   # then pacman -U checks the .sig
+```
 
 ## Cutting a release
 
@@ -236,6 +320,10 @@ release assets are:
 - the AUR `PKGBUILD` and `SRCINFO`
 - the Flatpak manifest and `cargo-sources.json`
 - `SHA256SUMS`
+- the signatures (`.asc`, `.sig`) and `perch-release-key.asc`
+
+Each package also gets a provenance attestation on GitHub; see
+[Signing](#signing).
 
 If a build fails, fix it, delete the tag (`git push --delete origin v0.2.0`),
 and tag again.
