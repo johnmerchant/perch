@@ -1,0 +1,268 @@
+# Packaging
+
+Perch is built and packaged by GitHub Actions
+([`.github/workflows/ci.yml`](../.github/workflows/ci.yml)). Every push and
+pull request runs the checks and builds every package; a `v*` tag also
+publishes them as a GitHub release.
+
+- [What Perch needs](#what-perch-needs)
+- [Distribution support](#distribution-support)
+- [How each package is built](#how-each-package-is-built)
+- [Cutting a release](#cutting-a-release)
+- [Submitting to Flathub and the AUR](#submitting-to-flathub-and-the-aur)
+
+## What Perch needs
+
+| | Minimum | Why |
+|---|---|---|
+| Rust | 1.88 | The oldest that builds every crate in `Cargo.lock` (`time`, `cookie_store`, the ICU crates and `cxx-gen` declare `rust-version = 1.88`). Perch's own code needs 1.82 (`Option::is_none_or`). |
+| Qt | 6.5 | `import QtCore` for `Settings` (App.qml). Kirigami and Kirigami Addons ask for 6.5 as well. cxx-qt-lib 0.10 builds with any Qt 6. |
+| KDE Frameworks | 6.5 | Kirigami Addons 1.6 requires it; `Kirigami.Units.cornerRadius` needs 6.2. |
+| Kirigami Addons | 1.6 | `FormCard.FormPlaceholderMessageDelegate` first shipped in 1.6.0. `FormCardDialog` needs 1.1; `DateAndTime.DatePopup` has existed since 0.2. |
+
+The Qt and KDE floors were found by reading the code's imports and the
+upstream history of each type it uses. The oldest stack actually built and
+run is Debian 13 (Qt 6.8, KF 6.13, Kirigami Addons 1.7).
+
+**Build tools:** a C++17 compiler, `pkg-config`, the D-Bus headers
+(`libdbus-1-dev` / `dbus-devel`, for the `keyring` crate), and **`lld`**.
+cxx-qt links with lld, gold or mold if it finds one. GNU `ld.bfd` fails with
+`DSO missing from command line` for `libQt6Network`, so every package lists
+`lld`. `aws-lc-sys` (rustls' crypto) builds with the C compiler alone. It
+needs no cmake, Go or Perl on x86_64 or aarch64 Linux.
+
+**Qt modules (linked):** Core, Gui, Qml, Quick, QuickControls2, Network,
+Widgets, Multimedia and Svg, with their `.prl` files. cxx-qt finds Qt by
+running `qmake`. Set `QMAKE` to the Qt 6 one (`qmake6`, or
+`/usr/lib/qt6/bin/qmake`) when it isn't first on `PATH`; every build script
+here sets it.
+
+**Loaded at run time:** none of these are linked, so each package has to
+depend on them by name:
+
+- Kirigami
+- Kirigami Addons (`formcard`, `dateandtime`)
+- qqc2-desktop-style (`org.kde.desktop`)
+- KNotifications' QML module (`org.kde.notification`)
+- `Qt.labs.platform` (the tray icon)
+- QtMultimedia with its FFmpeg backend
+- the Qt image formats plugins (webp thumbnails)
+- the Qt SVG plugins
+
+## Distribution support
+
+Versions as of December 2026.
+
+| Distribution | Qt | KF | Kirigami Addons | Package |
+|---|---|---|---|---|
+| Ubuntu 26.10 | 6.11.2 | 6.29 | 1.13.1 | `.deb` |
+| Ubuntu 26.04 LTS | 6.10.2 | 6.24 | 1.11.0 | `.deb` |
+| Ubuntu 24.04 LTS | 6.4.2 | — | — | **Flatpak only** |
+| Debian 13 (trixie, stable) | 6.8.2 | 6.13 | 1.7.0 | `.deb` |
+| Debian 12 (bookworm, LTS) | 6.4.2 | — | — | **Flatpak only** |
+| Fedora 45 | 6.12.1 | 6.33 | 1.16.1 | `.rpm` |
+| Fedora 44 | 6.11.3 | 6.33 | 1.16.1 | `.rpm` |
+| openSUSE Tumbleweed | 6.12.1 | 6.33 | 1.16.2 | `.rpm` |
+| openSUSE Leap 16.1 | 6.11.0 | 6.25 | 1.12.0 | `.rpm` |
+| openSUSE Leap 16.0 | 6.9.1 | 6.16 | 1.9.0 | `.rpm` |
+| Arch Linux | 6.12.1 | 6.33 | 1.16.2 | `.pkg.tar.zst`, AUR `PKGBUILD` |
+| Any distribution with Flatpak | 6.11.3 | 6.32 | 1.16.2 | Flatpak (KDE runtime 6.11) |
+
+**Gaps:**
+
+- **Ubuntu 24.04 and Debian 12** ship Qt 6.4 and no KDE Frameworks 6 at all.
+  They have Kirigami 2 for Qt 5 only, and Kirigami Addons 0.11 and 0.7. The
+  QML modules Perch imports don't exist there, and Qt 6.4 is older than the
+  6.5 floor. Use the Flatpak.
+- **Debian 13** packages Rust 1.85, older than the 1.88 the lock needs.
+  **Ubuntu 26.04** ships 1.93, which is fine. The build scripts use the
+  distribution's Rust when it is new enough and otherwise install a stable
+  toolchain with rustup. Rust is only needed to build: the package depends on
+  nothing from it.
+- **Fedora's FFmpeg** (`ffmpeg-free`) can't decode H.264 or HEVC, which is
+  what most cameras record. Live MSE video and recordings then won't play.
+  Swap in RPM Fusion's `ffmpeg-libs`, or use the Flatpak; the freedesktop
+  runtime's `codecs-extra` extension includes them.
+- Packages are built for **x86_64** only. The scripts work on aarch64, but CI
+  doesn't run there.
+
+## How each package is built
+
+Every package installs its files with one shared script,
+[`packaging/install.sh`](../packaging/install.sh) `DESTDIR PREFIX [BINARY]`:
+
+- `bin/perch`
+- the desktop file
+- the KNotifications event file
+- the AppStream metainfo
+- every icon under `data/icons/`
+- the licence
+- the Plasma tray applet: `plasmoid/package/` is installed to
+  `share/plasma/plasmoids/org.perch.tray/`, but only once that directory
+  exists
+
+To add or move an installed file, change `install.sh` only. The RPM spec's
+`%files` list is the one exception: it names the files and must be kept in
+step with `install.sh`.
+
+The build scripts run as root in a fresh container of the target
+distribution. Each one installs its own build dependencies and writes to
+`dist/`. To build locally, run the same commands as CI:
+
+```sh
+podman run --rm -v "$PWD:/src" -w /src debian:trixie packaging/deb/build.sh
+podman run --rm -v "$PWD:/src" -w /src fedora:45 packaging/rpm/build.sh
+podman run --rm -v "$PWD:/src" -w /src opensuse/tumbleweed packaging/rpm/build.sh
+podman run --rm -v "$PWD:/src" -w /src archlinux packaging/arch/build.sh
+```
+
+### Debian and Ubuntu: `packaging/deb/build.sh`
+
+1. Builds with cargo.
+2. Stages the files with `install.sh`.
+3. Writes the control file: library dependencies from `dpkg-shlibdeps`, plus a
+   fixed list of the QML module packages.
+4. Packs the result with `dpkg-deb`.
+
+The version carries the distribution (`0.1.0-1~ubuntu26.04`), so one release
+holds a `.deb` for each distribution without name clashes. There's no
+`debian/` directory: the package is a binary-only `.deb`, not one meant for
+the Debian archive.
+
+### Fedora and openSUSE: `packaging/rpm/perch.spec`
+
+- One spec covers both, using `%if 0%{?suse_version}` for the package names.
+- `build.sh` installs the `BuildRequires`, makes the source tarball from the
+  working tree, and runs `rpmbuild`.
+- Fedora's RPMs carry its `.fcNN` tag. openSUSE's carry `.tw` or `.lp161`, so
+  Tumbleweed and Leap builds don't clash.
+- `%check` validates the desktop file and the metainfo.
+- Cargo downloads crates during `%build`, so this spec needs network access.
+  It won't build as-is in Koji, OBS or mock, which build offline. Those would
+  need the crates vendored into a second source tarball.
+
+### Arch: `packaging/arch/PKGBUILD`
+
+This is the AUR `PKGBUILD`, following the Arch Rust package guidelines. In CI,
+`build.sh` builds it against the working tree: it hands makepkg the tree as
+the source tarball. On a tag, `aur.sh` writes a copy with `pkgver` and the
+checksum of GitHub's tarball for that tag, plus its `.SRCINFO`. Both are
+release assets.
+
+### Flatpak: `packaging/flatpak/org.perch.Perch.yml`
+
+- App id `org.perch.Perch`, on the KDE runtime 6.11 (`org.kde.Platform`),
+  built with the `rust-stable` SDK extension.
+- The runtime already has Kirigami, Kirigami Addons, qqc2-desktop-style,
+  KNotifications, the webp plugin and Qt Multimedia's FFmpeg backend. Perch
+  is the only module.
+- [`cargo-sources.json`](../packaging/flatpak/cargo-sources.json) lists every
+  crate in `Cargo.lock`, so cargo builds offline. Regenerate it with
+  `packaging/flatpak/update-cargo-sources.sh` whenever `Cargo.lock` changes.
+  CI fails while the two differ.
+- The manifest sets the desktop file's icon to `org.perch.Perch`, because
+  Flatpak only exports icons named after the app.
+
+The sandbox permissions:
+
+| Permission | For |
+|---|---|
+| `--socket=wayland`, `--socket=fallback-x11`, `--share=ipc`, `--device=dri` | the window and GPU video decoding |
+| `--share=network` | Frigate; also the single-instance socket (below) |
+| `--socket=pulseaudio` | camera audio |
+| `--talk-name=org.freedesktop.secrets` | the password, in KWallet or any Secret Service store |
+| `--talk-name=org.freedesktop.Notifications` | alerts |
+| `--talk-name=org.kde.StatusNotifierWatcher` | the tray icon |
+| `--filesystem=xdg-download` | saving clips and exports |
+
+**Single instance:** `src/instance.rs` binds an abstract Unix socket,
+`org.perch.Perch-<uid>`. Abstract sockets belong to the network namespace,
+and `--share=network` keeps the sandbox in the host's. Every copy of Perch,
+sandboxed or not, therefore sees the same socket: a second launch raises the
+first, as it does outside Flatpak. Without `--share=network`, each sandbox
+would get its own namespace and its own socket.
+
+To build it locally, in the same image CI uses:
+
+```sh
+podman run --rm --privileged -v "$PWD:/src" -w /src \
+  ghcr.io/flathub-infra/flatpak-github-actions:kde-6.11 sh -c '
+    flatpak-builder --disable-rofiles-fuse --install-deps-from=flathub \
+      --force-clean --repo=/tmp/repo /tmp/build packaging/flatpak/org.perch.Perch.yml &&
+    flatpak build-bundle /tmp/repo dist/org.perch.Perch.flatpak org.perch.Perch \
+      --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo'
+```
+
+With flatpak-builder on the host:
+
+```sh
+flatpak-builder --user --install --install-deps-from=flathub --force-clean \
+  build-dir packaging/flatpak/org.perch.Perch.yml
+```
+
+Install a bundle with `flatpak install --user org.perch.Perch.flatpak`; it
+fetches the KDE runtime from Flathub.
+
+### The other CI jobs
+
+- **check:** `cargo fmt --check`, `cargo clippy -- -D warnings` and
+  `cargo test`, all in the flake's dev shell.
+- **nix:** `nix build`.
+- **cargo-sources:** checks that the Flatpak's crate list matches `Cargo.lock`.
+
+## Cutting a release
+
+1. Bump `version` in `Cargo.toml`, and run `cargo update -p perch` so
+   `Cargo.lock` follows.
+2. Run `packaging/flatpak/update-cargo-sources.sh`. It doesn't change unless
+   the dependencies changed, but CI checks it.
+3. In `data/metainfo/org.perch.Perch.metainfo.xml`, add a `<release>` with the
+   version, the date and a short description.
+4. Add an entry to the `%changelog` in `packaging/rpm/perch.spec`.
+5. Merge to `main` and wait for CI to pass.
+6. Tag and push:
+
+   ```sh
+   git tag -a v0.2.0 -m "Perch 0.2.0"
+   git push origin v0.2.0
+   ```
+
+On the tag, CI builds everything again. A final job checks that the tag
+matches `Cargo.toml`, then creates the release with generated notes. The
+release assets are:
+
+- every `.deb`, `.rpm` and `.pkg.tar.zst`
+- `org.perch.Perch.flatpak`
+- the AUR `PKGBUILD` and `SRCINFO`
+- the Flatpak manifest and `cargo-sources.json`
+- `SHA256SUMS`
+
+If a build fails, fix it, delete the tag (`git push --delete origin v0.2.0`),
+and tag again.
+
+## Submitting to Flathub and the AUR
+
+**Flathub:**
+
+1. Follow Flathub's submission guide: open a pull request against
+   `flathub/flathub` on the `new-pr` branch.
+2. Use the release's manifest, but replace the `type: dir` source with the
+   tag:
+
+   ```yaml
+   - type: git
+     url: https://github.com/johnmerchant/perch.git
+     tag: v0.2.0
+     commit: <the tag's commit>
+   ```
+
+3. Keep `cargo-sources.json` next to the manifest.
+
+Flathub also wants:
+
+- screenshots in the metainfo
+- the app id under a domain the developer controls. `org.perch.Perch` needs
+  `perch.org`, or a verified `io.github.johnmerchant.Perch` instead.
+
+**AUR:** clone `ssh://aur@aur.archlinux.org/perch.git`, copy in the release's
+`PKGBUILD`, and rename `SRCINFO` to `.SRCINFO`. Commit and push both.

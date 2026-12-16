@@ -1,0 +1,177 @@
+# Checks and package builds on every push and pull request; on a v* tag, the
+# packages are also attached to a GitHub release. See docs/packaging.md.
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  check:
+    name: fmt, clippy, test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: cachix/install-nix-action@v32
+      - name: cargo fmt
+        run: nix develop --command cargo fmt --check
+      - name: cargo clippy
+        run: nix develop --command cargo clippy --locked --all-targets -- -D warnings
+      - name: cargo test
+        run: nix develop --command cargo test --locked
+
+  nix:
+    name: nix build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: cachix/install-nix-action@v32
+      - run: nix build --print-build-logs
+
+  cargo-sources:
+    name: Flatpak cargo sources match Cargo.lock
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: pip install --user aiohttp tomlkit
+      - run: packaging/flatpak/update-cargo-sources.sh
+      - name: Check for changes
+        run: |
+          git diff --exit-code -- packaging/flatpak/cargo-sources.json || {
+            echo "::error::cargo-sources.json is out of date: run packaging/flatpak/update-cargo-sources.sh"
+            exit 1
+          }
+
+  deb:
+    name: deb (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: debian-13, image: 'debian:trixie' }
+          - { name: ubuntu-26.04, image: 'ubuntu:26.04' }
+          - { name: ubuntu-26.10, image: 'ubuntu:26.10' }
+    steps:
+      - uses: actions/checkout@v7
+      - run: packaging/deb/build.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: deb-${{ matrix.name }}
+          path: dist/*.deb
+          if-no-files-found: error
+
+  rpm:
+    name: rpm (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: fedora-44, image: 'registry.fedoraproject.org/fedora:44' }
+          - { name: fedora-45, image: 'registry.fedoraproject.org/fedora:45' }
+          - { name: opensuse-tumbleweed, image: 'opensuse/tumbleweed:latest' }
+          - { name: opensuse-leap-16.0, image: 'opensuse/leap:16.0' }
+          - { name: opensuse-leap-16.1, image: 'opensuse/leap:16.1' }
+    steps:
+      # actions/checkout and upload-artifact need tar (and gzip) in the image.
+      - name: Install tar
+        run: |
+          if command -v zypper >/dev/null; then
+            zypper --non-interactive install --no-recommends tar gzip
+          else
+            dnf -y install tar gzip
+          fi
+      - uses: actions/checkout@v7
+      - run: packaging/rpm/build.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: rpm-${{ matrix.name }}
+          path: dist/*.rpm
+          if-no-files-found: error
+
+  arch:
+    name: arch
+    runs-on: ubuntu-latest
+    container: archlinux:latest
+    steps:
+      - run: pacman -Syu --noconfirm --needed tar gzip
+      - uses: actions/checkout@v7
+      - run: packaging/arch/build.sh
+      - name: AUR PKGBUILD for the tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: packaging/arch/aur.sh "$GITHUB_REF_NAME"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: arch
+          path: |
+            dist/*.pkg.tar.zst
+            dist/aur/PKGBUILD
+            dist/aur/.SRCINFO
+          include-hidden-files: true
+          if-no-files-found: error
+
+  flatpak:
+    name: flatpak
+    runs-on: ubuntu-latest
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:kde-6.11
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v7
+      - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        with:
+          manifest-path: packaging/flatpak/org.perch.Perch.yml
+          bundle: org.perch.Perch.flatpak
+          cache-key: flatpak-builder-${{ hashFiles('Cargo.lock', 'packaging/flatpak/org.perch.Perch.yml') }}
+
+  release:
+    name: GitHub release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [check, nix, cargo-sources, deb, rpm, arch, flatpak]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check the tag matches Cargo.toml
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::tag $GITHUB_REF_NAME does not match Cargo.toml version $version"
+            exit 1
+          fi
+      - uses: actions/download-artifact@v8
+        with:
+          path: artifacts
+      - name: Collect assets
+        run: |
+          mkdir assets
+          find artifacts -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.pkg.tar.zst' -o -name '*.flatpak' \) \
+            -exec cp {} assets/ \;
+          cp artifacts/arch/aur/PKGBUILD assets/PKGBUILD
+          cp artifacts/arch/aur/.SRCINFO assets/SRCINFO
+          cp packaging/flatpak/org.perch.Perch.yml packaging/flatpak/cargo-sources.json assets/
+          (cd assets && sha256sum -- * > SHA256SUMS)
+          ls -l assets
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" assets/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "Perch ${GITHUB_REF_NAME#v}" \
+            --generate-notes \
+            --verify-tag

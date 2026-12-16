@@ -1,0 +1,102 @@
+# One spec for Fedora and openSUSE. Built by packaging/rpm/build.sh, which
+# makes the source tarball with `git archive`. Cargo fetches crates from
+# crates.io during %build, so build with network access (CI does), not in a
+# network-less mock or OBS chroot.
+
+%global debug_package %{nil}
+
+Name:           perch
+Version:        %{!?perch_version:0.1.0}%{?perch_version}
+Release:        1%{?dist}
+Summary:        Desktop client for the Frigate NVR
+License:        GPL-3.0-or-later
+URL:            https://github.com/johnmerchant/perch
+Source0:        %{name}-%{version}.tar.gz
+
+BuildRequires:  gcc-c++
+# cxx-qt links with lld; GNU ld.bfd fails on the Qt link order.
+BuildRequires:  lld
+BuildRequires:  pkgconfig
+BuildRequires:  pkgconfig(dbus-1)
+BuildRequires:  desktop-file-utils
+BuildRequires:  appstream
+%if 0%{?suse_version}
+BuildRequires:  qt6-base-devel
+BuildRequires:  qt6-base-private-devel
+BuildRequires:  qt6-declarative-devel
+BuildRequires:  qt6-multimedia-devel
+BuildRequires:  qt6-svg-devel
+BuildRequires:  qt6-quickcontrols2-devel
+%else
+BuildRequires:  qt6-qtbase-devel
+BuildRequires:  qt6-qtbase-private-devel
+BuildRequires:  qt6-qtdeclarative-devel
+BuildRequires:  qt6-qtmultimedia-devel
+BuildRequires:  qt6-qtsvg-devel
+%endif
+# Cargo and rustc (1.88 or later) come from the distribution where it is new
+# enough; build.sh can put a rustup toolchain on PATH instead, so they are not
+# listed here.
+
+# QML modules and plugins loaded at run time; the linked Qt libraries are
+# found by rpm's automatic dependencies.
+%if 0%{?suse_version}
+Requires:       kf6-kirigami-imports
+Requires:       kirigami-addons6
+Requires:       kf6-qqc2-desktop-style
+Requires:       kf6-knotifications-imports
+Requires:       qt6-declarative-imports
+Requires:       qt6-multimedia-imports
+Requires:       qt6-imageformats
+Requires:       qt6-svg-imports
+%else
+Requires:       kf6-kirigami
+Requires:       kf6-kirigami-addons
+Requires:       kf6-qqc2-desktop-style
+Requires:       kf6-knotifications
+Requires:       qt6-qtdeclarative
+Requires:       qt6-qtmultimedia
+Requires:       qt6-qtimageformats
+Requires:       qt6-qtsvg
+%endif
+
+%description
+Perch is a native desktop client for the Frigate network video recorder,
+built with Qt, Kirigami and Rust: live cameras, review items, tracked objects,
+recordings, exports and system status, with a tray icon and desktop
+notifications for alerts.
+
+%prep
+%autosetup
+
+%build
+export QMAKE=${QMAKE:-$(command -v qmake6 || echo %{_qt6_bindir}/qmake)}
+cargo build --release --locked
+
+%install
+sh packaging/install.sh %{buildroot} %{_prefix}
+# rpm's own %%license handles the licence file.
+rm -rf %{buildroot}%{_datadir}/licenses/perch
+# The tray applet is installed only once plasmoid/package exists.
+: > extra.files
+if [ -d %{buildroot}%{_datadir}/plasma/plasmoids/org.perch.tray ]; then
+    echo %{_datadir}/plasma/plasmoids/org.perch.tray >> extra.files
+fi
+
+%check
+desktop-file-validate %{buildroot}%{_datadir}/applications/org.perch.Perch.desktop
+appstreamcli validate --no-net %{buildroot}%{_datadir}/metainfo/org.perch.Perch.metainfo.xml
+
+%files -f extra.files
+%license LICENSE
+%doc README.md
+%{_bindir}/perch
+%{_datadir}/applications/org.perch.Perch.desktop
+%{_datadir}/knotifications6/perch.notifyrc
+%{_datadir}/metainfo/org.perch.Perch.metainfo.xml
+%{_datadir}/icons/hicolor/*/apps/org.perch.Perch*
+%dir %{_datadir}/knotifications6
+
+%changelog
+* Thu Dec 17 2026 John Merchant <john@johnmerchant.dev> - 0.1.0-1
+- First package

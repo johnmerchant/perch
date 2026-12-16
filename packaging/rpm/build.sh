@@ -1,0 +1,72 @@
+#!/bin/sh
+# Build the Perch RPM in a fresh Fedora or openSUSE container, as root:
+#
+#   podman run --rm -v "$PWD:/src" -w /src fedora:43 packaging/rpm/build.sh
+#
+# Installs the build dependencies, makes the source tarball from the working
+# tree, and leaves the binary and source RPMs in dist/.
+set -eu
+
+src=$(cd "$(dirname "$0")/../.." && pwd)
+cd "$src"
+. packaging/common.sh
+
+version=$(perch_version)
+top=$(mktemp -d)
+mkdir -p "$top/SOURCES" "$top/SPECS" dist
+
+if command -v zypper >/dev/null; then
+    zypper --non-interactive refresh
+    zypper --non-interactive install --no-recommends rpm-build tar gzip curl
+    # zypper has no builddep for a local spec; install the BuildRequires
+    # rpmspec reads out of it.
+    deps=$(rpmspec -q --buildrequires packaging/rpm/perch.spec)
+    # shellcheck disable=SC2086
+    zypper --non-interactive install --no-recommends $deps
+    zypper --non-interactive install --no-recommends cargo rust || true
+else
+    dnf -y install rpm-build 'dnf-command(builddep)' tar gzip curl
+    dnf -y builddep packaging/rpm/perch.spec
+    dnf -y install cargo rust || true
+fi
+
+ensure_rust
+
+# The tarball holds the working tree as it is (so local, uncommitted changes
+# build too), without build output.
+tar --exclude=./target --exclude=./dist --exclude=./.git --exclude=./result \
+    --transform "s,^\.,perch-$version," \
+    -czf "$top/SOURCES/perch-$version.tar.gz" .
+
+# Fedora tags its releases (.fc45); openSUSE does not, so give its RPMs a
+# tag of their own and Tumbleweed and Leap builds don't share a file name.
+dist=$(rpm --eval '%{?dist}')
+if [ -z "$dist" ]; then
+    # shellcheck disable=SC1091
+    . /etc/os-release
+    case $ID in
+        opensuse-tumbleweed) dist=.tw ;;
+        opensuse-leap) dist=.lp$(echo "$VERSION_ID" | tr -d .) ;;
+        *) dist=.$(echo "$ID$VERSION_ID" | tr -cd 'a-z0-9') ;;
+    esac
+fi
+
+rpmbuild -ba packaging/rpm/perch.spec \
+    --define "_topdir $top" \
+    --define "perch_version $version" \
+    --define "dist $dist"
+
+find "$top/RPMS" "$top/SRPMS" -name '*.rpm' -exec cp {} dist/ \;
+ls -l dist/*.rpm
+
+# Install it as a user would, which checks the dependency names resolve, then
+# check it loads.
+if [ "${PERCH_SMOKE_TEST:-1}" = 1 ]; then
+    rpm=$(find "$top/RPMS" -name 'perch-*.rpm' | head -n1)
+    if command -v zypper >/dev/null; then
+        zypper --non-interactive install --allow-unsigned-rpm "$rpm" qt6-declarative-tools dbus-1
+    else
+        dnf -y install "$rpm" qt6-qtdeclarative-devel dbus-daemon
+    fi
+    packaging/smoke-test.sh
+fi
