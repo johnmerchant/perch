@@ -21,9 +21,19 @@ Kirigami.Page {
         onTriggered: page.tick++
     }
 
+    // The clip this page asked for; the client downloads it first, since
+    // the media player cannot send Frigate's login token.
+    property string wantedClip: ""
+
     Connections {
         target: page.client
         function onEventsJsonChanged() { page.events = JSON.parse(page.client.eventsJson || "[]") }
+        function onClipFileChanged() {
+            if (page.wantedClip !== "" && page.client.clipFile.toString().indexOf(page.wantedClip) !== -1) {
+                page.playingClip = page.client.clipFile
+                player.play()
+            }
+        }
     }
     Component.onCompleted: client.refreshEvents(camera)
 
@@ -67,6 +77,10 @@ Kirigami.Page {
                 anchors.fill: parent
                 visible: page.playingClip !== ""
             }
+            Controls.BusyIndicator {
+                anchors.centerIn: parent
+                running: page.client.clipBusy
+            }
         }
 
         ListView {
@@ -81,8 +95,8 @@ Kirigami.Page {
                 width: ListView.view.width
                 enabled: modelData.has_clip
                 onClicked: {
-                    page.playingClip = page.client.eventClipUrl(modelData.id)
-                    player.play()
+                    page.wantedClip = modelData.id
+                    page.client.fetchClip(modelData.id)
                 }
                 contentItem: RowLayout {
                     Image {

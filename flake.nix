@@ -20,7 +20,7 @@
           cargoLock.lockFile = ./Cargo.lock;
           nativeBuildInputs = [ pkgs.kdePackages.wrapQtAppsHook (qtEnv pkgs) pkgs.pkg-config ];
           # aws-lc (rustls' crypto) is found through pkg-config.
-          buildInputs = qtDeps pkgs ++ [ pkgs.aws-lc ];
+          buildInputs = qtDeps pkgs ++ [ pkgs.aws-lc pkgs.dbus ];
           # After qtbase's setup hook, which points QMAKE at qtbase alone.
           preBuild = ''
             export QMAKE=${qtEnv pkgs}/bin/qmake
@@ -41,7 +41,7 @@
         default = pkgs.mkShell {
           # Debug C++ builds trip glibc's _FORTIFY_SOURCE warning on every file.
           hardeningDisable = [ "fortify" ];
-          packages = (with pkgs; [ cargo rustc clippy rustfmt rust-analyzer pkg-config ]) ++ qtDeps pkgs;
+          packages = (with pkgs; [ cargo rustc clippy rustfmt rust-analyzer pkg-config dbus ]) ++ qtDeps pkgs;
           shellHook = ''
             export QMAKE=${qtEnv pkgs}/bin/qmake
             export QML_IMPORT_PATH=${pkgs.lib.concatMapStringsSep ":" (p: "${p}/lib/qt-6/qml") (qtDeps pkgs)}

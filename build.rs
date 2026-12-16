@@ -9,6 +9,7 @@ fn main() {
             .qml_file("qml/CameraPage.qml"),
     )
     .qt_module("Network")
-    .files(["src/client_object.rs"])
+    .files(["src/client_object.rs", "src/qml_auth.rs"])
+    .cpp_file("cpp/auth_nam.cpp")
     .build();
 }

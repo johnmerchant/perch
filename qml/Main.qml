@@ -12,9 +12,11 @@ Kirigami.ApplicationWindow {
     FrigateClient {
         id: frigate
         serverUrl: settings.serverUrl
+        username: settings.username
         onConnectedChanged: {
             if (connected) {
                 settings.serverUrl = serverUrl
+                settings.username = username
                 root.pageStack.replace(Qt.resolvedUrl("CamerasPage.qml"), { client: frigate })
             }
         }
@@ -23,6 +25,7 @@ Kirigami.ApplicationWindow {
     Settings {
         id: settings
         property string serverUrl: ""
+        property string username: ""
     }
 
     pageStack.initialPage: ConnectPage { client: frigate }

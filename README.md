@@ -8,16 +8,17 @@ looks and behaves like any other KDE Plasma app.
 
 Early scaffold. What works:
 
-- Connect to a Frigate server; the address is remembered.
+- Connect to a Frigate server, logging in if it asks (Frigate's
+  authenticated port, 8971, or a proxy in front of it). The address and
+  username are remembered; the password can be kept in KWallet (or any
+  Secret Service store), and perch logs in with it on startup.
 - Camera grid with snapshots refreshed every few seconds.
 - Camera view with a near-live picture (latest snapshot each second) and the
-  camera's recent events; selecting an event with a clip plays it.
+  camera's recent events; selecting an event with a clip downloads and plays it.
 
 Next up:
 
 - Real live video (go2rtc RTSP/MSE restream) instead of polled snapshots.
-- Authentication for Frigate's authenticated port (8971): `/api/login` and the
-  session cookie. For now, use the unauthenticated port (5000) or a proxy.
 - Review items, event filtering (label, zone, date), and the timeline.
 - Notifications for new detections through KNotifications.
 
@@ -41,6 +42,9 @@ cxx-qt finds Qt through `qmake`; set `QMAKE` if the right one isn't first on
 - `src/frigate.rs`: blocking client for Frigate's HTTP API.
 - `src/client_object.rs`: the `FrigateClient` QML element, which runs API calls
   on a background thread and updates its properties on the Qt thread.
+- `src/qml_auth.rs`, `cpp/auth_nam.cpp`: a network access manager for the QML
+  engine that adds the login token to requests for Frigate (and only Frigate),
+  so camera images load.
 - `qml/`: the Kirigami UI.
 
 ## License
