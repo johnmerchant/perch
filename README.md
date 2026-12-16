@@ -91,10 +91,13 @@ isn't first on `PATH`.
 For screenshots and headless checks (for example under
 `kwin_wayland --virtual`):
 
-- `PERCH_PAGE` opens a page once connected: a section (`review`, `explore`,
-  `history`, `exports`, `system`, `settings`, `about`), `camera[:name]`,
-  `history[:name]`, `playback`, `event`, `popup` (the tray popup), or
-  `notify` (sends the latest alert as a notification).
+- `PERCH_PAGE` opens a page once connected: a section (`review[:detection]`,
+  `explore`, `history`, `exports`, `system[:cameras|storage|logs]`,
+  `settings`, `about`), `camera[:name]`, `history[:name]`, `playback`,
+  `event`, `popup` (the tray popup), `datepicker`, `export`, `fullscreen`,
+  `livevideo`, `signout`, or `notify` (sends the latest alert as a
+  notification). `livevideo` and `signout` change saved settings, so run
+  them with a scratch `XDG_CONFIG_HOME`.
 - `PERCH_SCREENSHOT=file.png` saves the window after
   `PERCH_SCREENSHOT_DELAY` milliseconds and quits; other open windows go
   beside it as `file-1.png` and so on.

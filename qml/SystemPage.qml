@@ -20,7 +20,10 @@ Kirigami.ScrollablePage {
     function loadStorage() { App.get("/api/recordings/storage", (ok, data) => { if (ok && data) page.storage = data }) }
     function loadLogs() {
         App.get("/api/logs/" + logService + "?start=-300", (ok, data) => {
-            page.logText = ok && data && data.lines ? data.lines.join("\n") : qsTr("No logs available.")
+            // Frigate reads logs from files under /dev/shm; installs that log
+            // to the journal instead answer with an error message.
+            page.logText = ok && data && data.lines ? data.lines.join("\n")
+                         : qsTr("Frigate has no logs to show: %1").arg((data && data.message) || qsTr("unknown error"))
         })
     }
     Component.onCompleted: { loadStats(); loadStorage() }

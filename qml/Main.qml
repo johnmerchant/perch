@@ -74,9 +74,13 @@ Kirigami.ApplicationWindow {
     }
     // Test hook: PERCH_PAGE opens a section ("review"), a camera
     // ("camera:front"), its history ("history:front"), the latest review
-    // item ("playback") or tracked object ("event"), or the tray popup
-    // ("popup") once connected; "notify" sends the latest alert as a
-    // notification.
+    // item ("playback") or tracked object ("event"), the tray popup
+    // ("popup"), the date picker, a System tab ("system:logs"), Review's
+    // detections ("review:detection"), the export dialog, full screen, the
+    // live video grid ("livevideo", which saves that setting: run with a
+    // scratch XDG_CONFIG_HOME) or the connect page after signing out
+    // ("signout", keeping the saved password); "notify" sends the latest
+    // alert as a notification.
     function _testPage() {
         const page = App.client.env("PERCH_PAGE")
         if (page === "") return
@@ -86,6 +90,13 @@ Kirigami.ApplicationWindow {
         else if (kind === "playback") App.get("/api/review?limit=1", (ok, d) => { if (ok && d.length) openReview(d[0]) })
         else if (kind === "event") App.get("/api/events?limit=1", (ok, d) => { if (ok && d.length) openEvent(d[0]) })
         else if (kind === "popup") trayPopup.toggle()
+        else if (kind === "datepicker") { go("history"); pageStack.currentItem.pickDate() }
+        else if (kind === "system") go("system", { tab: arg || "overview" })
+        else if (kind === "review") go("review", { severity: arg || "alert" })
+        else if (kind === "export") { go("live"); exportRange(App.cameras[0], Date.now() / 1000 - 600, Date.now() / 1000 - 300) }
+        else if (kind === "fullscreen") fullscreen([App.liveUrl(App.cameras[0])], true, 0, 0)
+        else if (kind === "livevideo") { App.settings.gridVideo = true; go("live") }
+        else if (kind === "signout") { go("settings"); App.client.logout(false); showConnect() }
         else if (kind === "notify") App.get("/api/review?limit=1&severity=alert", (ok, d) => { if (ok && d.length) notifyReview({ type: "new", after: d[0] }) })
         else go(kind)
     }
@@ -97,7 +108,8 @@ Kirigami.ApplicationWindow {
         exportDialog.open()
     }
     function fullscreen(sources, live, startTime, position) {
-        fullscreenComponent.createObject(null, { sources: sources, live: live, startTime: startTime, position: position }).show()
+        // Parented to the window, or the garbage collector may take it.
+        fullscreenComponent.createObject(root, { sources: sources, live: live, startTime: startTime, position: position }).show()
     }
 
     // Save a file from Frigate where the user chooses.

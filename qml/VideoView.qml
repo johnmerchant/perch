@@ -119,7 +119,7 @@ Rectangle {
         id: bar
         anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
         height: controls.implicitHeight + Kirigami.Units.smallSpacing * 2
-        visible: view.controlsVisible
+        visible: view.controlsVisible && view.sources.length > 0
         opacity: hover.hovered || !view.playing ? 1 : 0
         Behavior on opacity { NumberAnimation { duration: Kirigami.Units.shortDuration } }
         gradient: Gradient {

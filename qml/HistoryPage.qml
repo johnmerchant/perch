@@ -47,6 +47,11 @@ Kirigami.Page {
         if (target) playFrom(target.start_time - 5)
     }
 
+    function pickDate() {
+        datePicker.active = true
+        datePicker.item.open()
+    }
+
     onCameraChanged: load()
     onDayStartChanged: load()
     Component.onCompleted: {
@@ -64,7 +69,7 @@ Kirigami.Page {
         Kirigami.Action {
             icon.name: "view-calendar-day"
             text: Qt.formatDate(new Date(page.dayStart * 1000), Locale.ShortFormat)
-            onTriggered: { datePicker.active = true; datePicker.item.open() }
+            onTriggered: page.pickDate()
         },
         Kirigami.Action {
             icon.name: "go-next"
@@ -86,15 +91,14 @@ Kirigami.Page {
         }
     ]
 
-    // Built on first use: the calendar's model is costly to set up, and
-    // building it with the page stalls the UI for seconds.
+    // No maximumDate: with one set, Kirigami Addons 1.16's calendar loops
+    // forever trying to add months past it. Future days clamp to today.
     Loader {
         id: datePicker
         active: false
         sourceComponent: DateAndTime.DatePopup {
             value: new Date(page.dayStart * 1000)
-            maximumDate: new Date()
-            onAccepted: page.dayStart = page._midnight(value.getTime() / 1000)
+            onAccepted: page.dayStart = page._midnight(Math.min(value.getTime() / 1000, Date.now() / 1000))
         }
     }
 
