@@ -40,9 +40,11 @@
           preBuild = ''
             export QMAKE=${qtEnv pkgs}/bin/qmake
           '';
+          # The same install script as every other package (see
+          # docs/packaging.md); cargo has already put the binary in place.
           postInstall = ''
-            mkdir -p $out/share
-            cp -r data/applications data/knotifications6 data/icons $out/share/
+            cp $out/bin/perch $TMPDIR/perch
+            sh packaging/install.sh "" $out $TMPDIR/perch
           '';
           meta = {
             description = "Native Qt/KDE client for the Frigate NVR";

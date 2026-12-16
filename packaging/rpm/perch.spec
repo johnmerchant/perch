@@ -19,8 +19,8 @@ BuildRequires:  lld
 BuildRequires:  pkgconfig
 BuildRequires:  pkgconfig(dbus-1)
 BuildRequires:  desktop-file-utils
-BuildRequires:  appstream
 %if 0%{?suse_version}
+BuildRequires:  AppStream
 BuildRequires:  qt6-base-devel
 BuildRequires:  qt6-base-private-devel
 BuildRequires:  qt6-declarative-devel
@@ -28,6 +28,7 @@ BuildRequires:  qt6-multimedia-devel
 BuildRequires:  qt6-svg-devel
 BuildRequires:  qt6-quickcontrols2-devel
 %else
+BuildRequires:  appstream
 BuildRequires:  qt6-qtbase-devel
 BuildRequires:  qt6-qtbase-private-devel
 BuildRequires:  qt6-qtdeclarative-devel
@@ -48,7 +49,7 @@ Requires:       kf6-knotifications-imports
 Requires:       qt6-declarative-imports
 Requires:       qt6-multimedia-imports
 Requires:       qt6-imageformats
-Requires:       qt6-svg-imports
+Requires:       libQt6Svg6
 %else
 Requires:       kf6-kirigami
 Requires:       kf6-kirigami-addons
