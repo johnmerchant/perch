@@ -1289,7 +1289,7 @@ dependencies = [
  "cxx-qt",
  "cxx-qt-build",
  "cxx-qt-lib",
- "getrandom 0.3.4",
+ "getrandom 0.4.4",
  "keyring",
  "log",
  "native-tls",
