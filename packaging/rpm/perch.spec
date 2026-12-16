@@ -18,6 +18,7 @@ BuildRequires:  gcc-c++
 BuildRequires:  lld
 BuildRequires:  pkgconfig
 BuildRequires:  pkgconfig(dbus-1)
+BuildRequires:  pkgconfig(openssl)
 BuildRequires:  desktop-file-utils
 %if 0%{?suse_version}
 BuildRequires:  AppStream

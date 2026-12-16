@@ -32,9 +32,9 @@
           src = pkgs.lib.cleanSource ./.;
           cargoLock.lockFile = ./Cargo.lock;
           nativeBuildInputs = [ pkgs.kdePackages.wrapQtAppsHook (qtEnv pkgs) pkgs.pkg-config ];
-          # aws-lc (rustls' crypto) and dbus (the secret store) are found
-          # through pkg-config.
-          buildInputs = qtDeps pkgs ++ [ pkgs.aws-lc pkgs.dbus ];
+          # OpenSSL (TLS) and dbus (the secret store) are found through
+          # pkg-config and linked dynamically.
+          buildInputs = qtDeps pkgs ++ [ pkgs.openssl pkgs.dbus ];
           # After qtbase's setup hook, which points QMAKE at qtbase alone.
           preBuild = ''
             export QMAKE=${qtEnv pkgs}/bin/qmake
@@ -62,7 +62,7 @@
           default = pkgs.mkShell {
             # Debug C++ builds trip glibc's _FORTIFY_SOURCE warning on every file.
             hardeningDisable = [ "fortify" ];
-            packages = (with pkgs; [ cargo rustc clippy rustfmt rust-analyzer pkg-config dbus ]) ++ qtDeps pkgs;
+            packages = (with pkgs; [ cargo rustc clippy rustfmt rust-analyzer pkg-config dbus openssl ]) ++ qtDeps pkgs;
             # Ours first, then the session's own (Plasma's platform theme).
             shellHook = ''
               export QMAKE=${qtEnv pkgs}/bin/qmake

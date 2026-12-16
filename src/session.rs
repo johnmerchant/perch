@@ -32,16 +32,16 @@ pub fn set_current(session: Option<Arc<Session>>) {
     *CURRENT.write().unwrap() = session;
 }
 
-/// A TLS configuration trusting the system's certificates (so a homelab CA
-/// works), for the WebSocket connections; ureq builds its own the same way.
-pub fn tls_config() -> Arc<rustls::ClientConfig> {
-    use rustls_platform_verifier::ConfigVerifierExt;
-    Arc::new(rustls::ClientConfig::with_platform_verifier().expect("platform TLS verifier"))
+/// TLS for the WebSocket connections, through the system's OpenSSL and its
+/// certificates (so a homelab CA works); ureq is set up the same way.
+fn tls_connector() -> Result<native_tls::TlsConnector, native_tls::Error> {
+    native_tls::TlsConnector::new()
 }
 
 impl Session {
     pub fn new(base: &str, user: &str) -> Arc<Self> {
         let tls = ureq::tls::TlsConfig::builder()
+            .provider(ureq::tls::TlsProvider::NativeTls)
             .root_certs(ureq::tls::RootCerts::PlatformVerifier)
             .build();
         let agent = ureq::Agent::config_builder()
@@ -191,7 +191,11 @@ impl Session {
                 .ok_or("could not resolve the server")?;
             let tcp = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(10))?;
             tcp.set_read_timeout(Some(Duration::from_secs(30)))?;
-            let connector = tls.then(|| tungstenite::Connector::Rustls(tls_config()));
+            let connector = if tls {
+                Some(tungstenite::Connector::NativeTls(tls_connector()?))
+            } else {
+                None
+            };
             match tungstenite::client_tls_with_config(request, tcp, None, connector) {
                 Ok((ws, _)) => return Ok(ws),
                 Err(tungstenite::HandshakeError::Failure(tungstenite::Error::Http(resp)))

@@ -1,0 +1,51 @@
+# Vulnerability scanning: RustSec advisories against Cargo.lock, and CodeQL
+# over the Rust code and these workflows. Daily as well as on changes, since
+# a new advisory needs no change here to matter. Results show under the
+# repository's Security tab; Dependabot's alerts and fixes are in the
+# repository settings and .github/dependabot.yml.
+name: Security
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '17 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    name: cargo audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@v32
+      - run: nix shell nixpkgs#cargo-audit --command cargo audit --deny warnings
+
+  codeql:
+    name: CodeQL (${{ matrix.language }})
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        # QML has no CodeQL support; cpp/app.cpp is start-up glue only.
+        language: [rust, actions]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: none
+      - uses: github/codeql-action/analyze@v4
+        with:
+          category: /language:${{ matrix.language }}

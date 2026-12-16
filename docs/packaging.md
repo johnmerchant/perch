@@ -29,12 +29,18 @@ the properties used on later pages aren't checked against old versions.
 The oldest stack built and started is Debian 13 (Qt 6.8, KF 6.13, Kirigami
 Addons 1.7).
 
-**Build tools:** a C++17 compiler, `pkg-config`, the D-Bus headers
-(`libdbus-1-dev` / `dbus-devel`, for the `keyring` crate), and **`lld`**.
-cxx-qt links with lld, gold or mold if it finds one. GNU `ld.bfd` fails with
-`DSO missing from command line` for `libQt6Network`, so every package lists
-`lld`. `aws-lc-sys` (rustls' crypto) builds with the C compiler alone. It
-needs no cmake, Go or Perl on x86_64 or aarch64 Linux.
+**Build tools:** a C++17 compiler, `pkg-config`, the D-Bus and OpenSSL
+headers (`libdbus-1-dev libssl-dev` / `dbus-devel openssl-devel`), and
+**`lld`**. cxx-qt links with lld, gold or mold if it finds one. GNU `ld.bfd`
+fails with `DSO missing from command line` for `libQt6Network`, so every
+package lists `lld`.
+
+**System libraries, linked dynamically:** where a distribution ships a
+library Perch needs, Perch links the distribution's copy rather than
+building one in, so its security updates reach Perch. Qt and KDE Frameworks,
+OpenSSL (all TLS: HTTPS, the WebSocket and the secret store's encryption,
+through `native-tls` and keyring's `crypto-openssl`) and libdbus. Only
+Rust crates are compiled in, since Rust has no stable ABI to link against.
 
 **Qt modules (linked):** Core, Gui, Qml, Quick, QuickControls2, Network,
 Widgets, Multimedia and Svg, with their `.prl` files. cxx-qt finds Qt by

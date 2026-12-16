@@ -39,8 +39,10 @@ fn run(session: Arc<Session>, outbox: mpsc::Receiver<(String, String)>, on_event
                 on_event(Event::Connected(true));
                 // Short reads, so outgoing messages and a session change are
                 // noticed promptly.
-                if let tungstenite::stream::MaybeTlsStream::Rustls(s) = ws.get_mut() {
-                    let _ = s.sock.set_read_timeout(Some(Duration::from_millis(500)));
+                if let tungstenite::stream::MaybeTlsStream::NativeTls(s) = ws.get_mut() {
+                    let _ = s
+                        .get_ref()
+                        .set_read_timeout(Some(Duration::from_millis(500)));
                 } else if let tungstenite::stream::MaybeTlsStream::Plain(s) = ws.get_mut() {
                     let _ = s.set_read_timeout(Some(Duration::from_millis(500)));
                 }

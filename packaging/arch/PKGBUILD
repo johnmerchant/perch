@@ -17,6 +17,7 @@ depends=(
     kirigami
     kirigami-addons
     knotifications
+    openssl
     qqc2-desktop-style
     qt6-base
     qt6-declarative

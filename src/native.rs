@@ -2,6 +2,11 @@
 //! because cxx-qt-lib has no QApplication, which the desktop style and the
 //! tray menu need.
 
+// cxx-qt's bridge needs `unsafe extern "C++"` and generates unsafe FFI glue,
+// and it takes no attribute on the bridge module, so the crate's
+// `unsafe_code = "deny"` is lifted for this file only.
+#![allow(unsafe_code, clippy::multiple_unsafe_ops_per_block)]
+
 #[cxx_qt::bridge]
 pub mod ffi {
     unsafe extern "C++" {

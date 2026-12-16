@@ -4,6 +4,11 @@
 //! Network calls run on background threads; results are queued back to the
 //! Qt thread.
 
+// cxx-qt's bridge needs `unsafe extern "C++"` and generates unsafe FFI glue,
+// and it takes no attribute on the bridge module, so the crate's
+// `unsafe_code = "deny"` is lifted for this file only.
+#![allow(unsafe_code, clippy::multiple_unsafe_ops_per_block)]
+
 #[cxx_qt::bridge]
 pub mod qobject {
     unsafe extern "C++" {
@@ -517,8 +522,14 @@ impl qobject::FrigateClient {
     pub fn set_activation_token(&self, token: &QString) {
         let token = token.to_string();
         if !token.is_empty() {
-            // Read (and cleared) by Qt's Wayland plugin on requestActivate().
-            // SAFETY: only the Qt thread touches the environment here.
+            // Qt's Wayland plugin takes the activation token only from this
+            // variable, read (and cleared) on requestActivate().
+            // SAFETY: not fully: set_var races any other thread's getenv,
+            // and Perch's network threads can call one (glibc's resolver
+            // reads RES_OPTIONS). It runs only when another launch asks for
+            // the window, on the Qt thread, and glibc does not free the old
+            // environment array on setenv, so a concurrent reader sees the
+            // old or the new value. Qt gives no other way in.
             unsafe { std::env::set_var("XDG_ACTIVATION_TOKEN", token) };
         }
     }

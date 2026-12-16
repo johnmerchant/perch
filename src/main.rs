@@ -7,8 +7,6 @@ mod session;
 mod tray;
 
 fn main() {
-    // ureq and tungstenite share rustls; pick its crypto once for both.
-    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
     // The tray applet's commands: answered by the running copy.
     let args: Vec<String> = std::env::args().skip(1).collect();
     if let Some(code) = tray::cli(&args) {

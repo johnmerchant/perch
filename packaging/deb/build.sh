@@ -18,7 +18,7 @@ apt-get update
 apt-get install -y --no-install-recommends \
     build-essential lld pkg-config ca-certificates curl file \
     dpkg-dev desktop-file-utils appstream \
-    libdbus-1-dev \
+    libdbus-1-dev libssl-dev \
     qt6-base-dev qt6-base-private-dev qt6-base-dev-tools qmake6 \
     qt6-declarative-dev qt6-declarative-private-dev \
     qt6-multimedia-dev qt6-svg-dev
