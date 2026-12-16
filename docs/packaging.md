@@ -26,6 +26,8 @@ history of each type it uses. They hold at the type level only: every package
 build runs `packaging/smoke-test.sh`, which checks that each type resolves
 and that the app starts. Start-up only reaches the connect page, though, so
 the properties used on later pages aren't checked against old versions.
+The oldest stack built and started is Debian 13 (Qt 6.8, KF 6.13, Kirigami
+Addons 1.7), tested from a copy without the layer-shell import (see below).
 
 **Build tools:** a C++17 compiler, `pkg-config`, the D-Bus headers
 (`libdbus-1-dev` / `dbus-devel`, for the `keyring` crate), and **`lld`**.
@@ -156,7 +158,8 @@ release assets.
 ### Flatpak: `packaging/flatpak/org.perch.Perch.yml`
 
 - App id `org.perch.Perch`, on the KDE runtime 6.11 (`org.kde.Platform`),
-  built with the `rust-stable` SDK extension.
+  built with the `rust-stable` SDK extension. The SDK has only `ld.bfd`, so the
+  `llvm22` extension supplies `lld`; its qmake is `/usr/bin/qmake`.
 - The runtime already has Kirigami, Kirigami Addons, qqc2-desktop-style,
   KNotifications, the webp plugin and Qt Multimedia's FFmpeg backend. Perch
   is the only module.
