@@ -170,6 +170,11 @@ jobs:
           cp artifacts/arch/aur/PKGBUILD assets/PKGBUILD
           cp artifacts/arch/aur/.SRCINFO assets/SRCINFO
           cp packaging/flatpak/dev.johnmerchant.Perch.yml packaging/flatpak/cargo-sources.json assets/
+          # GitHub turns "~" in asset names into ".", which would leave
+          # SHA256SUMS and the .asc files naming files that do not exist:
+          # rename first (the package's own version keeps its "~").
+          for f in assets/*~*; do [ -e "$f" ] && mv "$f" "${f//\~/.}"; done
+          if ls assets | grep -q '~'; then echo "asset names still have ~" >&2; exit 1; fi
       - name: Sign
         env:
           PERCH_SIGNING_KEY: ${{ secrets.PERCH_SIGNING_KEY }}
