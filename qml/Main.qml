@@ -411,8 +411,10 @@ Kirigami.ApplicationWindow {
         // restores it, so set it again whenever the window is wide.
         collapsible: !modal
         onModalChanged: collapsible = !modal
-        // preferredSize, not width: a fixed width stops it collapsing.
-        preferredSize: Kirigami.Units.gridUnit * 12
+        // A fixed width only while expanded: collapsed, Kirigami's own
+        // narrow implicitWidth applies. (preferredSize is newer than the
+        // Kirigami on Debian 13 and Leap 16.)
+        width: collapsed ? implicitWidth : Kirigami.Units.gridUnit * 12
         // Keep the main menu button when collapsed.
         showHeaderWhenCollapsed: true
         handleVisible: modal && App.connected
