@@ -15,19 +15,22 @@ version=$(perch_version)
 top=$(mktemp -d)
 mkdir -p "$top/SOURCES" "$top/SPECS" dist
 
+# pkg_install and zypper_refresh (common.sh) retry, and move to another
+# openSUSE mirror when its download servers are down.
 if command -v zypper >/dev/null; then
-    zypper --non-interactive refresh
-    zypper --non-interactive install --no-recommends rpm-build tar gzip curl
+    zypper_refresh
+    pkg_install rpm-build tar gzip curl
     # zypper has no builddep for a local spec; install the BuildRequires
     # rpmspec reads out of it.
     deps=$(rpmspec -q --buildrequires packaging/rpm/perch.spec)
     # shellcheck disable=SC2086
-    zypper --non-interactive install --no-recommends $deps
-    zypper --non-interactive install --no-recommends cargo rust || true
+    pkg_install $deps
+    pkg_install cargo rust || true
 else
-    dnf -y install rpm-build 'dnf-command(builddep)' tar gzip curl
-    dnf -y builddep packaging/rpm/perch.spec
-    dnf -y install cargo rust || true
+    pkg_install rpm-build 'dnf-command(builddep)' tar gzip curl
+    dnf -y --setopt=retries=10 builddep packaging/rpm/perch.spec ||
+        { sleep 30; dnf -y --setopt=retries=10 builddep packaging/rpm/perch.spec; }
+    pkg_install cargo rust || true
 fi
 
 ensure_rust

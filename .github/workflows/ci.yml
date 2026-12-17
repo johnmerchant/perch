@@ -90,12 +90,17 @@ jobs:
           - { name: opensuse-leap-16.1, image: 'opensuse/leap:16.1' }
     steps:
       # actions/checkout and upload-artifact need tar (and gzip) in the image.
+      # The openSUSE images have them: skip the network there, as openSUSE's
+      # servers are sometimes down (build.sh rides that out).
       - name: Install tar
         run: |
-          if command -v zypper >/dev/null; then
-            zypper --non-interactive install --no-recommends tar gzip
+          if command -v tar >/dev/null && command -v gzip >/dev/null; then
+            exit 0
+          elif command -v zypper >/dev/null; then
+            for _ in 1 2 3; do zypper --non-interactive install --no-recommends tar gzip && exit 0; sleep 30; done
+            exit 1
           else
-            dnf -y install tar gzip
+            dnf -y --setopt=retries=10 install tar gzip
           fi
       - uses: actions/checkout@v7
       - run: packaging/rpm/build.sh
@@ -174,7 +179,9 @@ jobs:
           # SHA256SUMS and the .asc files naming files that do not exist:
           # rename first (the package's own version keeps its "~").
           for f in assets/*~*; do [ -e "$f" ] && mv "$f" "${f//\~/.}"; done
-          if ls assets | grep -q '~'; then echo "asset names still have ~" >&2; exit 1; fi
+          for f in assets/*~*; do
+            if [ -e "$f" ]; then echo "asset names still have ~: $f" >&2; exit 1; fi
+          done
       - name: Sign
         env:
           PERCH_SIGNING_KEY: ${{ secrets.PERCH_SIGNING_KEY }}
