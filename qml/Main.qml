@@ -5,7 +5,7 @@ import QtQuick.Layouts
 import Qt.labs.platform as Platform
 import org.kde.kirigami as Kirigami
 import org.kde.notification
-import org.perch
+import dev.johnmerchant.perch
 
 Kirigami.ApplicationWindow {
     id: root
@@ -17,7 +17,7 @@ Kirigami.ApplicationWindow {
     minimumHeight: Kirigami.Units.gridUnit * 20
     visible: false
 
-    readonly property string iconBase: "qrc:/qt/qml/org/perch/data/icons/hicolor/scalable/apps/"
+    readonly property string iconBase: "qrc:/qt/qml/dev/johnmerchant/perch/data/icons/hicolor/scalable/apps/"
     property string section: ""
     /// Notifications are paused until this time (ms since epoch); Infinity for good.
     property real pausedUntil: 0
@@ -434,7 +434,7 @@ Kirigami.ApplicationWindow {
         // The SVG itself, not a theme name: the panel may not find the name in
         // its own icon theme (a user install, a Flatpak), and then shows a
         // blank slot. White, as symbolic tray icons are on Plasma's panels.
-        icon.source: root.iconBase + (App.unreviewedAlerts > 0 ? "org.perch.Perch-alert-symbolic.svg" : "org.perch.Perch-symbolic.svg")
+        icon.source: root.iconBase + (App.unreviewedAlerts > 0 ? "dev.johnmerchant.Perch-alert-symbolic.svg" : "dev.johnmerchant.Perch-symbolic.svg")
         tooltip: root.trayTooltip
         onActivated: reason => {
             if (reason === Platform.SystemTrayIcon.Trigger || reason === Platform.SystemTrayIcon.MiddleClick)
@@ -605,7 +605,7 @@ Kirigami.ApplicationWindow {
             id: n
             property var review
             componentName: "perch"
-            iconName: "org.perch.Perch"
+            iconName: "dev.johnmerchant.Perch"
             autoDelete: true
             urgency: review && review.severity === "alert" ? Notification.HighUrgency : Notification.NormalUrgency
             defaultAction: NotificationAction {

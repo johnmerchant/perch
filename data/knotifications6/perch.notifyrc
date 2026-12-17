@@ -1,7 +1,7 @@
 [Global]
-IconName=org.perch.Perch
+IconName=dev.johnmerchant.Perch
 Comment=Perch
-DesktopEntry=org.perch.Perch
+DesktopEntry=dev.johnmerchant.Perch
 
 [Event/alert]
 Name=Alert

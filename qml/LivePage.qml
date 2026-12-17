@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Controls as Controls
 import org.kde.kirigami as Kirigami
-import org.perch
+import dev.johnmerchant.perch
 
 // Every camera at a glance.
 Kirigami.ScrollablePage {

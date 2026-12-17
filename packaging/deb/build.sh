@@ -79,8 +79,8 @@ License: GPL-3.0-or-later
  version 3 can be found in the file /usr/share/common-licenses/GPL-3.
 EOF
 
-desktop-file-validate "$pkg/usr/share/applications/org.perch.Perch.desktop"
-appstreamcli validate --no-net "$pkg/usr/share/metainfo/org.perch.Perch.metainfo.xml"
+desktop-file-validate "$pkg/usr/share/applications/dev.johnmerchant.Perch.desktop"
+appstreamcli validate --no-net "$pkg/usr/share/metainfo/dev.johnmerchant.Perch.metainfo.xml"
 
 # dpkg-shlibdeps wants a debian/control to read; give it a minimal one.
 mkdir -p "$stage/debian"

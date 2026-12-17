@@ -136,9 +136,9 @@ jobs:
       - uses: actions/checkout@v7
       - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
         with:
-          manifest-path: packaging/flatpak/org.perch.Perch.yml
-          bundle: org.perch.Perch.flatpak
-          cache-key: flatpak-builder-${{ hashFiles('Cargo.lock', 'packaging/flatpak/org.perch.Perch.yml') }}
+          manifest-path: packaging/flatpak/dev.johnmerchant.Perch.yml
+          bundle: dev.johnmerchant.Perch.flatpak
+          cache-key: flatpak-builder-${{ hashFiles('Cargo.lock', 'packaging/flatpak/dev.johnmerchant.Perch.yml') }}
 
   release:
     name: GitHub release
@@ -169,7 +169,7 @@ jobs:
             -exec cp {} assets/ \;
           cp artifacts/arch/aur/PKGBUILD assets/PKGBUILD
           cp artifacts/arch/aur/.SRCINFO assets/SRCINFO
-          cp packaging/flatpak/org.perch.Perch.yml packaging/flatpak/cargo-sources.json assets/
+          cp packaging/flatpak/dev.johnmerchant.Perch.yml packaging/flatpak/cargo-sources.json assets/
       - name: Sign
         env:
           PERCH_SIGNING_KEY: ${{ secrets.PERCH_SIGNING_KEY }}

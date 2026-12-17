@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Copyright John Merchant -->
 <component type="desktop-application">
-  <id>org.perch.Perch</id>
+  <id>dev.johnmerchant.Perch</id>
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>GPL-3.0-or-later</project_license>
   <name>Perch</name>
@@ -28,7 +28,7 @@
       The password can be kept in KWallet or any Secret Service store.
     </p>
   </description>
-  <launchable type="desktop-id">org.perch.Perch.desktop</launchable>
+  <launchable type="desktop-id">dev.johnmerchant.Perch.desktop</launchable>
   <provides>
     <binary>perch</binary>
   </provides>

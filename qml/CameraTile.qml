@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls as Controls
 import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
-import org.perch
+import dev.johnmerchant.perch
 
 // One camera in the grid: its picture (snapshots or live video), name,
 // and what it sees right now.

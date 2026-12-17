@@ -110,7 +110,7 @@ Every package installs its files with one shared script,
 - every icon under `data/icons/`
 - the licence
 - the Plasma tray applet: `plasmoid/package/` is installed to
-  `share/plasma/plasmoids/org.perch.tray/`, but only once that directory
+  `share/plasma/plasmoids/dev.johnmerchant.perch.tray/`, but only once that directory
   exists
 
 To add or move an installed file, change `install.sh` only. The RPM spec's
@@ -161,9 +161,9 @@ the source tarball. On a tag, `aur.sh` writes a copy with `pkgver` and the
 checksum of GitHub's tarball for that tag, plus its `.SRCINFO`. Both are
 release assets.
 
-### Flatpak: `packaging/flatpak/org.perch.Perch.yml`
+### Flatpak: `packaging/flatpak/dev.johnmerchant.Perch.yml`
 
-- App id `org.perch.Perch`, on the KDE runtime 6.11 (`org.kde.Platform`),
+- App id `dev.johnmerchant.Perch`, on the KDE runtime 6.11 (`org.kde.Platform`),
   built with the `rust-stable` SDK extension. The SDK has only `ld.bfd`, so the
   `llvm22` extension supplies `lld`; its qmake is `/usr/bin/qmake`.
 - The runtime already has Kirigami, Kirigami Addons, qqc2-desktop-style,
@@ -173,7 +173,7 @@ release assets.
   crate in `Cargo.lock`, so cargo builds offline. Regenerate it with
   `packaging/flatpak/update-cargo-sources.sh` whenever `Cargo.lock` changes.
   CI fails while the two differ.
-- The manifest sets the desktop file's icon to `org.perch.Perch`, because
+- The manifest sets the desktop file's icon to `dev.johnmerchant.Perch`, because
   Flatpak only exports icons named after the app.
 
 The sandbox permissions:
@@ -189,7 +189,7 @@ The sandbox permissions:
 | `--filesystem=xdg-download` | saving clips and exports |
 
 **Single instance:** `src/instance.rs` binds an abstract Unix socket,
-`org.perch.Perch-<uid>`. Abstract sockets belong to the network namespace,
+`dev.johnmerchant.Perch-<uid>`. Abstract sockets belong to the network namespace,
 and `--share=network` keeps the sandbox in the host's. Every copy of Perch,
 sandboxed or not, therefore sees the same socket: a second launch raises the
 first, as it does outside Flatpak. Without `--share=network`, each sandbox
@@ -201,8 +201,8 @@ To build it locally, in the same image CI uses:
 podman run --rm --privileged -v "$PWD:/src" -w /src \
   ghcr.io/flathub-infra/flatpak-github-actions:kde-6.11 sh -c '
     flatpak-builder --disable-rofiles-fuse --install-deps-from=flathub \
-      --force-clean --repo=/tmp/repo /tmp/build packaging/flatpak/org.perch.Perch.yml &&
-    flatpak build-bundle /tmp/repo dist/org.perch.Perch.flatpak org.perch.Perch \
+      --force-clean --repo=/tmp/repo /tmp/build packaging/flatpak/dev.johnmerchant.Perch.yml &&
+    flatpak build-bundle /tmp/repo dist/dev.johnmerchant.Perch.flatpak dev.johnmerchant.Perch \
       --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo'
 ```
 
@@ -210,10 +210,10 @@ With flatpak-builder on the host:
 
 ```sh
 flatpak-builder --user --install --install-deps-from=flathub --force-clean \
-  build-dir packaging/flatpak/org.perch.Perch.yml
+  build-dir packaging/flatpak/dev.johnmerchant.Perch.yml
 ```
 
-Install a bundle with `flatpak install --user org.perch.Perch.flatpak`; it
+Install a bundle with `flatpak install --user dev.johnmerchant.Perch.flatpak`; it
 fetches the KDE runtime from Flathub.
 
 ### The smoke test
@@ -302,7 +302,7 @@ pacman-key --add perch-release-key.asc   # then pacman -U checks the .sig
    `Cargo.lock` follows.
 2. Run `packaging/flatpak/update-cargo-sources.sh`. It doesn't change unless
    the dependencies changed, but CI checks it.
-3. In `data/metainfo/org.perch.Perch.metainfo.xml`, add a `<release>` with the
+3. In `data/metainfo/dev.johnmerchant.Perch.metainfo.xml`, add a `<release>` with the
    version, the date and a short description.
 4. Add an entry to the `%changelog` in `packaging/rpm/perch.spec`.
 5. Merge to `main` and wait for CI to pass.
@@ -318,7 +318,7 @@ matches `Cargo.toml`, then creates the release with generated notes. The
 release assets are:
 
 - every `.deb`, `.rpm` and `.pkg.tar.zst`
-- `org.perch.Perch.flatpak`
+- `dev.johnmerchant.Perch.flatpak`
 - the AUR `PKGBUILD` and `SRCINFO`
 - the Flatpak manifest and `cargo-sources.json`
 - `SHA256SUMS`
@@ -351,8 +351,8 @@ and tag again.
 Flathub also wants:
 
 - screenshots in the metainfo
-- the app id under a domain the developer controls. `org.perch.Perch` needs
+- the app id under a domain the developer controls. `dev.johnmerchant.Perch` needs
   `perch.org`, or a verified `io.github.johnmerchant.Perch` instead.
 
-**AUR:** clone `ssh://aur@aur.archlinux.org/perch.git`, copy in the release's
+**AUR:** clone `ssh://aur@aur.archlinux.dev/johnmerchant/perch.git`, copy in the release's
 `PKGBUILD`, and rename `SRCINFO` to `.SRCINFO`. Commit and push both.

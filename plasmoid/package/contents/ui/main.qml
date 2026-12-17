@@ -37,7 +37,7 @@ PlasmoidItem {
     Plasmoid.status: !running ? PlasmaCore.Types.PassiveStatus
         : alerts > 0 ? PlasmaCore.Types.NeedsAttentionStatus
         : PlasmaCore.Types.ActiveStatus
-    Plasmoid.icon: "org.perch.Perch-symbolic"
+    Plasmoid.icon: "dev.johnmerchant.Perch-symbolic"
 
     toolTipMainText: i18n("Perch")
     toolTipSubText: !status ? "" : !running ? i18n("Not running") : (status.tooltip || "")
@@ -103,7 +103,7 @@ PlasmoidItem {
     Plasmoid.contextualActions: [
         PlasmaCore.Action {
             text: i18n("Open Perch")
-            icon.name: "org.perch.Perch"
+            icon.name: "dev.johnmerchant.Perch"
             onTriggered: root.running ? root.command("open") : root.start()
         },
         PlasmaCore.Action {
@@ -205,13 +205,13 @@ PlasmoidItem {
             anchors.centerIn: parent
             width: parent.width - Kirigami.Units.gridUnit * 4
             visible: !root.connected
-            iconName: !root.running ? "org.perch.Perch" : "network-disconnect"
+            iconName: !root.running ? "dev.johnmerchant.Perch" : "network-disconnect"
             text: !root.status ? i18n("Asking Perch…")
                 : !root.running ? i18n("Perch is not running")
                 : i18n("Perch is not connected to Frigate")
             helpfulAction: Kirigami.Action {
                 enabled: !!root.status
-                icon.name: "org.perch.Perch"
+                icon.name: "dev.johnmerchant.Perch"
                 text: root.running ? i18n("Open Perch") : i18n("Start Perch")
                 onTriggered: root.running ? root.openInApp("open") : root.start()
             }

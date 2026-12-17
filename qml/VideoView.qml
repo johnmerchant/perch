@@ -3,7 +3,7 @@ import QtQuick.Controls as Controls
 import QtQuick.Layouts
 import QtMultimedia
 import org.kde.kirigami as Kirigami
-import org.perch
+import dev.johnmerchant.perch
 
 // Video with the usual controls. `sources` are tried in order until one
 // plays (HLS first, then an MP4); `live` streams reconnect when they drop.

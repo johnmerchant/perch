@@ -33,7 +33,7 @@ pub const COMMANDS: &[&str] = &[
 ];
 
 fn address() -> std::io::Result<SocketAddr> {
-    SocketAddr::from_abstract_name(format!("org.perch.Perch-{}", uid()))
+    SocketAddr::from_abstract_name(format!("dev.johnmerchant.Perch-{}", uid()))
 }
 
 fn uid() -> u32 {

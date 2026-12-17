@@ -220,11 +220,31 @@ fn connect(base: &str, user: &str, password: Option<&str>) -> Outcome {
     }
 }
 
-fn autostart_file() -> Option<PathBuf> {
+fn autostart_dir() -> Option<PathBuf> {
     let config = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
-    Some(config.join("autostart").join("org.perch.Perch.desktop"))
+    Some(config.join("autostart"))
+}
+
+fn autostart_file() -> Option<PathBuf> {
+    Some(autostart_dir()?.join("dev.johnmerchant.Perch.desktop"))
+}
+
+const AUTOSTART_ENTRY: &str = "[Desktop Entry]\nType=Application\nName=Perch\n\
+    Exec=perch --background\nIcon=dev.johnmerchant.Perch\nX-GNOME-Autostart-enabled=true\n\
+    NoDisplay=true\n";
+
+/// Perch 0.1.0 was org.perch.Perch: an autostart entry it made is replaced
+/// by one under the current name, so starting at login keeps working.
+pub fn migrate_autostart() {
+    let (Some(dir), Some(file)) = (autostart_dir(), autostart_file()) else {
+        return;
+    };
+    let old = dir.join("org.perch.Perch.desktop");
+    if old.exists() && std::fs::write(&file, AUTOSTART_ENTRY).is_ok() {
+        let _ = std::fs::remove_file(old);
+    }
 }
 
 pub fn cache_dir() -> PathBuf {
@@ -495,13 +515,8 @@ impl qobject::FrigateClient {
             return false;
         };
         let result = if enabled {
-            std::fs::create_dir_all(file.parent().unwrap()).and_then(|_| {
-                std::fs::write(
-                    &file,
-                    "[Desktop Entry]\nType=Application\nName=Perch\nExec=perch --background\n\
-                     Icon=org.perch.Perch\nX-GNOME-Autostart-enabled=true\nNoDisplay=true\n",
-                )
-            })
+            std::fs::create_dir_all(file.parent().unwrap())
+                .and_then(|_| std::fs::write(&file, AUTOSTART_ENTRY))
         } else {
             match std::fs::remove_file(&file) {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),

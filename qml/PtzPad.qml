@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls as Controls
 import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
-import org.perch
+import dev.johnmerchant.perch
 
 // Pan, tilt, zoom and presets for an ONVIF camera, through the event
 // socket's `<camera>/ptz` topic, as Frigate's own UI does.

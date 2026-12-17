@@ -1,7 +1,7 @@
 import QtQuick
 import QtQuick.Controls as Controls
 import org.kde.kirigami as Kirigami
-import org.perch
+import dev.johnmerchant.perch
 
 // A day from midnight to midnight: motion as bars, review segments as
 // coloured spans, and the playing position. Click to pick a moment.

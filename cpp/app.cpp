@@ -22,8 +22,8 @@ std::int32_t run_app()
     QApplication::setApplicationName(QStringLiteral("perch"));
     QApplication::setApplicationDisplayName(QStringLiteral("Perch"));
     QApplication::setOrganizationName(QStringLiteral("perch"));
-    QApplication::setDesktopFileName(QStringLiteral("org.perch.Perch"));
-    QApplication::setWindowIcon(QIcon::fromTheme(QStringLiteral("org.perch.Perch"),
+    QApplication::setDesktopFileName(QStringLiteral("dev.johnmerchant.Perch"));
+    QApplication::setWindowIcon(QIcon::fromTheme(QStringLiteral("dev.johnmerchant.Perch"),
                                                  QIcon::fromTheme(QStringLiteral("camera-web"))));
     // The window closes to the system tray; Quit is in the tray menu.
     // Perch keeps running in the tray with no window, and on Plasma with no
@@ -36,7 +36,7 @@ std::int32_t run_app()
         QQuickStyle::setStyle(QStringLiteral("org.kde.desktop"));
 
     QQmlApplicationEngine engine;
-    engine.load(QUrl(QStringLiteral("qrc:/qt/qml/org/perch/qml/Main.qml")));
+    engine.load(QUrl(QStringLiteral("qrc:/qt/qml/dev/johnmerchant/perch/qml/Main.qml")));
     if (engine.rootObjects().isEmpty())
         return 1;
 

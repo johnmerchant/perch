@@ -3,7 +3,7 @@ import QtQuick.Controls as Controls
 import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 import org.kde.kirigamiaddons.formcard as FormCard
-import org.perch
+import dev.johnmerchant.perch
 
 // Ask Frigate to export a camera's recordings between two times.
 FormCard.FormCardDialog {

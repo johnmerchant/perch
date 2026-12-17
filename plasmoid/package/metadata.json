@@ -9,8 +9,8 @@
         "Category": "Applications",
         "Description": "Frigate cameras and alerts in the system tray",
         "EnabledByDefault": true,
-        "Icon": "org.perch.Perch",
-        "Id": "org.perch.tray",
+        "Icon": "dev.johnmerchant.Perch",
+        "Id": "dev.johnmerchant.perch.tray",
         "License": "GPL-3.0-or-later",
         "Name": "Perch",
         "Version": "1"

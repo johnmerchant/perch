@@ -22,12 +22,12 @@ root=$destdir$prefix
 
 install -Dm755 "$binary" "$root/bin/perch"
 
-install -Dm644 "$src/data/applications/org.perch.Perch.desktop" \
-    "$root/share/applications/org.perch.Perch.desktop"
+install -Dm644 "$src/data/applications/dev.johnmerchant.Perch.desktop" \
+    "$root/share/applications/dev.johnmerchant.Perch.desktop"
 install -Dm644 "$src/data/knotifications6/perch.notifyrc" \
     "$root/share/knotifications6/perch.notifyrc"
-install -Dm644 "$src/data/metainfo/org.perch.Perch.metainfo.xml" \
-    "$root/share/metainfo/org.perch.Perch.metainfo.xml"
+install -Dm644 "$src/data/metainfo/dev.johnmerchant.Perch.metainfo.xml" \
+    "$root/share/metainfo/dev.johnmerchant.Perch.metainfo.xml"
 
 # Every icon under data/icons (the app icon, the alert icon, and any symbolic
 # or sized variants added later).
@@ -37,7 +37,7 @@ done
 
 # The Plasma tray applet, with the app's installed path in place of @PERCH@:
 # plasmashell's PATH need not have it.
-applet=$root/share/plasma/plasmoids/org.perch.tray
+applet=$root/share/plasma/plasmoids/dev.johnmerchant.perch.tray
 (cd "$src/plasmoid/package" && find . -type f) | while read -r f; do
     install -Dm644 "$src/plasmoid/package/$f" "$applet/$f"
 done

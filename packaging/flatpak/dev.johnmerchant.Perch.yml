@@ -1,4 +1,4 @@
-id: org.perch.Perch
+id: dev.johnmerchant.Perch
 runtime: org.kde.Platform
 runtime-version: '6.11'
 sdk: org.kde.Sdk
@@ -41,7 +41,7 @@ modules:
       - cargo --offline build --release --locked
       - packaging/install.sh "" /app
       # Flatpak exports only icons named after the app id.
-      - desktop-file-edit --set-icon=org.perch.Perch /app/share/applications/org.perch.Perch.desktop
+      - desktop-file-edit --set-icon=dev.johnmerchant.Perch /app/share/applications/dev.johnmerchant.Perch.desktop
     sources:
       # For a Flathub submission, replace this with the release tag:
       #   - type: git

@@ -121,10 +121,12 @@ mod tests {
     /// icons are not installed where plasmashell looks.
     #[test]
     fn applet_icon_matches_the_app() {
-        let app =
-            include_bytes!("../data/icons/hicolor/scalable/apps/org.perch.Perch-symbolic.svg");
-        let applet =
-            include_bytes!("../plasmoid/package/contents/icons/org.perch.Perch-symbolic.svg");
+        let app = include_bytes!(
+            "../data/icons/hicolor/scalable/apps/dev.johnmerchant.Perch-symbolic.svg"
+        );
+        let applet = include_bytes!(
+            "../plasmoid/package/contents/icons/dev.johnmerchant.Perch-symbolic.svg"
+        );
         assert_eq!(app.as_slice(), applet.as_slice());
     }
 }

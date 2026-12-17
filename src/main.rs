@@ -15,5 +15,6 @@ fn main() {
     if !instance::claim() {
         return; // the running copy shows its window instead
     }
+    client_object::migrate_autostart();
     std::process::exit(native::run_app());
 }

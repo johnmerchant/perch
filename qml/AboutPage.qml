@@ -1,6 +1,6 @@
 import QtQuick
 import org.kde.kirigamiaddons.formcard as FormCard
-import org.perch
+import dev.johnmerchant.perch
 
 FormCard.AboutPage {
     id: page
@@ -19,6 +19,6 @@ FormCard.AboutPage {
         translators: [],
         licenses: [{ name: "GNU General Public License v3 or later", text: App.client.licenseText(), spdx: "GPL-3.0-or-later" }],
         copyrightStatement: "© 2026 John Merchant",
-        desktopFileName: "org.perch.Perch"
+        desktopFileName: "dev.johnmerchant.Perch"
     })
 }

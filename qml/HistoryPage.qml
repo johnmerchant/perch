@@ -3,7 +3,7 @@ import QtQuick.Controls as Controls
 import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 import org.kde.kirigamiaddons.dateandtime as DateAndTime
-import org.perch
+import dev.johnmerchant.perch
 
 // A camera's recordings for a day, on a timeline.
 Kirigami.Page {

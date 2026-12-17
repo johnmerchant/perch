@@ -3,7 +3,7 @@ import QtQuick.Controls as Controls
 import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 import org.kde.kirigamiaddons.formcard as FormCard
-import org.perch
+import dev.johnmerchant.perch
 
 FormCard.FormCardPage {
     id: page
@@ -21,7 +21,7 @@ FormCard.FormCardPage {
     Kirigami.Icon {
         Layout.alignment: Qt.AlignHCenter
         Layout.topMargin: Kirigami.Units.gridUnit * 2
-        source: "qrc:/qt/qml/org/perch/data/icons/hicolor/scalable/apps/org.perch.Perch.svg"
+        source: "qrc:/qt/qml/dev/johnmerchant/perch/data/icons/hicolor/scalable/apps/dev.johnmerchant.Perch.svg"
         implicitWidth: Kirigami.Units.iconSizes.enormous
         implicitHeight: implicitWidth
     }

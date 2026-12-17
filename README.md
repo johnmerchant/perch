@@ -104,7 +104,7 @@ isn't first on `PATH`.
   login token, so the QML engine never sees it.
 - `plasmoid/`: the Plasma tray applet. It runs in plasmashell and holds no
   session: it asks the app. Packages install it to
-  `share/plasma/plasmoids/org.perch.tray` with the app's absolute path in
+  `share/plasma/plasmoids/dev.johnmerchant.perch.tray` with the app's absolute path in
   place of `@PERCH@`.
 - `qml/`: the Kirigami UI. `App.qml` holds the shared state; `Main.qml` the
   window, navigation, tray and notifications. Files stay in one directory:

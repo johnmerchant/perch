@@ -2,7 +2,7 @@ pragma Singleton
 
 import QtQuick
 import QtCore
-import org.perch
+import dev.johnmerchant.perch
 
 // Everything shared between pages: the connection, settings, Frigate's
 // config, live camera state from the event socket, and request helpers.

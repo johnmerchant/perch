@@ -17,8 +17,8 @@ Item {
 
     Kirigami.Icon {
         anchors.fill: parent
-        source: "org.perch.Perch-symbolic"
-        fallback: Qt.resolvedUrl("../icons/org.perch.Perch-symbolic.svg")
+        source: "dev.johnmerchant.Perch-symbolic"
+        fallback: Qt.resolvedUrl("../icons/dev.johnmerchant.Perch-symbolic.svg")
         isMask: true
         color: Kirigami.Theme.textColor
         opacity: icon.inactive ? 0.5 : 1
