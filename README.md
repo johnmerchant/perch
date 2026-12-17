@@ -17,8 +17,9 @@ KWallet for the password, KNotifications for alerts, and a system tray icon.
 - **Explore**: tracked objects by camera, object and time, or by description
   when Frigate has semantic search; snapshot, clip, details and AI
   descriptions; keep forever, set a sub-label, delete.
-- **History**: a day's recordings on a timeline of motion and review items,
-  playing straight through and jumping between events.
+- **History**: a day's recordings on a timeline of motion and review items
+  for every camera, playing straight through and jumping between events;
+  one camera, or all of them side by side from the same moment.
 - **Exports**: start an export from History or a review item; play, save,
   rename and delete exports.
 - **Ask**: when Frigate has a generative AI provider for chat, ask it about

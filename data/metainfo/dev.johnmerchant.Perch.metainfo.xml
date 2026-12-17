@@ -55,6 +55,16 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.1.2" date="2026-12-17">
+      <description>
+        <p>History for every camera:</p>
+        <ul>
+          <li>A timeline for each camera, on one hour axis.</li>
+          <li>All Cameras: every camera's recordings side by side, from the same moment.</li>
+          <li>Release checksums now name the files as GitHub serves them.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.1" date="2026-12-17">
       <description>
         <p>Frigate's generative AI and sharing:</p>
