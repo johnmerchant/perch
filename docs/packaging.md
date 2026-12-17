@@ -332,27 +332,25 @@ and tag again.
 
 ## Submitting to Flathub and the AUR
 
-**Flathub:**
+**Flathub** ([requirements](https://docs.flathub.org/docs/for-app-authors/requirements)):
 
-1. Follow Flathub's submission guide: open a pull request against
-   `flathub/flathub` on the `new-pr` branch.
-2. Use the release's manifest, but replace the `type: dir` source with the
-   tag:
+- Its generative AI policy says manifests "must not contain AI-generated or
+  AI-assisted content", and AI tools "must not open or automate Flathub
+  submission pull requests, or generate their commit messages,
+  descriptions, review comments, or replies". AI-generated code in the app
+  must be disclosed. The manifest here was written with AI help, so a
+  submission needs a manifest written by hand, and a pull request opened
+  by hand, against the `new-pr` branch of `flathub/flathub`.
+- Flathub generally does not accept apps with little history of releases
+  and use.
+- The app id `dev.johnmerchant.Perch` is verified, after acceptance, by
+  serving a token from the Flathub developer portal at
+  `https://johnmerchant.dev/.well-known/org.flathub.VerifiedApps.txt`.
+- The metainfo needs screenshots; a `type: dir` source is never accepted,
+  only a git tag with its commit; `cargo-sources.json` goes in the
+  submission.
 
-   ```yaml
-   - type: git
-     url: https://github.com/johnmerchant/perch.git
-     tag: v0.2.0
-     commit: <the tag's commit>
-   ```
-
-3. Keep `cargo-sources.json` next to the manifest.
-
-Flathub also wants:
-
-- screenshots in the metainfo
-- the app id under a domain the developer controls. `dev.johnmerchant.Perch` needs
-  `perch.org`, or a verified `io.github.johnmerchant.Perch` instead.
-
-**AUR:** clone `ssh://aur@aur.archlinux.dev/johnmerchant/perch.git`, copy in the release's
-`PKGBUILD`, and rename `SRCINFO` to `.SRCINFO`. Commit and push both.
+**AUR:** it needs an AUR account with an SSH public key in its profile. Clone
+`ssh://aur@aur.archlinux.org/perch.git` (an empty repository claims the
+name), copy in the release's `PKGBUILD`, rename `SRCINFO` to `.SRCINFO`, and
+commit and push both.
