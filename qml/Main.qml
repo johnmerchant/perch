@@ -95,7 +95,8 @@ Kirigami.ApplicationWindow {
     // ("signout", keeping the saved password); "notify" sends the latest
     // alert as a notification. "ask:<question>" asks Frigate's AI,
     // "askabout" attaches the latest tracked object, "summary" summarises the
-    // last day and "share" opens the Share menu for the latest snapshot.
+    // last day, "share" opens the Share menu for the latest snapshot and
+    // "collapsed:<section>" collapses the sidebar.
     function _testPage() {
         const page = App.client.env("PERCH_PAGE")
         if (page === "") return
@@ -116,7 +117,8 @@ Kirigami.ApplicationWindow {
         else if (kind === "share") App.get("/api/events?limit=1&has_snapshot=1", (ok, d) => {
             if (ok && d.length) share("/api/events/" + d[0].id + "/snapshot.jpg", d[0].camera + "-" + d[0].label + ".jpg", "image/jpeg") })
         else if (kind === "summary") { go("review"); pageStack.currentItem.summarize() }
-                else if (kind === "notify") App.get("/api/review?limit=1&severity=alert", (ok, d) => { if (ok && d.length) notifyReview({ type: "new", after: d[0] }) })
+        else if (kind === "collapsed") { go(arg || "live"); drawer.collapsed = true }
+        else if (kind === "notify") App.get("/api/review?limit=1&severity=alert", (ok, d) => { if (ok && d.length) notifyReview({ type: "new", after: d[0] }) })
         else go(kind)
     }
 
@@ -405,9 +407,15 @@ Kirigami.ApplicationWindow {
         id: drawer
         isMenu: false
         modal: !root.wideScreen
-        collapsible: true
+        // Kirigami drops collapsible when the drawer turns modal and never
+        // restores it, so set it again whenever the window is wide.
+        collapsible: !modal
+        onModalChanged: collapsible = !modal
+        // preferredSize, not width: a fixed width stops it collapsing.
+        preferredSize: Kirigami.Units.gridUnit * 12
+        // Keep the main menu button when collapsed.
+        showHeaderWhenCollapsed: true
         handleVisible: modal && App.connected
-        width: Kirigami.Units.gridUnit * 12
         header: Controls.ToolBar {
             visible: !App.settings.showMenubar
             contentItem: RowLayout {
