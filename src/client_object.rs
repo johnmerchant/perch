@@ -56,6 +56,33 @@ pub mod qobject {
         #[qinvokable]
         fn request(self: Pin<&mut Self>, method: &QString, path: &QString, body: &QString) -> i32;
 
+        /// Like `request`, for a response that comes a line at a time
+        /// (Frigate's chat streams newline-delimited JSON), or that may take
+        /// minutes to start (generative AI): each line is a
+        /// `streamed(id, line)` as it arrives, then `replied(id, status, "")`
+        /// at the end. A refused request replies with its body, as `request`
+        /// does, and no lines.
+        #[qinvokable]
+        #[cxx_name = "streamRequest"]
+        fn stream_request(
+            self: Pin<&mut Self>,
+            method: &QString,
+            path: &QString,
+            body: &QString,
+        ) -> i32;
+
+        /// A local file for something to share, named `name` (made safe),
+        /// in the cache's share folder, as a file:// URL for `download`.
+        /// Files shared over a day ago are cleared out.
+        #[qinvokable]
+        #[cxx_name = "sharePath"]
+        fn share_path(&self, name: &QString) -> QString;
+
+        /// Stop a `streamRequest` at its next line; it replies with status 0.
+        #[qinvokable]
+        #[cxx_name = "cancelRequest"]
+        fn cancel_request(&self, id: i32);
+
         /// Save `path` to the local file `dest`, or to the cache when it is
         /// empty. Answers with `downloaded(id, ok, fileUrl or error)`.
         #[qinvokable]
@@ -120,6 +147,9 @@ pub mod qobject {
         fn replied(self: Pin<&mut Self>, id: i32, status: i32, body: QString);
 
         #[qsignal]
+        fn streamed(self: Pin<&mut Self>, id: i32, line: QString);
+
+        #[qsignal]
         fn downloaded(self: Pin<&mut Self>, id: i32, ok: bool, result: QString);
 
         /// A message from Frigate's event socket.
@@ -154,6 +184,10 @@ use cxx_qt_lib::{QString, QUrl};
 use session::Session;
 use std::path::PathBuf;
 use std::sync::Arc;
+
+/// Streamed requests asked to stop (`cancelRequest`).
+static CANCELLED: std::sync::Mutex<std::collections::BTreeSet<i32>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
 
 #[derive(Default)]
 pub struct FrigateClientRust {
@@ -438,6 +472,91 @@ impl qobject::FrigateClient {
                 qt_thread.queue(move |this| this.replied(id, status, QString::from(text.as_str())));
         });
         id
+    }
+
+    pub fn stream_request(
+        mut self: Pin<&mut Self>,
+        method: &QString,
+        path: &QString,
+        body: &QString,
+    ) -> i32 {
+        let id = self.as_mut().next_id();
+        let method = method.to_string().to_uppercase();
+        let path = path.to_string();
+        let body = body.to_string();
+        let qt_thread = self.qt_thread();
+        std::thread::spawn(move || {
+            use std::io::BufRead;
+            let reply = |status: i32, text: String| {
+                CANCELLED.lock().unwrap().remove(&id);
+                let _ = qt_thread
+                    .queue(move |this| this.replied(id, status, QString::from(text.as_str())));
+            };
+            let Some(s) = session::current() else {
+                return reply(0, "Not connected.".to_owned());
+            };
+            let body = (!body.is_empty()).then_some(body.as_bytes());
+            let wait = Some(std::time::Duration::from_secs(300));
+            let mut r = match s.send_waiting(&method, &path, body, &[], wait) {
+                Ok(r) => r,
+                Err(e) => return reply(0, e.to_string()),
+            };
+            let status = r.status().as_u16() as i32;
+            if !r.status().is_success() {
+                let text = r.body_mut().read_to_string().unwrap_or_default();
+                return reply(status, text);
+            }
+            let reader =
+                std::io::BufReader::new(r.body_mut().with_config().limit(u64::MAX).reader());
+            for line in reader.lines() {
+                if CANCELLED.lock().unwrap().contains(&id) {
+                    return reply(0, "Stopped.".to_owned());
+                }
+                let Ok(line) = line else {
+                    return reply(0, "The answer was cut off.".to_owned());
+                };
+                if line.trim().is_empty() {
+                    continue;
+                }
+                let qt = qt_thread.clone();
+                let _ = qt.queue(move |this| this.streamed(id, QString::from(line.as_str())));
+            }
+            reply(status, String::new());
+        });
+        id
+    }
+
+    pub fn share_path(&self, name: &QString) -> QString {
+        let dir = cache_dir().join("share");
+        let _ = std::fs::create_dir_all(&dir);
+        let day = std::time::Duration::from_secs(86400);
+        for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let old = entry
+                .metadata()
+                .and_then(|m| m.modified())
+                .is_ok_and(|t| t.elapsed().is_ok_and(|e| e > day));
+            if old {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+        let name: String = name
+            .to_string()
+            .chars()
+            .map(|c| {
+                if c.is_alphanumeric() || matches!(c, '.' | '-' | '_' | ' ') {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        let name = name.trim_start_matches('.');
+        let name = if name.is_empty() { "perch" } else { name };
+        QString::from(format!("file://{}", dir.join(name).display()).as_str())
+    }
+
+    pub fn cancel_request(&self, id: i32) {
+        CANCELLED.lock().unwrap().insert(id);
     }
 
     pub fn download(mut self: Pin<&mut Self>, path: &QString, dest: &QString) -> i32 {

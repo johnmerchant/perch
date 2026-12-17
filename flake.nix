@@ -19,6 +19,8 @@
         kirigami-addons
         qqc2-desktop-style
         knotifications
+        # KDE's Share menu; optional at run time (App.shareAvailable).
+        purpose
         breeze-icons
       ];
       # cxx-qt asks qmake where Qt's libraries live and expects every module

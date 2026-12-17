@@ -39,6 +39,14 @@ Kirigami.Page {
                 page.review.camera + "-" + Qt.formatDateTime(new Date(page.review.start_time * 1000), "yyyyMMdd-HHmmss") + ".mp4")
         },
         Kirigami.Action {
+            icon.name: "emblem-shared-symbolic"
+            text: qsTr("Share Clip…")
+            visible: App.shareAvailable
+            onTriggered: applicationWindow().share("/api/review/" + page.review.id + "/clip.mp4",
+                page.review.camera + "-" + Qt.formatDateTime(new Date(page.review.start_time * 1000), "yyyyMMdd-HHmmss") + ".mp4",
+                "video/mp4")
+        },
+        Kirigami.Action {
             icon.name: "mail-mark-unread"
             text: qsTr("Mark Unreviewed")
             displayHint: Kirigami.DisplayHint.AlwaysHide
@@ -127,6 +135,36 @@ Kirigami.Page {
                         text: summary.meta ? (summary.meta.scene || "") : ""
                         textFormat: Text.MarkdownText
                         opacity: 0.8
+                    }
+                    FormCard.FormDelegateSeparator { visible: summary.visible }
+                    FormCard.FormTextDelegate {
+                        visible: summary.visible
+                        readonly property int level: summary.meta ? (summary.meta.potential_threat_level || 0) : 0
+                        icon.name: level > 1 ? "security-low" : level > 0 ? "security-medium" : "security-high"
+                        text: qsTr("Assessment")
+                        description: (level > 1 ? qsTr("Threat") : level > 0 ? qsTr("Suspicious") : qsTr("Normal activity"))
+                            + (summary.meta && summary.meta.confidence ? qsTr(" · %1% confident").arg(Math.round(summary.meta.confidence * 100)) : "")
+                    }
+                    FormCard.FormSectionText {
+                        visible: !!(summary.meta && summary.meta.other_concerns && summary.meta.other_concerns.length)
+                        text: summary.meta && summary.meta.other_concerns ? qsTr("Concerns: %1").arg([].concat(summary.meta.other_concerns).join("; ")) : ""
+                        wrapMode: Text.Wrap
+                    }
+                }
+                FormCard.FormHeader {
+                    title: qsTr("What the AI Saw")
+                    visible: observationRepeater.count > 0
+                }
+                FormCard.FormCard {
+                    visible: observationRepeater.count > 0
+                    Repeater {
+                        id: observationRepeater
+                        model: (summary.meta && Array.isArray(summary.meta.observations)) ? summary.meta.observations : []
+                        FormCard.FormSectionText {
+                            required property var modelData
+                            text: "• " + (typeof modelData === "string" ? modelData : (modelData.description || modelData.text || JSON.stringify(modelData)))
+                            wrapMode: Text.Wrap
+                        }
                     }
                 }
                 FormCard.FormHeader {

@@ -20,6 +20,29 @@ Kirigami.Page {
     // Refresh: list results can be abbreviated.
     Component.onCompleted: App.get("/api/events/" + event.id, (ok, data) => { if (ok && data && data.id) page.event = data })
 
+    // A new generative AI description (regenerated here or elsewhere).
+    property bool regenerating: false
+    function setDescription(text) {
+        page.event = Object.assign({}, page.event, { data: Object.assign({}, data_, { description: text }) })
+    }
+    Connections {
+        target: App
+        function onDescriptionUpdated(u) {
+            if (u.id !== page.event.id) return
+            page.regenerating = false
+            page.setDescription(u.description || "")
+        }
+    }
+    function regenerate(source) {
+        regenerating = true
+        App.send("PUT", "/api/events/" + event.id + "/description/regenerate" + App.query({ source: source, force: true }), null, (ok, data) => {
+            if (!ok) {
+                regenerating = false
+                App.showError((data && data.message) || qsTr("Could not regenerate the description."))
+            }
+        })
+    }
+
     actions: [
         Kirigami.Action {
             icon.name: page.showClip ? "view-preview" : "media-playback-start"
@@ -47,6 +70,25 @@ Kirigami.Page {
                 page.event.camera + "-" + page.event.label + "-" + page.event.id + ".mp4")
         },
         Kirigami.Action {
+            icon.name: "emblem-shared-symbolic"
+            text: qsTr("Share")
+            visible: App.shareAvailable
+            Kirigami.Action {
+                text: qsTr("Snapshot…")
+                enabled: page.event.has_snapshot
+                onTriggered: applicationWindow().share("/api/events/" + page.event.id + "/snapshot.jpg?bbox=1",
+                    page.event.camera + "-" + page.event.label + "-" + Qt.formatDateTime(new Date(page.event.start_time * 1000), "yyyyMMdd-HHmmss") + ".jpg",
+                    "image/jpeg")
+            }
+            Kirigami.Action {
+                text: qsTr("Clip…")
+                enabled: page.event.has_clip
+                onTriggered: applicationWindow().share("/api/events/" + page.event.id + "/clip.mp4",
+                    page.event.camera + "-" + page.event.label + "-" + Qt.formatDateTime(new Date(page.event.start_time * 1000), "yyyyMMdd-HHmmss") + ".mp4",
+                    "video/mp4")
+            }
+        },
+        Kirigami.Action {
             icon.name: "starred-symbolic"
             text: qsTr("Keep Forever")
             enabled: !page.event.retain_indefinitely
@@ -60,6 +102,34 @@ Kirigami.Page {
             text: qsTr("Set Sub-label…")
             displayHint: Kirigami.DisplayHint.AlwaysHide
             onTriggered: subLabelDialog.open()
+        },
+        Kirigami.Action {
+            icon.name: "dialog-messages"
+            text: qsTr("Ask About This")
+            visible: App.chatAvailable
+            onTriggered: applicationWindow().askAbout(page.event.id)
+        },
+        Kirigami.Action {
+            icon.name: "view-refresh"
+            text: qsTr("Regenerate Description")
+            visible: App.descriptionsAvailable
+            enabled: !page.regenerating
+            displayHint: Kirigami.DisplayHint.AlwaysHide
+            Kirigami.Action {
+                text: qsTr("From Thumbnails")
+                onTriggered: page.regenerate("thumbnails")
+            }
+            Kirigami.Action {
+                text: qsTr("From Snapshot")
+                enabled: page.event.has_snapshot
+                onTriggered: page.regenerate("snapshot")
+            }
+        },
+        Kirigami.Action {
+            icon.name: "document-edit"
+            text: qsTr("Edit Description…")
+            displayHint: Kirigami.DisplayHint.AlwaysHide
+            onTriggered: descriptionDialog.open()
         },
         Kirigami.Action {
             icon.name: "edit-delete"
@@ -82,6 +152,24 @@ Kirigami.Page {
                 else App.showError(qsTr("Could not delete the tracked object."))
             })
         }
+    }
+
+    Kirigami.PromptDialog {
+        id: descriptionDialog
+        title: qsTr("Description")
+        standardButtons: Kirigami.Dialog.Ok | Kirigami.Dialog.Cancel
+        preferredWidth: Kirigami.Units.gridUnit * 28
+        onOpened: descriptionField.text = page.data_.description || ""
+        Controls.TextArea {
+            id: descriptionField
+            wrapMode: TextEdit.Wrap
+            implicitHeight: Kirigami.Units.gridUnit * 10
+        }
+        onAccepted: App.send("POST", "/api/events/" + page.event.id + "/description",
+                             { description: descriptionField.text }, ok => {
+            if (ok) page.setDescription(descriptionField.text)
+            else App.showError(qsTr("Could not save the description."))
+        })
     }
 
     Kirigami.PromptDialog {
@@ -153,6 +241,12 @@ Kirigami.Page {
                     FormCard.FormTextDelegate {
                         visible: (page.event.zones || []).length > 0
                         text: qsTr("Zones"); description: (page.event.zones || []).map(App.labelName).join(", ")
+                    }
+                    FormCard.FormDelegateSeparator { visible: page.regenerating }
+                    FormCard.FormTextDelegate {
+                        visible: page.regenerating
+                        text: qsTr("Writing a new description…")
+                        trailing: Controls.BusyIndicator { running: page.regenerating }
                     }
                     FormCard.FormDelegateSeparator { visible: !!page.data_.description }
                     // Generative AI descriptions come as Markdown.

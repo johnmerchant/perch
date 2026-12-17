@@ -40,6 +40,7 @@ QtObject {
             }
         }
         onReplied: (id, status, body) => app._replied(id, status, body)
+        onStreamed: (id, line) => app._streamed(id, line)
         onDownloaded: (id, ok, result) => app._downloaded(id, ok, result)
         onEventReceived: (topic, payload) => app._event(topic, payload)
         onActivationRequested: token => app.activationRequested(token)
@@ -49,8 +50,52 @@ QtObject {
     /// A review segment started or became an alert: {type, before, after}.
     signal reviewUpdate(var update)
     signal statsUpdated(var stats)
+    /// A VLM watch saw what it was asked to look for: {camera, condition,
+    /// message, reasoning, job_id}.
+    signal watchTriggered(var event)
+    /// A tracked object's generative AI description changed: {id, description}.
+    signal descriptionUpdated(var update)
 
     readonly property bool connected: client.connected
+
+    // ---- Generative AI ------------------------------------------------------
+    // What Frigate's GenAI providers are configured for: the roles are
+    // "chat" (Ask, and the VLM watch it can start), "descriptions" (object
+    // descriptions and review summaries) and "embeddings".
+
+    function _genaiRoles() {
+        const roles = {}
+        const g = config && config.genai
+        if (!g)
+            return roles
+        // One provider (older configs) or a map of named providers.
+        const providers = g.provider ? [g] : Object.values(g)
+        for (const p of providers) {
+            if (!p || !p.provider)
+                continue
+            for (const r of (p.roles || ["descriptions", "chat", "embeddings"]))
+                roles[r] = true
+        }
+        return roles
+    }
+    readonly property var genaiRoles: _genaiRoles()
+    readonly property bool chatAvailable: !!genaiRoles.chat
+    readonly property bool descriptionsAvailable: !!genaiRoles.descriptions
+
+    /// KDE's Purpose framework (the Share menu) is installed: Perch runs
+    /// without it, minus sharing.
+    readonly property bool shareAvailable: {
+        try {
+            Qt.createQmlObject("import org.kde.purpose; import QtQml; QtObject {}", app).destroy()
+            return true
+        } catch (e) {
+            return false
+        }
+    }
+    /// The Ask conversation, as Frigate returns it (system prompt and tool
+    /// calls included), and the tracked object to ask about next.
+    property var chat: []
+    property string chatAttachment: ""
     readonly property var config: client.configJson !== "" ? JSON.parse(client.configJson) : null
 
     /// Camera names in the order Frigate's UI shows them.
@@ -110,6 +155,26 @@ QtObject {
         return id
     }
     function get(path, fn) { return send("GET", path, null, fn) }
+
+    /// A request whose answer is newline-delimited JSON: onLine(obj) for
+    /// each line as it arrives, then done(ok, data, status), where data is
+    /// the parsed error body when the request was refused. Returns an id
+    /// for cancel().
+    function stream(method, path, body, onLine, done) {
+        const id = client.streamRequest(method, path, body === undefined || body === null ? "" : JSON.stringify(body))
+        _pending["s" + id] = onLine
+        _pending[id] = (ok, data, status) => { delete _pending["s" + id]; if (done) done(ok, data, status) }
+        return id
+    }
+    function cancel(id) { client.cancelRequest(id) }
+    function _streamed(id, line) {
+        const fn = _pending["s" + id]
+        if (!fn)
+            return
+        let data
+        try { data = JSON.parse(line) } catch (e) { return }
+        fn(data)
+    }
 
     function _replied(id, status, body) {
         const fn = _pending[id]
@@ -241,6 +306,17 @@ QtObject {
             try { u = JSON.parse(payload) } catch (e) { return }
             _trackReview(u)
             reviewUpdate(u)
+            return
+        }
+        if (topic === "camera_monitoring") {
+            try { watchTriggered(JSON.parse(payload)) } catch (e) {}
+            return
+        }
+        if (topic === "tracked_object_update") {
+            let u
+            try { u = JSON.parse(payload) } catch (e) { return }
+            if (u.type === "description" && u.id)
+                descriptionUpdated(u)
             return
         }
         if (topic === "stats") {

@@ -55,6 +55,18 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.1.1" date="2026-12-17">
+      <description>
+        <p>Frigate's generative AI and sharing:</p>
+        <ul>
+          <li>Ask: chat with Frigate's AI about your cameras, ask about a tracked object, and have it watch a camera for something.</li>
+          <li>AI titles, summaries and threat assessments on review items, notifications and the tray; summarize a day.</li>
+          <li>Regenerate or edit a tracked object's description.</li>
+          <li>Share clips, snapshots and exports through KDE's Share menu.</li>
+          <li>The app ID is now dev.johnmerchant.Perch.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.0" date="2026-12-17">
       <description>
         <p>First release.</p>

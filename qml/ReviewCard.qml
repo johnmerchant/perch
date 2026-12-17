@@ -13,6 +13,10 @@ Controls.ItemDelegate {
     readonly property bool alert: item.severity === "alert"
     readonly property bool reviewed: !!item.has_been_reviewed
     readonly property bool ongoing: item.end_time === null || item.end_time === undefined
+    /// Frigate's generative AI summary, once written: {title, shortSummary,
+    /// scene, potential_threat_level (0 normal, 1 suspicious, 2 threat), ...}.
+    readonly property var summary: (item.data && item.data.metadata) || null
+    readonly property int threat: summary ? (summary.potential_threat_level || 0) : 0
 
     hoverEnabled: true
     padding: Kirigami.Units.smallSpacing
@@ -43,11 +47,36 @@ Controls.ItemDelegate {
         ColumnLayout {
             Layout.fillWidth: true
             spacing: 0
+            RowLayout {
+                Layout.fillWidth: true
+                spacing: Kirigami.Units.smallSpacing
+                Kirigami.Icon {
+                    visible: card.threat > 0
+                    source: card.threat > 1 ? "security-low" : "security-medium"
+                    color: card.threat > 1 ? Kirigami.Theme.negativeTextColor : Kirigami.Theme.neutralTextColor
+                    isMask: true
+                    Layout.preferredWidth: Kirigami.Units.iconSizes.small
+                    Layout.preferredHeight: Layout.preferredWidth
+                    Controls.ToolTip.text: card.threat > 1 ? qsTr("Frigate's AI rates this a threat") : qsTr("Frigate's AI rates this suspicious")
+                    Controls.ToolTip.visible: threatHover.hovered
+                    HoverHandler { id: threatHover }
+                }
+                Controls.Label {
+                    Layout.fillWidth: true
+                    text: card.summary && card.summary.title ? card.summary.title : App.labelsText(card.item)
+                    font.bold: !card.reviewed
+                    elide: Text.ElideRight
+                }
+            }
             Controls.Label {
                 Layout.fillWidth: true
-                text: App.labelsText(card.item)
-                font.bold: !card.reviewed
+                visible: !card.compact && !!(card.summary && card.summary.shortSummary)
+                text: card.summary ? (card.summary.shortSummary || "") : ""
+                wrapMode: Text.Wrap
+                maximumLineCount: 2
                 elide: Text.ElideRight
+                opacity: 0.8
+                font: Kirigami.Theme.smallFont
             }
             Controls.Label {
                 Layout.fillWidth: true

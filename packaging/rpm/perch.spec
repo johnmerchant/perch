@@ -6,7 +6,7 @@
 %global debug_package %{nil}
 
 Name:           perch
-Version:        %{!?perch_version:0.1.0}%{?perch_version}
+Version:        %{!?perch_version:0.1.1}%{?perch_version}
 Release:        1%{?dist}
 Summary:        Desktop client for the Frigate NVR
 License:        GPL-3.0-or-later
@@ -61,6 +61,8 @@ Requires:       qt6-qtmultimedia
 Requires:       qt6-qtimageformats
 Requires:       qt6-qtsvg
 %endif
+# KDE's Share menu (Purpose); Perch hides sharing without it.
+Recommends:     kf6-purpose
 
 %description
 Perch is a native desktop client for the Frigate network video recorder,
@@ -99,5 +101,8 @@ appstreamcli validate --no-net %{buildroot}%{_datadir}/metainfo/dev.johnmerchant
 %{_datadir}/icons/hicolor/*/apps/dev.johnmerchant.Perch*
 
 %changelog
+* Thu Dec 17 2026 John Merchant <john@johnmerchant.dev> - 0.1.1-1
+- Frigate's generative AI (Ask, summaries, descriptions) and KDE sharing
+
 * Thu Dec 17 2026 John Merchant <john@johnmerchant.dev> - 0.1.0-1
 - First package

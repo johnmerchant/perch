@@ -463,6 +463,15 @@ PlasmoidItem {
                     text: (page.item.cameraTitle || "") + " · " + (page.item.time || "") + " · " + (page.item.ago || "")
                     elide: Text.ElideRight
                 }
+                // Frigate's generative AI summary, once written.
+                PlasmaComponents3.Label {
+                    Layout.fillWidth: true
+                    Layout.leftMargin: Kirigami.Units.largeSpacing
+                    Layout.rightMargin: Kirigami.Units.largeSpacing
+                    visible: !!page.item.summary
+                    text: page.item.summary || ""
+                    wrapMode: Text.Wrap
+                }
                 PlasmaComponents3.Label {
                     Layout.fillWidth: true
                     Layout.leftMargin: Kirigami.Units.largeSpacing

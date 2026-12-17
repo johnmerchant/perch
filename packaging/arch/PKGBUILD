@@ -3,7 +3,7 @@
 # For the AUR. The release workflow publishes this file, with pkgver and the
 # source checksum filled in, and its .SRCINFO as release assets.
 pkgname=perch
-pkgver=0.1.0
+pkgver=0.1.1
 pkgrel=1
 pkgdesc="Desktop client for the Frigate NVR"
 arch=(x86_64 aarch64)
@@ -26,6 +26,7 @@ depends=(
     qt6-multimedia-ffmpeg
     qt6-svg
 )
+optdepends=('purpose: share clips, snapshots and exports through KDE')
 makedepends=(cargo lld)
 options=(!lto !debug)
 source=("$pkgname-$pkgver.tar.gz::$url/archive/v$pkgver.tar.gz")

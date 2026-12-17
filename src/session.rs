@@ -120,6 +120,30 @@ impl Session {
         body: Option<&[u8]>,
         headers: &[(&str, &str)],
     ) -> Result<http::Response<ureq::Body>, BoxError> {
+        self.send_waiting(method, path, body, headers, None)
+    }
+
+    /// `send`, waiting up to `wait` for the answer to start rather than the
+    /// usual 30 seconds: Frigate's generative AI can think for minutes.
+    pub fn send_waiting(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&[u8]>,
+        headers: &[(&str, &str)],
+        wait: Option<Duration>,
+    ) -> Result<http::Response<ureq::Body>, BoxError> {
+        let run = |req: http::Request<Vec<u8>>| -> Result<http::Response<ureq::Body>, ureq::Error> {
+            match wait {
+                Some(w) => self.agent.run(
+                    self.agent
+                        .configure_request(req)
+                        .timeout_recv_response(Some(w))
+                        .build(),
+                ),
+                None => self.agent.run(req),
+            }
+        };
         let mut retried = false;
         loop {
             let token = self.token();
@@ -131,11 +155,10 @@ impl Session {
                 req = req.header(*k, *v);
             }
             let resp = match body {
-                Some(b) => self.agent.run(
-                    req.header("content-type", "application/json")
-                        .body(b.to_vec())?,
-                )?,
-                None => self.agent.run(req.body(())?)?,
+                Some(b) => run(req
+                    .header("content-type", "application/json")
+                    .body(b.to_vec())?)?,
+                None => run(req.body(Vec::new())?)?,
             };
             if resp.status() == 401 && !retried && self.renew(token.as_deref()) {
                 retried = true;

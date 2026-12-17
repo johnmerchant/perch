@@ -41,6 +41,7 @@ Kirigami.ApplicationWindow {
     readonly property var sections: ({
         live: "LivePage.qml", review: "ReviewPage.qml", explore: "ExplorePage.qml",
         history: "HistoryPage.qml", exports: "ExportsPage.qml", system: "SystemPage.qml",
+        ask: "AskPage.qml",
         settings: "SettingsPage.qml", about: "AboutPage.qml"
     })
 
@@ -70,6 +71,11 @@ Kirigami.ApplicationWindow {
         pageStack.push(Qt.resolvedUrl("PlaybackPage.qml"), { review: item })
         showMain()
     }
+    /// Ask Frigate's AI about a tracked object.
+    function askAbout(eventId) {
+        App.chatAttachment = eventId
+        go("ask")
+    }
     function openReviewList(camera) { go("review", { camera: camera }) }
     function openEvent(ev) {
         pageStack.push(Qt.resolvedUrl("EventPage.qml"), { event: ev })
@@ -87,7 +93,9 @@ Kirigami.ApplicationWindow {
     // live video grid ("livevideo", which saves that setting: run with a
     // scratch XDG_CONFIG_HOME) or the connect page after signing out
     // ("signout", keeping the saved password); "notify" sends the latest
-    // alert as a notification.
+    // alert as a notification. "ask:<question>" asks Frigate's AI,
+    // "askabout" attaches the latest tracked object, "summary" summarises the
+    // last day and "share" opens the Share menu for the latest snapshot.
     function _testPage() {
         const page = App.client.env("PERCH_PAGE")
         if (page === "") return
@@ -103,7 +111,12 @@ Kirigami.ApplicationWindow {
         else if (kind === "fullscreen") fullscreen([App.liveUrl(App.cameras[0])], true, 0, 0)
         else if (kind === "livevideo") { App.settings.gridVideo = true; go("live") }
         else if (kind === "signout") { go("settings"); App.client.logout(false); showConnect() }
-        else if (kind === "notify") App.get("/api/review?limit=1&severity=alert", (ok, d) => { if (ok && d.length) notifyReview({ type: "new", after: d[0] }) })
+        else if (kind === "ask") { go("ask"); const q = page.substring(4); if (q) pageStack.currentItem.ask(q) }
+        else if (kind === "askabout") App.get("/api/events?limit=1", (ok, d) => { if (ok && d.length) askAbout(d[0].id) })
+        else if (kind === "share") App.get("/api/events?limit=1&has_snapshot=1", (ok, d) => {
+            if (ok && d.length) share("/api/events/" + d[0].id + "/snapshot.jpg", d[0].camera + "-" + d[0].label + ".jpg", "image/jpeg") })
+        else if (kind === "summary") { go("review"); pageStack.currentItem.summarize() }
+                else if (kind === "notify") App.get("/api/review?limit=1&severity=alert", (ok, d) => { if (ok && d.length) notifyReview({ type: "new", after: d[0] }) })
         else go(kind)
     }
 
@@ -117,6 +130,10 @@ Kirigami.ApplicationWindow {
         // Parented to the window, or the garbage collector may take it.
         fullscreenComponent.createObject(root, { sources: sources, live: live, startTime: startTime, position: position }).show()
     }
+
+    // Share a file from Frigate through KDE's Share menu (Purpose).
+    function share(path, name, mimeType) { shareDialog.share(path, name, mimeType) }
+    ShareDialog { id: shareDialog }
 
     // Save a file from Frigate where the user chooses.
     property string _savePath: ""
@@ -217,6 +234,11 @@ Kirigami.ApplicationWindow {
     Section { id: historyAction; name: "history"; text: qsTr("History"); icon.name: "view-history"; shortcut: "Ctrl+4" }
     Section { id: exportsAction; name: "exports"; text: qsTr("Exports"); icon.name: "document-export"; shortcut: "Ctrl+5" }
     Section { id: systemAction; name: "system"; text: qsTr("System"); icon.name: "computer"; shortcut: "Ctrl+6" }
+    // Only when Frigate has a chat model (App.chatAvailable).
+    Section {
+        id: askAction; name: "ask"; text: qsTr("Ask"); icon.name: "dialog-messages"; shortcut: "Ctrl+7"
+        visible: App.chatAvailable
+    }
     Kirigami.Action { id: separatorAction; separator: true }
     Section { id: settingsAction; name: "settings"; text: qsTr("Configure Perch…"); icon.name: "configure"; shortcut: StandardKey.Preferences }
     Section { id: aboutAction; name: "about"; text: qsTr("About Perch"); icon.name: "help-about" }
@@ -298,6 +320,7 @@ Kirigami.ApplicationWindow {
             Controls.MenuItem { action: historyAction }
             Controls.MenuItem { action: exportsAction }
             Controls.MenuItem { action: systemAction }
+            Controls.MenuItem { action: askAction; visible: App.chatAvailable; height: visible ? implicitHeight : 0 }
             Controls.MenuSeparator {}
             Controls.Menu {
                 title: qsTr("Cameras")
@@ -402,7 +425,7 @@ Kirigami.ApplicationWindow {
 
         actions: [
             liveAction, reviewAction, exploreAction, historyAction, exportsAction, systemAction,
-            separatorAction, settingsAction, aboutAction
+            askAction, separatorAction, settingsAction, aboutAction
         ]
     }
 
@@ -504,7 +527,7 @@ Kirigami.ApplicationWindow {
     Timer { interval: 60000; running: App.connected; repeat: true; triggeredOnStart: true; onTriggered: root.refreshTrayRecent() }
     Connections {
         target: App
-        function onReviewUpdate(u) { if (u.type === "new" || u.type === "end") trayRefresh.restart() }
+        function onReviewUpdate(u) { if (u.type === "new" || u.type === "end" || u.type === "genai") trayRefresh.restart() }
     }
     Timer { id: trayRefresh; interval: 2000; onTriggered: root.refreshTrayRecent() }
 
@@ -524,7 +547,11 @@ Kirigami.ApplicationWindow {
     function trayItem(r) {
         return {
             id: r.id, camera: r.camera, cameraTitle: App.cameraName(r.camera),
-            labels: App.labelsText(r), time: App.time(r.start_time), ago: App.ago(r.start_time),
+            // Frigate's generative AI title, once written, else the labels.
+            labels: (r.data && r.data.metadata && r.data.metadata.title) || App.labelsText(r),
+            summary: (r.data && r.data.metadata && r.data.metadata.shortSummary) || "",
+            threat: (r.data && r.data.metadata && r.data.metadata.potential_threat_level) || 0,
+            time: App.time(r.start_time), ago: App.ago(r.start_time),
             start: r.start_time, end: r.end_time || 0,
             severity: r.severity, reviewed: !!r.has_been_reviewed, thumb: trayThumbs[r.id] || "",
             // The camera's recording over the item's span: that endpoint
@@ -596,7 +623,24 @@ Kirigami.ApplicationWindow {
         })
         if (image) n.urls = [new URL(image)]
         n.sendEvent()
+        _shown[item.id] = n
         rememberNotification(Object.assign(trayItem(item), { title: n.title, text: n.text, thumb: image || "" }))
+    }
+
+    // Notifications still on screen, by review id, so Frigate's generative
+    // AI summary can replace their text when it is written, a few seconds
+    // after the alert.
+    property var _shown: ({})
+    function summarizeNotification(item) {
+        const meta = item.data && item.data.metadata
+        const n = _shown[item.id]
+        if (!meta || !meta.title || !n)
+            return
+        n.title = qsTr("%1 · %2").arg(meta.title).arg(App.cameraName(item.camera))
+        n.text = meta.shortSummary || meta.scene || n.text
+        if ((meta.potential_threat_level || 0) > 1)
+            n.urgency = Notification.CriticalUrgency
+        trayNotifications = trayNotifications.map(t => t.id === item.id ? Object.assign({}, t, { title: n.title, text: n.text }) : t)
     }
 
     Component {
@@ -604,6 +648,7 @@ Kirigami.ApplicationWindow {
         Notification {
             id: n
             property var review
+            onClosed: delete root._shown[n.review.id]
             componentName: "perch"
             iconName: "dev.johnmerchant.Perch"
             autoDelete: true
@@ -626,7 +671,42 @@ Kirigami.ApplicationWindow {
 
     Connections {
         target: App
-        function onReviewUpdate(u) { root.notifyReview(u) }
+        function onReviewUpdate(u) {
+            if (u.type === "genai") root.summarizeNotification(u.after)
+            else root.notifyReview(u)
+        }
+        function onWatchTriggered(w) {
+            if (root.paused || !App.settings.notifyAlerts) return
+            const n = watchNotification.createObject(root, {
+                camera: w.camera || "",
+                title: qsTr("%1: %2").arg(App.cameraName(w.camera || "")).arg(w.condition || qsTr("Watch")),
+                text: w.message || w.reasoning || ""
+            })
+            n.sendEvent()
+            root.rememberNotification({ title: n.title, text: n.text, severity: "alert", camera: w.camera || "" })
+        }
+    }
+
+    // A VLM watch, started from Ask, saw what it was asked to look for.
+    Component {
+        id: watchNotification
+        Notification {
+            id: wn
+            property string camera
+            componentName: "perch"
+            eventId: "alert"
+            iconName: "dev.johnmerchant.Perch"
+            autoDelete: true
+            urgency: Notification.HighUrgency
+            defaultAction: NotificationAction {
+                label: qsTr("Open Camera")
+                onActivated: {
+                    App.client.setActivationToken(wn.xdgActivationToken)
+                    if (App.cameras.indexOf(wn.camera) >= 0) root.openCamera(wn.camera)
+                    else root.showMain()
+                }
+            }
+        }
     }
 
     // Connection lost for a minute, and back.

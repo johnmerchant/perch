@@ -117,6 +117,13 @@ Kirigami.ScrollablePage {
                         Controls.ToolTip.text: text; Controls.ToolTip.visible: hovered
                     }
                     Controls.ToolButton {
+                        visible: App.shareAvailable
+                        icon.name: "emblem-shared-symbolic"; display: Controls.AbstractButton.IconOnly; text: qsTr("Share…")
+                        enabled: !card.modelData.in_progress
+                        onClicked: applicationWindow().share(App.filePath(card.modelData.video_path), card.modelData.name + ".mp4", "video/mp4")
+                        Controls.ToolTip.text: text; Controls.ToolTip.visible: hovered
+                    }
+                    Controls.ToolButton {
                         icon.name: "overflow-menu"; display: Controls.AbstractButton.IconOnly; text: qsTr("More")
                         onClicked: more.popup()
                         Controls.Menu {

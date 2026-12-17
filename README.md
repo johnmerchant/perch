@@ -21,6 +21,17 @@ KWallet for the password, KNotifications for alerts, and a system tray icon.
   playing straight through and jumping between events.
 - **Exports**: start an export from History or a review item; play, save,
   rename and delete exports.
+- **Ask**: when Frigate has a generative AI provider for chat, ask it about
+  your cameras in plain language ("who came to the door this morning?"):
+  answers stream in, with the tracked objects it found, and it can watch a
+  camera for something and notify you when it sees it. Ask about any
+  tracked object from its page.
+- **Generative AI**: Frigate's AI titles, summaries and threat assessments
+  on review items, in notifications and in the tray; summarize a day;
+  regenerate or edit a tracked object's description.
+- **Share**: send a clip, snapshot or export through KDE's Share menu
+  (KDE Connect, email, Bluetooth, Nextcloud, Imgur, the clipboard and the
+  rest) when KDE's Purpose framework is installed.
 - **System**: version and updates, detectors, GPUs, per-camera rates,
   storage, service logs, and restarting Frigate.
 - **Tray and notifications**: on Plasma, a system tray applet with a
