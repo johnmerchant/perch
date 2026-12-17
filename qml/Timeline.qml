@@ -5,23 +5,29 @@ import dev.johnmerchant.perch
 
 // A day from midnight to midnight: motion as bars, review segments as
 // coloured spans, and the playing position. Click to pick a moment.
+// Stacked one per camera, only the last shows the hours (`axis`).
 Item {
     id: line
     property real dayStart: 0
     property var motion: []   // [{start_time, motion 0-100}]
     property var reviews: []  // review segments
     property real position: 0 // Unix seconds, 0 for none
+    property bool axis: true   // hour labels under the line
+    property bool highlighted: false
+    property bool background: true
+    readonly property real _axis: axis ? Kirigami.Units.gridUnit : 0
     readonly property real span: 86400
 
     signal picked(real time)
 
-    implicitHeight: Kirigami.Units.gridUnit * 4
+    implicitHeight: axis ? Kirigami.Units.gridUnit * 4 : Kirigami.Units.gridUnit * 1.6
 
     function posX(t) { return (t - dayStart) / span * width }
 
     Rectangle {
         anchors.fill: parent
-        color: Kirigami.Theme.alternateBackgroundColor
+        visible: line.background
+        color: line.highlighted ? Qt.alpha(Kirigami.Theme.highlightColor, 0.18) : Kirigami.Theme.alternateBackgroundColor
         radius: Kirigami.Units.cornerRadius
     }
 
@@ -32,9 +38,9 @@ Item {
             required property var modelData
             x: line.posX(modelData.start_time)
             width: Math.max(1, line.width * 300 / line.span)
-            height: (line.height - Kirigami.Units.gridUnit) * modelData.motion / 100
+            height: (line.height - line._axis) * modelData.motion / 100
             anchors.bottom: parent.bottom
-            anchors.bottomMargin: Kirigami.Units.gridUnit
+            anchors.bottomMargin: line._axis
             color: Kirigami.Theme.disabledTextColor
             opacity: 0.6
         }
@@ -63,14 +69,14 @@ Item {
             height: line.height
             Rectangle {
                 width: 1
-                height: index % 6 === 0 ? Kirigami.Units.gridUnit * 0.6 : Kirigami.Units.gridUnit * 0.3
+                height: line.axis ? (index % 6 === 0 ? Kirigami.Units.gridUnit * 0.6 : Kirigami.Units.gridUnit * 0.3) : line.height
                 anchors.bottom: parent.bottom
-                anchors.bottomMargin: Kirigami.Units.gridUnit - height
+                anchors.bottomMargin: line.axis ? line._axis - height : 0
                 color: Kirigami.Theme.textColor
-                opacity: 0.4
+                opacity: line.axis ? 0.4 : (index % 6 === 0 ? 0.35 : 0.12)
             }
             Controls.Label {
-                visible: index % 3 === 0 && index < 24
+                visible: line.axis && index % 3 === 0 && index < 24
                 text: (index < 10 ? "0" : "") + index + ":00"
                 font: Kirigami.Theme.smallFont
                 opacity: 0.7

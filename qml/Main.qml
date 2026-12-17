@@ -101,7 +101,7 @@ Kirigami.ApplicationWindow {
         if (page === "") return
         const [kind, arg] = page.split(":")
         if (kind === "camera") openCamera(arg || App.cameras[0])
-        else if (kind === "history") openHistory(arg || App.cameras[0], Date.now() / 1000 - 1800)
+        else if (kind === "history") openHistory(arg === "all" ? "" : (arg || App.cameras[0]), Date.now() / 1000 - 1800)
         else if (kind === "playback") App.get("/api/review?limit=1", (ok, d) => { if (ok && d.length) openReview(d[0]) })
         else if (kind === "event") App.get("/api/events?limit=1", (ok, d) => { if (ok && d.length) openEvent(d[0]) })
         else if (kind === "datepicker") { go("history"); pageStack.currentItem.pickDate() }
