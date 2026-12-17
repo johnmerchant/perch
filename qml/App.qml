@@ -98,13 +98,17 @@ QtObject {
     property string chatAttachment: ""
     readonly property var config: client.configJson !== "" ? JSON.parse(client.configJson) : null
 
-    /// Camera names in the order Frigate's UI shows them.
+    /// Camera names in the order Frigate's UI shows them. Like Frigate's UI,
+    /// leave out cameras disabled in its config (`enabled: false`, which
+    /// /api/config reports as `enabled_in_config: false`). A camera turned
+    /// off at runtime keeps `enabled_in_config` and stays, shown as off.
     readonly property var cameras: {
         if (!config)
             return []
         const names = Object.keys(config.cameras)
         const order = n => (config.cameras[n].ui && config.cameras[n].ui.order) || 0
-        return names.filter(n => !config.cameras[n].ui || config.cameras[n].ui.dashboard !== false)
+        return names.filter(n => config.cameras[n].enabled_in_config !== false)
+                    .filter(n => !config.cameras[n].ui || config.cameras[n].ui.dashboard !== false)
                     .sort((a, b) => order(a) - order(b) || a.localeCompare(b))
     }
 
