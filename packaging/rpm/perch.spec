@@ -6,7 +6,7 @@
 %global debug_package %{nil}
 
 Name:           perch
-Version:        %{!?perch_version:0.1.2}%{?perch_version}
+Version:        %{!?perch_version:0.1.3}%{?perch_version}
 Release:        1%{?dist}
 Summary:        Desktop client for the Frigate NVR
 License:        GPL-3.0-or-later
@@ -101,6 +101,10 @@ appstreamcli validate --no-net %{buildroot}%{_datadir}/metainfo/dev.johnmerchant
 %{_datadir}/icons/hicolor/*/apps/dev.johnmerchant.Perch*
 
 %changelog
+* Fri Dec 18 2026 John Merchant <john@johnmerchant.dev> - 0.1.3-1
+- The sidebar collapses to icons again
+- Builds ride out openSUSE's download servers being down
+
 * Thu Dec 17 2026 John Merchant <john@johnmerchant.dev> - 0.1.2-1
 - History: a timeline for every camera, and all cameras at once
 
