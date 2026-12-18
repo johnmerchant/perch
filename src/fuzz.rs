@@ -1,0 +1,331 @@
+//! Property tests over random input, for everything that parses what comes
+//! from the network or from another process: no input may panic, and the
+//! encoders and decoders agree. Deterministic (a fixed seed, no
+//! dependencies), so a failure reproduces.
+
+#![allow(clippy::many_single_char_names)]
+use crate::{chat_object, events, frigate, instance, model, proxy};
+use serde_json::{json, Map, Value};
+
+const ROUNDS: usize = 3000;
+
+/// xorshift64*: enough randomness for tests.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+    fn below(&mut self, n: usize) -> usize {
+        usize::try_from(self.next() % (n as u64)).unwrap()
+    }
+    fn chance(&mut self, one_in: usize) -> bool {
+        self.below(one_in) == 0
+    }
+
+    /// Text that leans on the characters parsers care about.
+    fn text(&mut self) -> String {
+        const PIECES: &[&str] = &[
+            "a",
+            "Z",
+            "0",
+            " ",
+            "%",
+            "%2",
+            "%G",
+            "%41",
+            "/",
+            ":",
+            "_",
+            "-",
+            ".",
+            "&",
+            "=",
+            "?",
+            "#",
+            "[",
+            "]",
+            "{",
+            "}",
+            "\"",
+            "\\",
+            "\n",
+            "\r",
+            "\0",
+            "é",
+            "🐦",
+            "ON",
+            "OFF",
+            "[attached_event:",
+            "]\n\n",
+            "activate",
+            "status",
+            "command",
+            "expanded",
+            "camera",
+            "reviewed",
+            "all",
+            "motion",
+            "detect/state",
+            "front_door",
+            "null",
+            "1e999",
+            "-0",
+        ];
+        let n = self.below(12);
+        (0..n).map(|_| PIECES[self.below(PIECES.len())]).collect()
+    }
+
+    fn number(&mut self) -> Value {
+        match self.below(6) {
+            0 => json!(0),
+            1 => json!(-1),
+            2 => json!(i64::MAX),
+            3 => json!(f64::MAX),
+            4 => json!(1.5e9),
+            _ => json!(self.next() % 1000),
+        }
+    }
+
+    /// Any JSON, nested a few levels.
+    fn value(&mut self, depth: usize) -> Value {
+        let pick = if depth == 0 {
+            self.below(4)
+        } else {
+            self.below(6)
+        };
+        match pick {
+            0 => Value::Null,
+            1 => Value::Bool(self.chance(2)),
+            2 => self.number(),
+            3 => Value::String(self.text()),
+            4 => Value::Array((0..self.below(4)).map(|_| self.value(depth - 1)).collect()),
+            _ => {
+                let mut m = Map::new();
+                for _ in 0..self.below(5) {
+                    m.insert(self.key(), self.value(depth - 1));
+                }
+                Value::Object(m)
+            }
+        }
+    }
+
+    /// Keys Frigate uses, so random values land where the parsers look.
+    fn key(&mut self) -> String {
+        const KEYS: &[&str] = &[
+            "id",
+            "camera",
+            "cameras",
+            "start_time",
+            "end_time",
+            "severity",
+            "data",
+            "objects",
+            "zones",
+            "audio",
+            "metadata",
+            "title",
+            "shortSummary",
+            "has_been_reviewed",
+            "type",
+            "before",
+            "after",
+            "live",
+            "streams",
+            "ui",
+            "order",
+            "dashboard",
+            "friendly_name",
+            "enabled_in_config",
+            "onvif",
+            "host",
+            "genai",
+            "provider",
+            "roles",
+            "track",
+            "semantic_search",
+            "enabled",
+            "last24Hours",
+            "total_alert",
+            "reviewed_alert",
+            "role",
+            "content",
+            "tool_calls",
+            "tool_call_id",
+            "function",
+            "name",
+            "results",
+            "sub_label",
+            "topic",
+            "payload",
+            "message",
+            "detail",
+        ];
+        if self.chance(8) {
+            self.text()
+        } else {
+            KEYS[self.below(KEYS.len())].to_owned()
+        }
+    }
+
+    /// A Frigate-shaped object with random parts swapped in.
+    fn frigate_like(&mut self) -> Value {
+        let mut v = json!({
+            "cameras": {"front_door": {"friendly_name": "Front", "ui": {"order": 1},
+                "live": {"streams": {"Main": "front_main", "Sub": "front_sub"}},
+                "zones": {"porch": {}}, "objects": {"track": ["person"]}}},
+            "type": "update",
+            "before": {"severity": "detection"},
+            "after": {"id": "1", "camera": "front_door", "start_time": 10.0,
+                      "severity": "alert", "data": {"objects": ["person"]}},
+            "genai": {"provider": "openai"},
+            "last24Hours": {"total_alert": 3, "reviewed_alert": 1},
+        });
+        for _ in 0..self.below(6) {
+            // A path to somewhere inside, then something else there.
+            let mut path = String::new();
+            let mut at = &v;
+            for _ in 0..self.below(4) {
+                let Value::Object(m) = at else { break };
+                let Some(k) = m.keys().nth(self.below(m.len().max(1))) else {
+                    break;
+                };
+                path.push('/');
+                path.push_str(k);
+                at = &m[k];
+            }
+            let new = self.value(2);
+            if let Some(slot) = v.pointer_mut(&path) {
+                *slot = new;
+            }
+        }
+        v
+    }
+}
+
+fn rng() -> Rng {
+    Rng(0x5EED_CAFE_F00D_0001)
+}
+
+#[test]
+fn frigate_data_never_panics() {
+    let mut r = rng();
+    for _ in 0..ROUNDS {
+        let v = if r.chance(2) {
+            r.frigate_like()
+        } else {
+            r.value(4)
+        };
+        let text = v.to_string();
+        let config = frigate::Config::parse(&text);
+        let _ = (
+            config.cameras(),
+            config.labels(),
+            config.zones(""),
+            config.genai_roles(),
+        );
+        for c in config.cameras() {
+            let _ = (
+                config.live_stream_for(&c, "auto", r.chance(2)),
+                config.camera_name(&c),
+            );
+        }
+        let update: model::ReviewUpdate = model::from_value(&v);
+        let _ = frigate::worth_notifying(&update, true, true, &[]);
+        let _ = frigate::tray_item(&update.after, "", "Motion", "", "");
+        let _ = frigate::review_clip_path(&update.after, 0.0);
+        let _ = frigate::unreviewed(&v);
+        let list = model::reviews(&v);
+        let _ = (
+            frigate::unreviewed_ids(&list),
+            frigate::next_review_start(&list, 5.0, -1),
+        );
+        let _ = (
+            frigate::sub_label(&v),
+            frigate::texts(&v),
+            frigate::query(&v),
+        );
+        let mut items = frigate::items(&v);
+        let n = items.len();
+        frigate::sort_by(&mut items, &r.key(), r.chance(2));
+        assert_eq!(items.len(), n);
+        let _ = frigate::error_message(&text);
+        let topic = if r.chance(2) {
+            r.text()
+        } else {
+            "front_door/motion".to_owned()
+        };
+        let _ = frigate::event(&config, &topic, &text);
+    }
+}
+
+#[test]
+fn chat_never_panics() {
+    let mut r = rng();
+    for _ in 0..ROUNDS {
+        let chain: Vec<Value> = (0..r.below(6)).map(|_| r.value(3)).collect();
+        let _ = chat_object::rows(&chain, r.chance(2), &r.text(), &r.text());
+        let t = r.text();
+        let (text, id) = chat_object::split_attached(&t);
+        assert!(t.ends_with(text) && (id.is_empty() || t.contains(id)));
+    }
+}
+
+#[test]
+fn socket_messages_never_panic() {
+    let mut r = rng();
+    for _ in 0..ROUNDS {
+        let _ = events::parse(&r.text());
+        let _ = events::parse(&r.value(3).to_string());
+    }
+}
+
+#[test]
+fn other_copies_only_get_safe_commands() {
+    let mut r = rng();
+    for _ in 0..ROUNDS {
+        let line = r.text();
+        if let Some(instance::Request::Command(name, arg)) = instance::parse(&line) {
+            assert!(instance::COMMANDS.contains(&name.as_str()));
+            assert!(instance::valid_argument(&arg), "{arg:?} from {line:?}");
+        }
+    }
+}
+
+#[test]
+fn encodings_round_trip() {
+    let mut r = rng();
+    for _ in 0..ROUNDS {
+        let s = r.text();
+        assert_eq!(proxy::percent_decode(&proxy::percent_encode(&s)), s);
+        assert_eq!(proxy::percent_decode(&frigate::encode(&s)), s);
+        let _ = proxy::percent_decode(&s);
+        // Every value in a query string comes back as it went in.
+        let (k, v) = (r.key(), r.text());
+        let q = frigate::query(&json!({ k.clone(): v.clone() }));
+        if v.is_empty() || v == "all" {
+            assert_eq!(q, "");
+        } else {
+            let (qk, qv) = q[1..].split_once('=').unwrap();
+            assert_eq!(
+                (proxy::percent_decode(qk), proxy::percent_decode(qv)),
+                (k, v)
+            );
+        }
+    }
+}
+
+#[test]
+fn muted_cameras_toggle() {
+    let mut r = rng();
+    for _ in 0..ROUNDS {
+        let cams: Vec<String> = (0..r.below(4)).map(|i| format!("cam{i}")).collect();
+        let list = cams.join(",");
+        let cam = format!("cam{}", r.below(6));
+        assert!(frigate::muted(&frigate::with_muted(&list, &cam, true)).contains(&cam));
+        assert!(!frigate::muted(&frigate::with_muted(&list, &cam, false)).contains(&cam));
+    }
+}

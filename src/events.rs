@@ -105,7 +105,7 @@ fn envelope(topic: &str, payload: &str) -> String {
 
 /// Split a message into its topic and payload; a payload that is not a
 /// string (it usually is: JSON within JSON) is passed on as JSON text.
-fn parse(text: &str) -> Option<(String, String)> {
+pub(crate) fn parse(text: &str) -> Option<(String, String)> {
     let v: serde_json::Value = serde_json::from_str(text).ok()?;
     let topic = v.get("topic")?.as_str()?.to_owned();
     let payload = match v.get("payload") {

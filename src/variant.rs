@@ -88,3 +88,48 @@ pub fn string_list<S: AsRef<str>>(items: impl IntoIterator<Item = S>) -> QString
     }
     QStringList::from(&list)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn round_trip(v: &Value) -> Value {
+        from_variant(&to_variant(v))
+    }
+
+    #[test]
+    fn json_survives_the_trip_to_qml_and_back() {
+        let v = json!({
+            "id": "1718000000.1-abc", "count": 3, "big": 9_000_000_000_i64,
+            "time": 1.718e9, "half": 0.5, "on": true, "off": false, "none": null,
+            "name": "Front Door 🐦", "empty": "", "list": [1, "two", [3], {"four": 4}],
+            "nested": {"a": {"b": []}},
+        });
+        let back = round_trip(&v);
+        // Numbers come back as numbers, whole ones whole (i32 or f64 on the
+        // way through), and nothing else changes.
+        assert_eq!(back["count"], json!(3));
+        assert_eq!(back["big"].as_f64(), Some(9e9));
+        assert_eq!(back["time"].as_f64(), Some(1.718e9));
+        for k in [
+            "id", "half", "on", "off", "none", "name", "empty", "list", "nested",
+        ] {
+            assert_eq!(back[k], v[k], "{k}");
+        }
+        assert_eq!(round_trip(&json!({})), json!({}));
+        assert_eq!(round_trip(&json!([])), json!([]));
+    }
+
+    #[test]
+    fn string_lists_become_arrays() {
+        let list = string_list(["a", "b"]);
+        assert_eq!(from_variant(&QVariant::from(&list)), json!(["a", "b"]));
+    }
+
+    #[test]
+    fn non_finite_numbers_are_null() {
+        assert_eq!(number(f64::NAN), Value::Null);
+        assert_eq!(number(f64::INFINITY), Value::Null);
+    }
+}

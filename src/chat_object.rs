@@ -109,7 +109,7 @@ fn wire(messages: &[Value]) -> Vec<Value> {
 const ATTACHED: &str = "[attached_event:";
 
 /// "[`attached_event:ID`]\n\ntext" as (text, ID).
-fn split_attached(text: &str) -> (&str, &str) {
+pub(crate) fn split_attached(text: &str) -> (&str, &str) {
     text.strip_prefix(ATTACHED)
         .and_then(|rest| rest.split_once("]\n\n"))
         .map_or((text, ""), |(id, text)| (text, id))
