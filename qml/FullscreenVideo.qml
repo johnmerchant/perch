@@ -1,6 +1,4 @@
 import QtQuick
-import QtQuick.Controls as Controls
-import org.kde.kirigami as Kirigami
 import dev.johnmerchant.perch
 
 // A video alone on the whole screen; Escape or a double click leaves.

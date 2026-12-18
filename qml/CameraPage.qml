@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls as Controls
 import QtQuick.Layouts
@@ -28,18 +30,18 @@ Kirigami.Page {
         Kirigami.Action {
             icon.name: "view-history"
             text: qsTr("History")
-            onTriggered: applicationWindow().openHistory(page.camera, 0)
+            onTriggered: App.window.openHistory(page.camera, 0)
         },
         Kirigami.Action {
             icon.name: "camera-photo"
             text: qsTr("Save Snapshot")
-            onTriggered: applicationWindow().saveFile("/api/" + page.camera + "/latest.jpg",
+            onTriggered: App.window.saveFile("/api/" + page.camera + "/latest.jpg",
                 page.camera + "-" + Qt.formatDateTime(new Date(), "yyyyMMdd-HHmmss") + ".jpg")
         },
         Kirigami.Action {
             icon.name: "view-fullscreen"
             text: qsTr("Full Screen")
-            onTriggered: applicationWindow().fullscreen([App.client.cameraLiveUrl(page.camera, App.settings.liveStream, true)], true, 0, 0)
+            onTriggered: App.window.fullscreen([App.client.cameraLiveUrl(page.camera, App.settings.liveStream, true)], true, 0, 0)
         },
         Kirigami.Action {
             icon.name: "configure"
@@ -62,7 +64,7 @@ Kirigami.Page {
             sources: [App.client.cameraLiveUrl(page.camera, App.settings.liveStream, true)]
             live: true
             fallbackImage: App.client.image("/api/" + page.camera + "/latest.webp?h=720")
-            onFullscreenRequested: applicationWindow().fullscreen([App.client.cameraLiveUrl(page.camera, App.settings.liveStream, true)], true, 0, 0)
+            onFullscreenRequested: App.window.fullscreen([App.client.cameraLiveUrl(page.camera, App.settings.liveStream, true)], true, 0, 0)
         }
 
         Kirigami.Separator { Layout.fillHeight: true; visible: side.visible }
@@ -131,7 +133,7 @@ Kirigami.Page {
                             Layout.fillWidth: true
                             item: modelData
                             compact: true
-                            onClicked: applicationWindow().openReview(modelData)
+                            onClicked: App.window.openReview(modelData)
                         }
                     }
                     FormCard.FormPlaceholderMessageDelegate {
@@ -142,7 +144,7 @@ Kirigami.Page {
                         visible: page.reviews.length > 0
                         icon.name: "view-media-recent"
                         text: qsTr("All of this camera's activity")
-                        onClicked: applicationWindow().openReviewList(page.camera)
+                        onClicked: App.window.openReviewList(page.camera)
                     }
                 }
                 Item { Layout.preferredHeight: Kirigami.Units.largeSpacing }

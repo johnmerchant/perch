@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls as Controls
 import QtQuick.Layouts
@@ -40,7 +42,7 @@ Kirigami.Page {
         onTriggered: {
             let t = 0, any = false
             for (let i = 0; i < tiles.count; i++) {
-                const v = tiles.itemAt(i)
+                const v = tiles.itemAt(i) as VideoView
                 if (!v) continue
                 if (v.player.hasVideo && v.player.position > 0) t = Math.max(t, v.wallClock)
                 any = any || v.playing
@@ -63,7 +65,7 @@ Kirigami.Page {
         if (!all) { video.playing ? video.player.pause() : video.player.play(); return }
         const pause = gridPlaying
         for (let i = 0; i < tiles.count; i++) {
-            const v = tiles.itemAt(i)
+            const v = tiles.itemAt(i) as VideoView
             if (v && v.sources.length) pause ? v.player.pause() : v.player.play()
         }
     }
@@ -72,7 +74,7 @@ Kirigami.Page {
     function tileEnded(): void {
         if (playStart === 0 || playStart + window >= Date.now() / 1000 - 30) return
         for (let i = 0; i < tiles.count; i++) {
-            const v = tiles.itemAt(i)
+            const v = tiles.itemAt(i) as VideoView
             if (v && v.player.mediaStatus !== MediaPlayer.EndOfMedia && v._error === "" && v.player.hasVideo)
                 return
         }
@@ -89,7 +91,8 @@ Kirigami.Page {
 
     function pickDate(): void {
         datePicker.active = true
-        datePicker.item.open()
+        const popup = datePicker.item as DateAndTime.DatePopup
+        popup.open()
     }
 
     function reload(): void { reviewList.send() }
@@ -118,12 +121,12 @@ Kirigami.Page {
             icon.name: "document-export"
             text: qsTr("Export…")
             enabled: page.playStart > 0 && !page.all
-            onTriggered: applicationWindow().exportRange(page.camera, page.clock - 60, page.clock + 60)
+            onTriggered: App.window.exportRange(page.camera, page.clock - 60, page.clock + 60)
         },
         Kirigami.Action {
             icon.name: "camera-web"
             text: qsTr("Live")
-            onTriggered: page.all ? applicationWindow().go("live") : applicationWindow().openCamera(page.camera)
+            onTriggered: page.all ? App.window.go("live") : App.window.openCamera(page.camera)
         }
     ]
 
@@ -207,7 +210,7 @@ Kirigami.Page {
                      ? App.client.recordingSources(page.camera, page.playStart, Math.min(page.playStart + page.window, Date.now() / 1000))
                      : []
             startTime: page.playStart
-            onFullscreenRequested: applicationWindow().fullscreen(sources, false, page.playStart, player.position)
+            onFullscreenRequested: App.window.fullscreen(sources, false, page.playStart, player.position)
             Connections {
                 target: video.player
                 function onMediaStatusChanged() {

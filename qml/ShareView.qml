@@ -1,6 +1,7 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls as Controls
-import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 import org.kde.purpose as Purpose
 
@@ -10,6 +11,7 @@ Purpose.AlternativesView {
     id: view
     pluginType: "Export"
     delegate: Controls.ItemDelegate {
+        id: target
         // Not "display": ItemDelegate has one of its own.
         required property var model
         required property int index
@@ -21,11 +23,11 @@ Purpose.AlternativesView {
             Kirigami.Icon {
                 anchors.verticalCenter: parent.verticalCenter
                 width: Kirigami.Units.iconSizes.medium; height: width
-                source: model.decoration
+                source: target.model.decoration
             }
             Controls.Label {
                 anchors.verticalCenter: parent.verticalCenter
-                text: model.display
+                text: target.model.display
             }
         }
     }

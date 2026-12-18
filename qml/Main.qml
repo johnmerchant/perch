@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls as Controls
 import QtQuick.Dialogs
@@ -120,24 +122,24 @@ Kirigami.ApplicationWindow {
     // last day, "share" opens the Share menu for the latest snapshot and
     // "collapsed:<section>" collapses the sidebar.
     function _testPage() {
-        const page = App.client.env("PERCH_PAGE")
-        if (page === "") return
-        const [kind, arg] = page.split(":")
+        const page = Array.from(App.client.testPage())
+        if (page.length === 0) return
+        const kind = page[0], arg = page[1]
         if (kind === "camera") openCamera(arg || App.cameras[0])
         else if (kind === "history") openHistory(arg === "all" ? "" : (arg || App.cameras[0]), Date.now() / 1000 - 1800)
         else if (kind === "playback") testLatest(kind, "/api/review?limit=1")
         else if (kind === "event") testLatest(kind, "/api/events?limit=1")
-        else if (kind === "datepicker") { go("history"); pageStack.currentItem.pickDate() }
+        else if (kind === "datepicker") { go("history"); (pageStack.currentItem as HistoryPage).pickDate() }
         else if (kind === "system") go("system", { tab: arg || "overview" })
         else if (kind === "review") go("review", { severity: arg || "alert" })
         else if (kind === "export") { go("live"); exportRange(App.cameras[0], Date.now() / 1000 - 600, Date.now() / 1000 - 300) }
         else if (kind === "fullscreen") fullscreen([App.client.cameraLiveUrl(App.cameras[0], App.settings.liveStream, true)], true, 0, 0)
         else if (kind === "livevideo") { App.settings.gridVideo = true; go("live") }
         else if (kind === "signout") { go("settings"); App.client.logout(false); showConnect() }
-        else if (kind === "ask") { go("ask"); const q = page.substring(4); if (q) pageStack.currentItem.ask(q) }
+        else if (kind === "ask") { go("ask"); if (arg) (pageStack.currentItem as AskPage).ask(arg) }
         else if (kind === "askabout") testLatest(kind, "/api/events?limit=1")
         else if (kind === "share") testLatest(kind, "/api/events?limit=1&has_snapshot=1")
-        else if (kind === "summary") { go("review"); pageStack.currentItem.summarize() }
+        else if (kind === "summary") { go("review"); (pageStack.currentItem as ReviewPage).summarize() }
         else if (kind === "collapsed") { go(arg || "live"); drawer.collapsed = true }
         else if (kind === "notify") testLatest(kind, "/api/review?limit=1&severity=alert")
         else go(kind)
@@ -151,7 +153,8 @@ Kirigami.ApplicationWindow {
     }
     function fullscreen(sources, live, startTime, position) {
         // Parented to the window, or the garbage collector may take it.
-        fullscreenComponent.createObject(root, { sources: sources, live: live, startTime: startTime, position: position }).show()
+        const view = fullscreenComponent.createObject(root, { sources: sources, live: live, startTime: startTime, position: position }) as FullscreenVideo
+        view.show()
     }
 
     // Share a file from Frigate through KDE's Share menu (Purpose).
@@ -178,7 +181,7 @@ Kirigami.ApplicationWindow {
         id: saving
         path: root._savePath
         onFinished: saving.ok
-            ? root.showPassiveNotification(qsTr("Saved %1").arg(saving.dest.substring(saving.dest.lastIndexOf("/") + 1)), "short",
+            ? root.showPassiveNotification(qsTr("Saved %1").arg(App.client.fileName(saving.dest)), "short",
                                            qsTr("Open"), () => Qt.openUrlExternally(saving.url))
             : App.errorRaised(qsTr("Could not save: %1").arg(saving.error))
     }
@@ -205,7 +208,17 @@ Kirigami.ApplicationWindow {
     }
 
     Shortcut { sequence: StandardKey.Quit; onActivated: Qt.quit() }
-    Shortcut { sequence: "F5"; onActivated: if (pageStack.currentItem && pageStack.currentItem.reload) pageStack.currentItem.reload() }
+    // F5: reload the page shown, if it can.
+    Shortcut {
+        sequence: "F5"
+        onActivated: {
+            const page = root.pageStack.currentItem
+            if (page instanceof ReviewPage) (page as ReviewPage).reload()
+            else if (page instanceof ExplorePage) (page as ExplorePage).reload()
+            else if (page instanceof ExportsPage) (page as ExportsPage).reload()
+            else if (page instanceof HistoryPage) (page as HistoryPage).reload()
+        }
+    }
 
     Connections {
         target: App
@@ -233,6 +246,7 @@ Kirigami.ApplicationWindow {
     }
 
     Component.onCompleted: {
+        App.window = root
         const background = App.client.startedInBackground() && App.settings.serverUrl !== ""
         if (App.settings.serverUrl !== "") {
             App.client.connectToServer()
@@ -563,7 +577,7 @@ Kirigami.ApplicationWindow {
         // Live video and clips play through the app's local proxy (for this
         // user only), which holds the login.
         cameras: App.connected ? App.client.trayCameras(App.cameras, App.settings.liveStream) : [],
-        recent: App.connected ? App.client.trayRecent.map(root.withTimes) : [],
+        recent: App.connected ? Array.from(App.client.trayRecent).map(root.withTimes) : [],
         notifications: trayNotifications
     })
     /// What Perch has notified, newest first, for the applet.
@@ -597,8 +611,8 @@ Kirigami.ApplicationWindow {
             review: item,
             eventId: alert ? "alert" : "detection",
             title: qsTr("%1 · %2").arg((App.client.labelsText(item) || qsTr("Motion"))).arg(App.client.cameraName(item.camera)),
-            text: (zones.length ? App.client.labelNames(zones).join(", ") + " · " : "") + App.time(item.start_time),
-        })
+            text: (zones.length ? App.client.labelNamesText(zones) + " · " : "") + App.time(item.start_time),
+        }) as Notification
         if (image) n.urls = [new URL(image)]
         n.sendEvent()
         _shown[item.id] = n
@@ -657,7 +671,7 @@ Kirigami.ApplicationWindow {
                 camera: w.camera || "",
                 title: qsTr("%1: %2").arg(App.client.cameraName(w.camera || "")).arg(w.condition || qsTr("Watch")),
                 text: w.message || w.reasoning || ""
-            })
+            }) as Notification
             n.sendEvent()
             root.rememberNotification({ title: n.title, text: n.text, severity: "alert", camera: w.camera || "" })
         }
@@ -693,10 +707,11 @@ Kirigami.ApplicationWindow {
         onTriggered: {
             if (!App.settings.notifyConnection) return
             root._lostNotified = true
-            connectionNotification.createObject(root, {
+            const note = connectionNotification.createObject(root, {
                 title: qsTr("Lost the connection to Frigate"),
                 text: qsTr("Perch keeps trying; alerts may be missed until it is back.")
-            }).sendEvent()
+            }) as Notification
+            note.sendEvent()
             root.rememberNotification({ title: qsTr("Lost the connection to Frigate"), text: "", severity: "connection" })
         }
     }
@@ -705,10 +720,11 @@ Kirigami.ApplicationWindow {
         function onOnlineChanged() {
             if (App.client.online && root._lostNotified) {
                 root._lostNotified = false
-                connectionNotification.createObject(root, {
+                const note = connectionNotification.createObject(root, {
                     title: qsTr("Connected to Frigate again"),
                     text: ""
-                }).sendEvent()
+                }) as Notification
+                note.sendEvent()
                 root.rememberNotification({ title: qsTr("Connected to Frigate again"), text: "", severity: "connection" })
             }
         }

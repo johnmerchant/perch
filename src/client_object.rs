@@ -108,6 +108,11 @@ pub mod qobject {
         #[cxx_name = "labelNames"]
         fn label_names(&self, labels: &QStringList) -> QStringList;
 
+        /// Labels or zones as one line: "Front Yard, Driveway".
+        #[qinvokable]
+        #[cxx_name = "labelNamesText"]
+        fn label_names_text(&self, labels: &QStringList) -> QString;
+
         #[qinvokable]
         #[cxx_name = "labelIcon"]
         fn label_icon(&self, label: &QString) -> QString;
@@ -349,6 +354,17 @@ pub mod qobject {
         /// An environment variable, for test hooks.
         #[qinvokable]
         fn env(&self, name: &QString) -> QString;
+
+        /// The `PERCH_PAGE` test hook as [kind, argument]: "ask:who?" is
+        /// ["ask", "who?"]; empty when unset.
+        #[qinvokable]
+        #[cxx_name = "testPage"]
+        fn test_page(&self) -> QStringList;
+
+        /// The last part of a path or URL: the file's name.
+        #[qinvokable]
+        #[cxx_name = "fileName"]
+        fn file_name(&self, path: &QString) -> QString;
 
         /// Started by the session at login (`--background`): stay in the tray.
         #[qinvokable]
@@ -936,6 +952,20 @@ impl qobject::FrigateClient {
         QString::from(std::env::var(name.to_string()).unwrap_or_default().as_str())
     }
 
+    pub fn test_page(&self) -> QStringList {
+        let page = std::env::var("PERCH_PAGE").unwrap_or_default();
+        if page.is_empty() {
+            return QStringList::default();
+        }
+        let (kind, arg) = page.split_once(':').unwrap_or((&page, ""));
+        string_list([kind, arg])
+    }
+
+    pub fn file_name(&self, path: &QString) -> QString {
+        let path = path.to_string();
+        QString::from(path.rsplit('/').next().unwrap_or(&path))
+    }
+
     pub fn started_in_background(&self) -> bool {
         std::env::args().any(|a| a == "--background")
     }
@@ -1175,6 +1205,14 @@ impl qobject::FrigateClient {
 
     pub fn label_names(&self, labels: &QStringList) -> QStringList {
         string_list(labels.iter().map(|l| frigate::label_name(&l.to_string())))
+    }
+
+    pub fn label_names_text(&self, labels: &QStringList) -> QString {
+        let names: Vec<String> = labels
+            .iter()
+            .map(|l| frigate::label_name(&l.to_string()))
+            .collect();
+        QString::from(names.join(", ").as_str())
     }
 
     pub fn label_icon(&self, label: &QString) -> QString {

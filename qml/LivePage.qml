@@ -1,5 +1,6 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
-import QtQuick.Controls as Controls
 import org.kde.kirigami as Kirigami
 import dev.johnmerchant.perch
 
@@ -30,16 +31,17 @@ Kirigami.ScrollablePage {
         currentIndex: -1
 
         delegate: Item {
+            id: cell
             required property string modelData
             required property int index
             width: grid.cellWidth
             height: grid.cellHeight
             CameraTile {
                 anchors { fill: parent; margins: Kirigami.Units.smallSpacing }
-                camera: modelData
-                focus: grid.currentIndex === index
-                onOpenRequested: applicationWindow().openCamera(modelData)
-                onHistoryRequested: applicationWindow().openHistory(modelData, 0)
+                camera: cell.modelData
+                focus: grid.currentIndex === cell.index
+                onOpenRequested: App.window.openCamera(cell.modelData)
+                onHistoryRequested: App.window.openHistory(cell.modelData, 0)
             }
         }
     }

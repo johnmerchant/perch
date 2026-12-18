@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls as Controls
 import QtQuick.Layouts
@@ -27,9 +29,9 @@ ColumnLayout {
     GridLayout {
         Layout.alignment: Qt.AlignHCenter
         columns: 3
-        Item { width: 1; height: 1 }
+        Item { implicitWidth: 1; implicitHeight: 1 }
         MoveButton { icon.name: "go-up"; text: qsTr("Tilt up"); command: "MOVE_UP" }
-        Item { width: 1; height: 1 }
+        Item { implicitWidth: 1; implicitHeight: 1 }
         MoveButton { icon.name: "go-previous"; text: qsTr("Pan left"); command: "MOVE_LEFT" }
         Kirigami.Icon { source: "transform-move"; Layout.preferredWidth: Kirigami.Units.iconSizes.smallMedium; Layout.preferredHeight: Layout.preferredWidth; opacity: 0.5 }
         MoveButton { icon.name: "go-next"; text: qsTr("Pan right"); command: "MOVE_RIGHT" }

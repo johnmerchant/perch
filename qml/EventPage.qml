@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls as Controls
 import QtQuick.Layouts
@@ -30,7 +32,7 @@ Kirigami.Page {
         id: change
         property string failure
         property bool leave: false // go back once it is done
-        onFinished: change.ok ? (change.leave ? applicationWindow().pageStack.pop() : refresh.send())
+        onFinished: change.ok ? (change.leave ? App.window.pageStack.pop() : refresh.send())
                               : App.errorRaised(change.failure + (change.error ? " " + change.error : ""))
     }
     function act(method: string, path: string, body: var, failure: string): void {
@@ -69,20 +71,20 @@ Kirigami.Page {
         Kirigami.Action {
             icon.name: "view-history"
             text: qsTr("Show in History")
-            onTriggered: applicationWindow().openHistory(page.event.camera, page.event.start_time)
+            onTriggered: App.window.openHistory(page.event.camera, page.event.start_time)
         },
         Kirigami.Action {
             icon.name: "document-save"
             text: qsTr("Save Snapshot…")
             enabled: page.event.has_snapshot
-            onTriggered: applicationWindow().saveFile("/api/events/" + page.event.id + "/snapshot.jpg?bbox=1",
+            onTriggered: App.window.saveFile("/api/events/" + page.event.id + "/snapshot.jpg?bbox=1",
                 page.event.camera + "-" + page.event.label + "-" + page.event.id + ".jpg")
         },
         Kirigami.Action {
             icon.name: "document-save"
             text: qsTr("Save Clip…")
             enabled: page.event.has_clip
-            onTriggered: applicationWindow().saveFile("/api/events/" + page.event.id + "/clip.mp4",
+            onTriggered: App.window.saveFile("/api/events/" + page.event.id + "/clip.mp4",
                 page.event.camera + "-" + page.event.label + "-" + page.event.id + ".mp4")
         },
         Kirigami.Action {
@@ -92,14 +94,14 @@ Kirigami.Page {
             Kirigami.Action {
                 text: qsTr("Snapshot…")
                 enabled: page.event.has_snapshot
-                onTriggered: applicationWindow().share("/api/events/" + page.event.id + "/snapshot.jpg?bbox=1",
+                onTriggered: App.window.share("/api/events/" + page.event.id + "/snapshot.jpg?bbox=1",
                     page.event.camera + "-" + page.event.label + "-" + Qt.formatDateTime(new Date(page.event.start_time * 1000), "yyyyMMdd-HHmmss") + ".jpg",
                     "image/jpeg")
             }
             Kirigami.Action {
                 text: qsTr("Clip…")
                 enabled: page.event.has_clip
-                onTriggered: applicationWindow().share("/api/events/" + page.event.id + "/clip.mp4",
+                onTriggered: App.window.share("/api/events/" + page.event.id + "/clip.mp4",
                     page.event.camera + "-" + page.event.label + "-" + Qt.formatDateTime(new Date(page.event.start_time * 1000), "yyyyMMdd-HHmmss") + ".mp4",
                     "video/mp4")
             }
@@ -121,7 +123,7 @@ Kirigami.Page {
             icon.name: "dialog-messages"
             text: qsTr("Ask About This")
             visible: App.chatAvailable
-            onTriggered: applicationWindow().askAbout(page.event.id)
+            onTriggered: App.window.askAbout(page.event.id)
         },
         Kirigami.Action {
             icon.name: "view-refresh"
@@ -212,7 +214,7 @@ Kirigami.Page {
                 active: page.showClip
                 sourceComponent: VideoView {
                     sources: [App.client.mediaUrl("/api/events/" + page.event.id + "/clip.mp4")]
-                    onFullscreenRequested: applicationWindow().fullscreen(sources, false, 0, player.position)
+                    onFullscreenRequested: App.window.fullscreen(sources, false, 0, player.position)
                 }
             }
         }
@@ -247,7 +249,7 @@ Kirigami.Page {
                     FormCard.FormDelegateSeparator { visible: (page.event.zones || []).length > 0 }
                     FormCard.FormTextDelegate {
                         visible: (page.event.zones || []).length > 0
-                        text: qsTr("Zones"); description: App.client.labelNames(page.event.zones || []).join(", ")
+                        text: qsTr("Zones"); description: App.client.labelNamesText(page.event.zones || [])
                     }
                     FormCard.FormDelegateSeparator { visible: page.regenerating }
                     FormCard.FormTextDelegate {

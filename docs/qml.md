@@ -42,8 +42,30 @@ check it and compile it ahead of time:
   from Rust. `property var` (and `variant`) loses the type, so leave it for
   JavaScript values that have none, such as parsed JSON, and those are on
   their way into Rust.
+- **Objects** are reached through typed names, so every member is checked:
+  - Settings are `App.settings`, an `AppSettings`.
+  - Navigation goes through `App.window`, the `Main` window, not Kirigami's
+    untyped `applicationWindow()`.
+  - What a `Loader`, `Repeater` or `createObject` gives back is cast to its
+    type: `picker.item as DateAndTime.DatePopup`.
+  - Files use `pragma ComponentBehavior: Bound`, and delegates declare
+    their model roles as `required property` and are named by `id`
+    from inside.
+- **Lists from Rust** come as `QStringList`, which tools can't see into, so
+  QML takes them as `Array.from(...)`, or Rust does the work (as
+  `labelNamesText` joins names).
+
+One trap: QML's JavaScript has no semicolons, so a line that starts with
+`(`, such as a cast, continues the line before it (`x = true` then
+`(a as B).f()` calls `true`). Put the cast in a `const` first.
 
 ## How it is enforced
+
+[`tools/qmllint.sh`](../tools/qmllint.sh), run by CI after a build, runs
+`qmllint` over every file and fails on any finding. Disable a check only
+where the type can't be named, and say why where you do. `ShareDialog` is
+the one case: naming `ShareView`'s type would load Purpose, which Perch runs
+without.
 
 [`tools/qml-logic.sh`](../tools/qml-logic.sh), run by CI, counts the
 JavaScript in each `qml/*.qml` file: `function`s, arrow functions, loops,

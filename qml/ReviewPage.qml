@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls as Controls
 import QtQuick.Layouts
@@ -125,16 +127,17 @@ Kirigami.ScrollablePage {
             icon.name: "edit-copy"
             text: qsTr("Copy")
             enabled: summaryDialog.text !== "" && !summaryDialog.loading
-            onTriggered: { summaryText.selectAll(); summaryText.copy(); summaryText.deselect() }
+            onTriggered: { clipboard.text = summaryDialog.text; clipboard.selectAll(); clipboard.copy() }
         }
         Controls.ScrollView {
             Kirigami.SelectableLabel {
-                id: summaryText
                 width: summaryDialog.preferredWidth - Kirigami.Units.gridUnit * 2
                 padding: Kirigami.Units.largeSpacing
                 text: summaryDialog.text
                 textFormat: Text.MarkdownText
                 wrapMode: Text.Wrap
+                // Copies as shown: QML has no clipboard but a text editor's.
+                TextEdit { id: clipboard; visible: false; textFormat: TextEdit.MarkdownText }
             }
         }
         Controls.BusyIndicator {
@@ -203,7 +206,7 @@ Kirigami.ScrollablePage {
             required property var model
             width: ListView.view.width
             item: model.item
-            onClicked: applicationWindow().openReview(model.item)
+            onClicked: App.window.openReview(model.item)
         }
         onAtYEndChanged: if (atYEnd) page.load()
         footer: Controls.BusyIndicator {

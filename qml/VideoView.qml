@@ -16,13 +16,13 @@ Rectangle {
     property real startTime: 0
     property bool autoPlay: true
     property bool controlsVisible: true
-    property alias player: player
+    property alias player: media
     property alias muted: audio.muted
-    property string fallbackImage: ""
+    property url fallbackImage
 
-    readonly property bool playing: player.playbackState === MediaPlayer.PlayingState
-    readonly property bool hasVideo: player.hasVideo
-    readonly property real wallClock: startTime + player.position / 1000
+    readonly property bool playing: media.playbackState === MediaPlayer.PlayingState
+    readonly property bool hasVideo: media.hasVideo
+    readonly property real wallClock: startTime + media.position / 1000
 
     signal fullscreenRequested()
 
@@ -38,21 +38,21 @@ Rectangle {
         _open()
     }
     function _open() {
-        player.stop()
+        media.stop()
         // Through "" so that the same URL opens again (a live retry).
-        player.source = ""
-        player.source = sources.length > _index ? sources[_index] : ""
-        if (player.source != "" && autoPlay)
-            player.play()
+        media.source = ""
+        media.source = sources.length > _index ? sources[_index] : ""
+        if (media.source.toString() !== "" && autoPlay)
+            media.play()
     }
-    function seekTo(seconds) { player.position = Math.max(0, seconds * 1000) }
-    function seekBy(seconds) { player.position = Math.max(0, Math.min(player.duration, player.position + seconds * 1000)) }
+    function seekTo(seconds) { media.position = Math.max(0, seconds * 1000) }
+    function seekBy(seconds) { media.position = Math.max(0, Math.min(media.duration, media.position + seconds * 1000)) }
 
     onSourcesChanged: reload()
-    Component.onDestruction: player.stop()
+    Component.onDestruction: media.stop()
 
     MediaPlayer {
-        id: player
+        id: media
         videoOutput: output
         audioOutput: AudioOutput { id: audio; muted: App.settings.muted }
         onErrorOccurred: (error, message) => {
@@ -60,7 +60,7 @@ Rectangle {
                 view._index++
                 view._open()
             } else if (view.live) {
-                view._unplayable = App.client.liveUnplayable(player.source)
+                view._unplayable = App.client.liveUnplayable(media.source)
                 view._error = view._unplayable
                     ? qsTr("This camera's video can't be played here.") + " " + App.codecHelp
                     : qsTr("Reconnecting…")
@@ -82,7 +82,7 @@ Rectangle {
     Image {
         anchors.fill: parent
         fillMode: Image.PreserveAspectFit
-        visible: !player.hasVideo && view.fallbackImage !== ""
+        visible: !media.hasVideo && view.fallbackImage.toString() !== ""
         source: visible ? view.fallbackImage : ""
         cache: false
         asynchronous: true
@@ -97,9 +97,9 @@ Rectangle {
     Controls.BusyIndicator {
         anchors.centerIn: parent
         running: view._error === "" && view.sources.length > 0
-                 && (player.mediaStatus === MediaPlayer.LoadingMedia
-                     || player.mediaStatus === MediaPlayer.StalledMedia
-                     || (player.mediaStatus === MediaPlayer.BufferingMedia && !player.hasVideo))
+                 && (media.mediaStatus === MediaPlayer.LoadingMedia
+                     || media.mediaStatus === MediaPlayer.StalledMedia
+                     || (media.mediaStatus === MediaPlayer.BufferingMedia && !media.hasVideo))
     }
 
     // Keeps the message readable over the snapshot shown meanwhile.
@@ -125,7 +125,7 @@ Rectangle {
     TapHandler {
         acceptedButtons: Qt.LeftButton
         onDoubleTapped: view.fullscreenRequested()
-        onTapped: if (!view.live) (view.playing ? player.pause() : player.play())
+        onTapped: if (!view.live) (view.playing ? media.pause() : media.play())
     }
 
     Rectangle {
@@ -151,7 +151,7 @@ Rectangle {
                 icon.name: view.playing ? "media-playback-pause" : "media-playback-start"
                 text: view.playing ? qsTr("Pause") : qsTr("Play")
                 display: Controls.AbstractButton.IconOnly
-                onClicked: view.playing ? player.pause() : player.play()
+                onClicked: view.playing ? media.pause() : media.play()
                 Controls.ToolTip.text: text; Controls.ToolTip.visible: hovered
             }
             Controls.ToolButton {
@@ -182,26 +182,26 @@ Rectangle {
                 Layout.fillWidth: true
                 visible: !view.live
                 from: 0
-                to: Math.max(1, player.duration)
-                enabled: player.seekable
-                value: pressed ? value : player.position
-                onMoved: player.position = value
+                to: Math.max(1, media.duration)
+                enabled: media.seekable
+                value: pressed ? value : media.position
+                onMoved: media.position = value
             }
             Item { Layout.fillWidth: true; visible: view.live }
             Controls.Label {
                 visible: !view.live
                 text: view.startTime > 0 ? App.time(view.wallClock)
-                    : Qt.formatTime(new Date(player.position), "m:ss") + " / " + Qt.formatTime(new Date(player.duration), "m:ss")
+                    : Qt.formatTime(new Date(media.position), "m:ss") + " / " + Qt.formatTime(new Date(media.duration), "m:ss")
                 font.features: { "tnum": 1 }
             }
             Controls.ToolButton {
                 visible: !view.live
-                text: player.playbackRate === 1 ? "1×" : player.playbackRate + "×"
-                onClicked: player.playbackRate = player.playbackRate >= 8 ? 1 : player.playbackRate * 2
+                text: media.playbackRate === 1 ? "1×" : media.playbackRate + "×"
+                onClicked: media.playbackRate = media.playbackRate >= 8 ? 1 : media.playbackRate * 2
                 Controls.ToolTip.text: qsTr("Playback speed"); Controls.ToolTip.visible: hovered
             }
             Controls.ToolButton {
-                visible: player.hasAudio
+                visible: media.hasAudio
                 icon.name: audio.muted ? "audio-volume-muted" : "audio-volume-high"
                 text: audio.muted ? qsTr("Unmute") : qsTr("Mute")
                 display: Controls.AbstractButton.IconOnly

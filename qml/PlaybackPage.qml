@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls as Controls
 import QtQuick.Layouts
@@ -25,24 +27,24 @@ Kirigami.Page {
         Kirigami.Action {
             icon.name: "view-history"
             text: qsTr("Show in History")
-            onTriggered: applicationWindow().openHistory(page.review.camera, page.review.start_time)
+            onTriggered: App.window.openHistory(page.review.camera, page.review.start_time)
         },
         Kirigami.Action {
             icon.name: "document-export"
             text: qsTr("Export…")
-            onTriggered: applicationWindow().exportRange(page.review.camera, page.start, page.end)
+            onTriggered: App.window.exportRange(page.review.camera, page.start, page.end)
         },
         Kirigami.Action {
             icon.name: "document-save"
             text: qsTr("Save Clip…")
-            onTriggered: applicationWindow().saveFile("/api/review/" + page.review.id + "/clip.mp4",
+            onTriggered: App.window.saveFile("/api/review/" + page.review.id + "/clip.mp4",
                 page.review.camera + "-" + Qt.formatDateTime(new Date(page.review.start_time * 1000), "yyyyMMdd-HHmmss") + ".mp4")
         },
         Kirigami.Action {
             icon.name: "emblem-shared-symbolic"
             text: qsTr("Share Clip…")
             visible: App.shareAvailable
-            onTriggered: applicationWindow().share("/api/review/" + page.review.id + "/clip.mp4",
+            onTriggered: App.window.share("/api/review/" + page.review.id + "/clip.mp4",
                 page.review.camera + "-" + Qt.formatDateTime(new Date(page.review.start_time * 1000), "yyyyMMdd-HHmmss") + ".mp4",
                 "video/mp4")
         },
@@ -74,7 +76,7 @@ Kirigami.Page {
     FrigateRequest { id: unmark; onFinished: App.client.refreshSummary() }
     FrigateRequest {
         id: deletion
-        onFinished: deletion.ok ? applicationWindow().pageStack.pop() : App.errorRaised(qsTr("Could not delete the review item."))
+        onFinished: deletion.ok ? App.window.pageStack.pop() : App.errorRaised(qsTr("Could not delete the review item."))
     }
 
     RowLayout {
@@ -88,7 +90,7 @@ Kirigami.Page {
             sources: App.client.recordingSources(page.review.camera, page.start, page.end)
             startTime: page.start
             fallbackImage: App.client.image(App.client.filePath(page.review.thumb_path))
-            onFullscreenRequested: applicationWindow().fullscreen(sources, false, page.start, player.position)
+            onFullscreenRequested: App.window.fullscreen(sources, false, page.start, player.position)
         }
 
         Kirigami.Separator { Layout.fillHeight: true }
@@ -121,7 +123,7 @@ Kirigami.Page {
                         id: zonesText
                         visible: description !== ""
                         text: qsTr("Zones")
-                        description: App.client.labelNames((page.review.data && page.review.data.zones) || []).join(", ")
+                        description: App.client.labelNamesText((page.review.data && page.review.data.zones) || [])
                     }
                     FormCard.FormDelegateSeparator { visible: summary.visible }
                     FormCard.FormTextDelegate {
@@ -182,7 +184,7 @@ Kirigami.Page {
                             text: qsTr("Tracked object")
                             description: modelData
                             icon.name: "search"
-                            onClicked: applicationWindow().openEventId(modelData)
+                            onClicked: App.window.openEventId(modelData)
                         }
                     }
                 }
