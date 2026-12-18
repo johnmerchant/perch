@@ -41,10 +41,18 @@ fn uid() -> u32 {
 }
 
 /// The uid of the process at the other end of `conn`.
+///
+/// Not rustix's `socket_peercred`: its `UCred` holds the pid as a non-zero
+/// `Pid`, but the kernel reports pid 0 for a peer outside our pid namespace,
+/// which is every peer when Perch runs in a Flatpak sandbox (plasmashell's
+/// tray applet, `perch --tray-status`, a second launch). That zero lands in
+/// the niche `io::Result` keeps its error in, so the answer read back as an
+/// error and every connection was refused. nix keeps the pid as a plain
+/// `pid_t`; only the uid matters here.
 fn peer_uid(conn: &UnixStream) -> Option<u32> {
-    rustix::net::sockopt::socket_peercred(conn)
+    nix::sys::socket::getsockopt(conn, nix::sys::socket::sockopt::PeerCredentials)
         .ok()
-        .map(|cred| cred.uid.as_raw())
+        .map(|cred| cred.uid())
 }
 
 /// Camera names and review ids: letters, digits and `_.:-`, as Frigate

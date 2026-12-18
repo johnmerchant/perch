@@ -1346,6 +1346,7 @@ dependencies = [
  "keyring",
  "log",
  "native-tls",
+ "nix",
  "rustix",
  "serde",
  "serde_json",
