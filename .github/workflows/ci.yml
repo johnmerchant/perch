@@ -21,8 +21,14 @@ jobs:
     name: fmt, clippy, test, QML logic
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: cachix/install-nix-action@v32
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - name: Workflows (actionlint, zizmor)
+        run: |
+          nix shell nixpkgs#actionlint --command actionlint
+          nix shell nixpkgs#zizmor --command zizmor --offline .github/workflows/
       - name: QML logic budget (docs/qml.md)
         run: tools/qml-logic.sh
       - name: cargo fmt
@@ -36,16 +42,20 @@ jobs:
     name: nix build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: cachix/install-nix-action@v32
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
       - run: nix build --print-build-logs
 
   cargo-sources:
     name: Flatpak cargo sources match Cargo.lock
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.x'
       - run: python3 -m pip install aiohttp tomlkit
@@ -69,9 +79,11 @@ jobs:
           - { name: ubuntu-26.04, image: 'ubuntu:26.04' }
           - { name: ubuntu-26.10, image: 'ubuntu:26.10' }
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - run: packaging/deb/build.sh
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: deb-${{ matrix.name }}
           path: dist/*.deb
@@ -104,9 +116,11 @@ jobs:
           else
             dnf -y --setopt=retries=10 install tar gzip
           fi
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - run: packaging/rpm/build.sh
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: rpm-${{ matrix.name }}
           path: dist/*.rpm
@@ -118,12 +132,14 @@ jobs:
     container: archlinux:latest
     steps:
       - run: pacman -Syu --noconfirm --needed tar gzip
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - run: packaging/arch/build.sh
       - name: AUR PKGBUILD for the tag
         if: startsWith(github.ref, 'refs/tags/v')
         run: packaging/arch/aur.sh "$GITHUB_REF_NAME"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: arch
           path: |
@@ -140,7 +156,9 @@ jobs:
       image: ghcr.io/flathub-infra/flatpak-github-actions:kde-6.11
       options: --privileged
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       # The image's runtimes sit in a lower overlayfs layer, where renaming
       # a directory fails with EXDEV ("Invalid cross-device link"), so
       # updating the SDK fails. A copy puts them all in the writable layer.
@@ -149,7 +167,7 @@ jobs:
           cp -a /var/lib/flatpak /var/lib/flatpak.copy
           rm -rf /var/lib/flatpak
           mv /var/lib/flatpak.copy /var/lib/flatpak
-      - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+      - uses: flatpak/flatpak-github-actions/flatpak-builder@79327416609af08178ad73b352877e51450790b3 # v6.8
         with:
           manifest-path: packaging/flatpak/dev.johnmerchant.Perch.yml
           bundle: dev.johnmerchant.Perch.flatpak
@@ -166,7 +184,9 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Check the tag matches Cargo.toml
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)
@@ -174,7 +194,7 @@ jobs:
             echo "::error::tag $GITHUB_REF_NAME does not match Cargo.toml version $version"
             exit 1
           fi
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: artifacts
       - name: Collect assets
@@ -202,7 +222,7 @@ jobs:
           packaging/sign.sh assets
           ls -l assets
       - name: Attest build provenance
-        uses: actions/attest-build-provenance@v4
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
             assets/*.deb
