@@ -1,0 +1,783 @@
+//! What Perch makes of Frigate's config and event socket: the cameras to
+//! show, labels, zones, generative AI roles, stream and file paths, live
+//! camera state. Plain Rust over `serde_json::Value`, lenient about missing
+//! or oddly shaped fields, since they vary between Frigate versions.
+
+use serde_json::{json, Map, Value};
+use std::collections::BTreeSet;
+
+/// Frigate's `/api/config`.
+#[derive(Default)]
+pub struct Config(Value);
+
+fn obj(v: &Value) -> Option<&Map<String, Value>> {
+    v.as_object()
+}
+
+fn strings(v: &Value) -> impl Iterator<Item = &str> {
+    v.as_array().into_iter().flatten().filter_map(Value::as_str)
+}
+
+impl Config {
+    pub fn parse(text: &str) -> Config {
+        Config(serde_json::from_str(text).unwrap_or(Value::Null))
+    }
+
+    fn cameras_map(&self) -> Option<&Map<String, Value>> {
+        obj(&self.0["cameras"])
+    }
+
+    pub fn camera(&self, name: &str) -> Option<&Value> {
+        self.cameras_map()?.get(name)
+    }
+
+    pub fn has_camera(&self, name: &str) -> bool {
+        self.camera(name).is_some()
+    }
+
+    /// Camera names in the order Frigate's UI shows them: without those
+    /// disabled in the config (`enabled_in_config: false`) or hidden from
+    /// the dashboard, by `ui.order`, then by name. A camera turned off at
+    /// runtime keeps `enabled_in_config` and stays.
+    pub fn cameras(&self) -> Vec<String> {
+        let Some(cams) = self.cameras_map() else {
+            return Vec::new();
+        };
+        let mut names: Vec<(&String, i64)> = cams
+            .iter()
+            .filter(|(_, c)| c["enabled_in_config"] != Value::Bool(false))
+            .filter(|(_, c)| c["ui"]["dashboard"] != Value::Bool(false))
+            .map(|(n, c)| (n, c["ui"]["order"].as_i64().unwrap_or(0)))
+            .collect();
+        names.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(b.0)));
+        names.into_iter().map(|(n, _)| n.clone()).collect()
+    }
+
+    /// Labels any camera tracks, sorted.
+    pub fn labels(&self) -> Vec<String> {
+        let mut set: BTreeSet<&str> = strings(&self.0["objects"]["track"]).collect();
+        for c in self.cameras_map().into_iter().flat_map(|m| m.values()) {
+            set.extend(strings(&c["objects"]["track"]));
+        }
+        set.into_iter().map(str::to_owned).collect()
+    }
+
+    /// Zone names on `camera`, or on every camera when it is "".
+    pub fn zones(&self, camera: &str) -> Vec<String> {
+        let mut set = BTreeSet::new();
+        for (name, c) in self.cameras_map().into_iter().flatten() {
+            if camera.is_empty() || name == camera {
+                set.extend(obj(&c["zones"]).into_iter().flat_map(|z| z.keys().cloned()));
+            }
+        }
+        set.into_iter().collect()
+    }
+
+    /// The roles Frigate's GenAI providers have: "chat", "descriptions",
+    /// "embeddings". One provider (older configs) or a map of named ones;
+    /// a provider without `roles` has all three.
+    pub fn genai_roles(&self) -> BTreeSet<String> {
+        let g = &self.0["genai"];
+        let providers: Vec<&Value> = if g.get("provider").is_some() {
+            vec![g]
+        } else {
+            obj(g).map(|m| m.values().collect()).unwrap_or_default()
+        };
+        let mut roles = BTreeSet::new();
+        for p in providers {
+            if !p["provider"].as_str().is_some_and(|s| !s.is_empty()) {
+                continue;
+            }
+            match p["roles"].as_array() {
+                Some(_) => roles.extend(strings(&p["roles"]).map(str::to_owned)),
+                None => roles.extend(["descriptions", "chat", "embeddings"].map(str::to_owned)),
+            }
+        }
+        roles
+    }
+
+    pub fn semantic_search(&self) -> bool {
+        self.0["semantic_search"]["enabled"]
+            .as_bool()
+            .unwrap_or(false)
+    }
+
+    /// The camera's friendly name, or its name with `_` and `-` as spaces
+    /// and each word capitalised.
+    pub fn camera_name(&self, camera: &str) -> String {
+        match self
+            .camera(camera)
+            .and_then(|c| c["friendly_name"].as_str())
+        {
+            Some(n) if !n.is_empty() => n.to_owned(),
+            _ => title_words(camera),
+        }
+    }
+
+    pub fn has_ptz(&self, camera: &str) -> bool {
+        self.camera(camera)
+            .and_then(|c| c["onvif"]["host"].as_str())
+            .is_some_and(|h| !h.is_empty())
+    }
+
+    /// The go2rtc stream to watch: the first of the camera's live streams
+    /// (the main one), or the last for "sub"; the camera's name when it
+    /// lists none.
+    pub fn live_stream(&self, camera: &str, quality: &str) -> String {
+        let streams: Vec<&str> = self
+            .camera(camera)
+            .and_then(|c| obj(&c["live"]["streams"]))
+            .map(|m| m.values().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        let pick = if quality == "sub" {
+            streams.last()
+        } else {
+            streams.first()
+        };
+        pick.map_or_else(|| camera.to_owned(), |s| (*s).to_owned())
+    }
+}
+
+/// `front_door` as "Front Door".
+pub fn title_words(name: &str) -> String {
+    let spaced = name.replace(['_', '-'], " ");
+    let mut out = String::with_capacity(spaced.len());
+    let mut start = true;
+    for c in spaced.chars() {
+        if start && c.is_alphanumeric() {
+            out.extend(c.to_uppercase());
+        } else {
+            out.push(c);
+        }
+        start = !(c.is_alphanumeric() || c == '_');
+    }
+    out
+}
+
+/// A label as shown: `_` and `-` as spaces, first letter capitalised.
+pub fn label_name(label: &str) -> String {
+    let spaced = label.replace(['_', '-'], " ");
+    let mut chars = spaced.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
+}
+
+/// The objects and sounds in a review item, as shown, without repeats;
+/// "" when there are none (motion only).
+pub fn labels_text(item: &Value) -> String {
+    let mut seen = Vec::<String>::new();
+    for l in strings(&item["data"]["objects"]).chain(strings(&item["data"]["audio"])) {
+        let name = label_name(&l.replace("-verified", ""));
+        if !seen.contains(&name) {
+            seen.push(name);
+        }
+    }
+    seen.join(", ")
+}
+
+pub fn label_icon(label: &str) -> &'static str {
+    match label {
+        "person" => "im-user",
+        "car" => "car",
+        "bicycle" => "bicycle",
+        "motorcycle" => "motorbike",
+        "dog" => "animal-dog",
+        "cat" => "animal-cat",
+        "bird" => "bird",
+        "package" => "package",
+        _ => "tag",
+    }
+}
+
+/// A file path from the API (`thumb_path`, `video_path`:
+/// /media/frigate/... or /var/lib/frigate/...) as a URL path on the server.
+pub fn file_path(disk: &str) -> String {
+    for dir in ["/clips/", "/exports/", "/recordings/"] {
+        if let Some(i) = disk.find(dir) {
+            return disk[i..].to_owned();
+        }
+    }
+    disk.to_owned()
+}
+
+/// A query string from `params`, without empty values and "all".
+pub fn query(params: &Value) -> String {
+    let parts: Vec<String> = obj(params)
+        .into_iter()
+        .flatten()
+        .filter_map(|(k, v)| {
+            let v = match v {
+                Value::String(s) => s.clone(),
+                Value::Number(n) => n.to_string(),
+                Value::Bool(b) => b.to_string(),
+                _ => return None,
+            };
+            (!v.is_empty() && v != "all").then(|| format!("{}={}", encode(k), encode(&v)))
+        })
+        .collect();
+    if parts.is_empty() {
+        String::new()
+    } else {
+        format!("?{}", parts.join("&"))
+    }
+}
+
+/// Percent-encoding as JavaScript's encodeURIComponent.
+pub fn encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+/// Sources for recorded video between two times, best first: HLS from the
+/// VOD module, then an MP4 Frigate cuts on demand. Paths on the server.
+pub fn recording_paths(camera: &str, start: f64, end: f64) -> [String; 2] {
+    let (s, e) = (start.floor() as i64, end.ceil() as i64);
+    [
+        format!("/vod/{camera}/start/{s}/end/{e}/index.m3u8"),
+        format!("/api/{camera}/start/{s}/end/{e}/clip.mp4"),
+    ]
+}
+
+/// The `camera_activity` key a feature's state is kept under.
+pub fn state_key(feature: &str) -> &str {
+    match feature {
+        "recordings" => "record",
+        f => f,
+    }
+}
+
+/// What a message on the event socket means.
+#[derive(Debug, PartialEq)]
+pub enum Event {
+    /// Every camera's state at once (`camera_activity`).
+    AllCameras(Value),
+    /// One camera's feature turned on or off.
+    Feature {
+        camera: String,
+        key: &'static str,
+        on: bool,
+    },
+    Motion {
+        camera: String,
+        on: bool,
+    },
+    ObjectCount {
+        camera: String,
+        count: i64,
+    },
+    /// A review segment started, changed or ended: {type, before, after}.
+    Review(Value),
+    Stats(Value),
+    /// A VLM watch saw what it was asked to look for.
+    Watch(Value),
+    /// A tracked object's generative AI description changed.
+    Description(Value),
+    Ignored,
+}
+
+const STATE_TOPICS: [(&str, &str); 10] = [
+    ("detect/state", "detect"),
+    ("recordings/state", "record"),
+    ("snapshots/state", "snapshots"),
+    ("audio/state", "audio"),
+    ("enabled/state", "enabled"),
+    ("motion/state", "motion_detection"),
+    ("notifications/state", "notifications"),
+    ("review_alerts/state", "alerts"),
+    ("review_detections/state", "detections"),
+    ("ptz_autotracker/state", "autotracking"),
+];
+
+pub fn event(config: &Config, topic: &str, payload: &str) -> Event {
+    let json = || serde_json::from_str::<Value>(payload).ok();
+    match topic {
+        "camera_activity" => json().map_or(Event::Ignored, Event::AllCameras),
+        "reviews" => json()
+            .filter(|u| u["after"]["id"].is_string())
+            .map_or(Event::Ignored, Event::Review),
+        "stats" => json().map_or(Event::Ignored, Event::Stats),
+        "camera_monitoring" => json().map_or(Event::Ignored, Event::Watch),
+        "tracked_object_update" => json()
+            .filter(|u| u["type"] == "description" && u["id"].is_string())
+            .map_or(Event::Ignored, Event::Description),
+        _ => {
+            let Some((camera, rest)) = topic.split_once('/') else {
+                return Event::Ignored;
+            };
+            if !config.has_camera(camera) {
+                return Event::Ignored;
+            }
+            let camera = camera.to_owned();
+            let on = payload == "ON";
+            if rest == "motion" {
+                Event::Motion { camera, on }
+            } else if rest == "all" {
+                Event::ObjectCount {
+                    camera,
+                    count: payload.trim().parse().unwrap_or(0),
+                }
+            } else if let Some((_, key)) = STATE_TOPICS.iter().find(|(t, _)| *t == rest) {
+                Event::Feature { camera, key, on }
+            } else {
+                Event::Ignored
+            }
+        }
+    }
+}
+
+/// Every camera's live state: per camera {config: {detect, record, ...},
+/// motion, objects: [...], objectCount}.
+#[derive(Default)]
+pub struct CameraState(pub Map<String, Value>);
+
+impl CameraState {
+    fn entry(&mut self, camera: &str) -> &mut Map<String, Value> {
+        let e = self
+            .0
+            .entry(camera.to_owned())
+            .or_insert_with(|| serde_json::json!({"config": {}, "motion": false, "objects": []}));
+        if !e.is_object() {
+            *e = serde_json::json!({});
+        }
+        e.as_object_mut().unwrap()
+    }
+
+    pub fn set_feature(&mut self, camera: &str, key: &str, on: bool) {
+        let e = self.entry(camera);
+        let config = e
+            .entry("config")
+            .or_insert_with(|| Value::Object(Map::new()));
+        if !config.is_object() {
+            *config = Value::Object(Map::new());
+        }
+        config[key] = Value::Bool(on);
+    }
+
+    #[cfg(test)]
+    pub fn feature(&self, camera: &str, key: &str) -> bool {
+        self.0
+            .get(camera)
+            .and_then(|c| c["config"][key].as_bool())
+            .unwrap_or(false)
+    }
+
+    /// Apply an event; true if the state changed.
+    pub fn apply(&mut self, event: &Event) -> bool {
+        match event {
+            Event::AllCameras(Value::Object(all)) => self.0 = all.clone(),
+            Event::Feature { camera, key, on } => self.set_feature(camera, key, *on),
+            Event::Motion { camera, on } => {
+                self.entry(camera).insert("motion".into(), Value::Bool(*on));
+            }
+            Event::ObjectCount { camera, count } => {
+                self.entry(camera)
+                    .insert("objectCount".into(), Value::from(*count));
+            }
+            _ => return false,
+        }
+        true
+    }
+}
+
+/// Unreviewed alerts and detections in the last 24 hours, from
+/// `/api/review/summary`.
+pub fn unreviewed(summary: &Value) -> Option<(i64, i64)> {
+    let d = summary.get("last24Hours")?;
+    let n = |k: &str| d[k].as_i64().unwrap_or(0);
+    Some((
+        (n("total_alert") - n("reviewed_alert")).max(0),
+        (n("total_detection") - n("reviewed_detection")).max(0),
+    ))
+}
+
+/// The latest review segments seen on the event socket, newest first: the
+/// update's `after`, replacing an older copy, at most 30.
+pub fn track_review(recent: &mut Vec<Value>, update: &Value) {
+    let item = &update["after"];
+    recent.retain(|r| r["id"] != item["id"]);
+    recent.insert(0, item.clone());
+    recent.truncate(30);
+}
+
+/// A review item is in a list filtered by severity, camera, label and zone
+/// ("" for any).
+pub fn review_matches(item: &Value, severity: &str, camera: &str, label: &str, zone: &str) -> bool {
+    let has = |list: &Value, want: &str| want.is_empty() || strings(list).any(|s| s == want);
+    item["severity"] == severity
+        && (camera.is_empty() || item["camera"] == camera)
+        && has(&item["data"]["objects"], label)
+        && has(&item["data"]["zones"], zone)
+}
+
+/// The ids of the review items not yet reviewed.
+pub fn unreviewed_ids(items: &Value) -> Vec<String> {
+    items
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|i| !truthy(&i["has_been_reviewed"]))
+        .filter_map(|i| i["id"].as_str().map(str::to_owned))
+        .collect()
+}
+
+/// The start of the next review item after `position` (direction > 0), or
+/// of the one before it, leaving a few seconds' grace either way so the
+/// item playing now is not picked again.
+pub fn next_review_start(reviews: &Value, position: f64, direction: i32) -> Option<f64> {
+    let starts = strings_or_numbers(reviews, "start_time");
+    if direction > 0 {
+        starts
+            .filter(|s| *s > position + 1.0)
+            .min_by(f64::total_cmp)
+    } else {
+        starts
+            .filter(|s| *s < position - 6.0)
+            .max_by(f64::total_cmp)
+    }
+}
+
+fn strings_or_numbers<'a>(list: &'a Value, key: &'a str) -> impl Iterator<Item = f64> + 'a {
+    list.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(move |i| i[key].as_f64())
+}
+
+/// A review item as the tray applet shows it (its times are added in
+/// QML, in the user's locale): `title` is the camera's name, `motion` what
+/// to call an item with no objects, `thumb` a local file URL, `clip` a URL
+/// for the item's span of recording.
+pub fn tray_item(r: &Value, title: &str, motion: &str, thumb: &str, clip: &str) -> Value {
+    let meta = &r["data"]["metadata"];
+    let labels = match meta["title"].as_str() {
+        Some(t) if !t.is_empty() => t.to_owned(),
+        _ => match labels_text(r) {
+            l if l.is_empty() => motion.to_owned(),
+            l => l,
+        },
+    };
+    json!({
+        "id": r["id"], "camera": r["camera"], "cameraTitle": title,
+        "labels": labels,
+        "summary": meta["shortSummary"].as_str().unwrap_or(""),
+        "threat": meta["potential_threat_level"].as_f64().unwrap_or(0.0),
+        "start": r["start_time"], "end": r["end_time"].as_f64().unwrap_or(0.0),
+        "severity": r["severity"], "reviewed": truthy(&r["has_been_reviewed"]),
+        "thumb": thumb, "clip": clip,
+    })
+}
+
+/// The path of a review item's span of recording, a couple of seconds
+/// either side: that endpoint supports range requests, which the player
+/// needs to seek; /api/review/<id>/clip.mp4 does not.
+pub fn review_clip_path(r: &Value, now: f64) -> String {
+    let start = r["start_time"].as_f64().unwrap_or(0.0);
+    let end = r["end_time"].as_f64().unwrap_or(now);
+    format!(
+        "/api/{}/start/{}/end/{}/clip.mp4",
+        r["camera"].as_str().unwrap_or(""),
+        (start - 2.0).floor() as i64,
+        (end + 2.0).ceil() as i64
+    )
+}
+
+/// A review update deserves a notification: a new segment, or a detection
+/// that became an alert, of a kind the user wants, from a camera not muted.
+pub fn worth_notifying(u: &Value, alerts: bool, detections: bool, muted: &[String]) -> bool {
+    let item = &u["after"];
+    let alert = item["severity"] == "alert";
+    let fresh = u["type"] == "new"
+        || (alert
+            && u["before"]["severity"]
+                .as_str()
+                .is_some_and(|s| s != "alert"));
+    let camera = item["camera"].as_str().unwrap_or("");
+    fresh && (if alert { alerts } else { detections }) && !muted.iter().any(|m| m == camera)
+}
+
+/// A tracked object's sub-label: Frigate sends a name, or [name, score].
+pub fn sub_label(event: &Value) -> String {
+    match &event["sub_label"] {
+        Value::String(s) => s.clone(),
+        Value::Array(a) => a.first().and_then(Value::as_str).unwrap_or("").to_owned(),
+        _ => String::new(),
+    }
+}
+
+/// A list of things to show as text: strings as they are, objects by their
+/// description or text, anything else as JSON.
+pub fn texts(list: &Value) -> Vec<String> {
+    items(list)
+        .iter()
+        .map(|v| match v {
+            Value::String(s) => s.clone(),
+            v => v["description"]
+                .as_str()
+                .or_else(|| v["text"].as_str())
+                .map_or_else(|| v.to_string(), str::to_owned),
+        })
+        .collect()
+}
+
+/// The items of an array; none for anything else.
+pub fn items(list: &Value) -> Vec<Value> {
+    list.as_array().cloned().unwrap_or_default()
+}
+
+/// JavaScript's idea of true: not false, 0, "", null or missing.
+pub fn truthy(v: &Value) -> bool {
+    match v {
+        Value::Null => false,
+        Value::Bool(b) => *b,
+        Value::Number(n) => n.as_f64().is_some_and(|f| f != 0.0 && !f.is_nan()),
+        Value::String(s) => !s.is_empty(),
+        _ => true,
+    }
+}
+
+/// Sort objects by a field: numbers by value, anything else as text;
+/// those without it last.
+pub fn sort_by(items: &mut [Value], key: &str, descending: bool) {
+    items.sort_by(|a, b| {
+        let (a, b) = (&a[key], &b[key]);
+        let order = match (a.as_f64(), b.as_f64()) {
+            (Some(x), Some(y)) => x.total_cmp(&y),
+            _ => a.to_string().cmp(&b.to_string()),
+        };
+        let order = if descending { order.reverse() } else { order };
+        a.is_null().cmp(&b.is_null()).then(order)
+    });
+}
+
+/// The cameras in a comma-separated list (the muted-cameras setting).
+pub fn muted(list: &str) -> Vec<String> {
+    list.split(',')
+        .filter(|c| !c.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+/// `list` with `camera` in it or not.
+pub fn with_muted(list: &str, camera: &str, on: bool) -> String {
+    let mut cams: Vec<String> = muted(list).into_iter().filter(|c| c != camera).collect();
+    if on {
+        cams.push(camera.to_owned());
+    }
+    cams.join(",")
+}
+
+/// The message in an error answer from Frigate: its `message` or `detail`,
+/// else the text itself.
+pub fn error_message(body: &str) -> String {
+    serde_json::from_str::<Value>(body)
+        .ok()
+        .and_then(|v| {
+            ["message", "detail"]
+                .iter()
+                .find_map(|k| v[*k].as_str().map(str::to_owned))
+        })
+        .unwrap_or_else(|| body.trim().to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn config() -> Config {
+        Config(json!({
+            "objects": {"track": ["person"]},
+            "genai": {"ollama": {"provider": "ollama", "roles": ["descriptions"]},
+                      "off": {"provider": ""}},
+            "semantic_search": {"enabled": true},
+            "cameras": {
+                "yard": {"ui": {"order": 2}, "objects": {"track": ["dog", "person"]},
+                         "zones": {"lawn": {}, "path": {}}},
+                "front_door": {"friendly_name": "", "ui": {"order": 1},
+                               "live": {"streams": {"Main": "front_main", "Sub": "front_sub"}},
+                               "onvif": {"host": "10.0.0.2"}, "zones": {"step": {}}},
+                "attic": {"ui": {"order": 1}},
+                "hidden": {"ui": {"dashboard": false}},
+                "off": {"enabled_in_config": false},
+                "broken": "not an object"
+            }
+        }))
+    }
+
+    #[test]
+    fn cameras_by_order_then_name_without_hidden_or_disabled() {
+        assert_eq!(
+            config().cameras(),
+            ["broken", "attic", "front_door", "yard"]
+        );
+        assert!(Config::parse("not json").cameras().is_empty());
+        assert!(Config::parse(r#"{"cameras": []}"#).cameras().is_empty());
+    }
+
+    #[test]
+    fn labels_and_zones() {
+        assert_eq!(config().labels(), ["dog", "person"]);
+        assert_eq!(config().zones(""), ["lawn", "path", "step"]);
+        assert_eq!(config().zones("yard"), ["lawn", "path"]);
+        assert!(config().zones("nowhere").is_empty());
+    }
+
+    #[test]
+    fn genai_roles_from_one_provider_or_many() {
+        let roles = config().genai_roles();
+        assert_eq!(roles.into_iter().collect::<Vec<_>>(), ["descriptions"]);
+        let one = Config(json!({"genai": {"provider": "openai"}}));
+        assert_eq!(one.genai_roles().len(), 3);
+        assert!(Config(json!({"genai": {"provider": ""}}))
+            .genai_roles()
+            .is_empty());
+        assert!(Config::default().genai_roles().is_empty());
+        assert!(config().semantic_search());
+    }
+
+    #[test]
+    fn names_and_streams() {
+        let c = config();
+        assert_eq!(c.camera_name("front_door"), "Front Door");
+        assert_eq!(c.camera_name("back-yard_2"), "Back Yard 2");
+        assert_eq!(label_name("license_plate"), "License plate");
+        assert_eq!(label_name(""), "");
+        assert!(c.has_ptz("front_door") && !c.has_ptz("yard"));
+        assert_eq!(c.live_stream("front_door", "main"), "front_main");
+        assert_eq!(c.live_stream("front_door", "sub"), "front_sub");
+        assert_eq!(c.live_stream("yard", "sub"), "yard");
+    }
+
+    #[test]
+    fn review_labels() {
+        let item = json!({"data": {"objects": ["person", "person-verified", "car"],
+                                   "audio": ["dog_bark"]}});
+        assert_eq!(labels_text(&item), "Person, Car, Dog bark");
+        assert_eq!(labels_text(&json!({})), "");
+    }
+
+    #[test]
+    fn paths_and_queries() {
+        assert_eq!(file_path("/media/frigate/clips/a.jpg"), "/clips/a.jpg");
+        assert_eq!(file_path("/somewhere/else"), "/somewhere/else");
+        let q = query(&json!({"camera": "all", "label": "a b", "limit": 5, "x": "", "y": null}));
+        assert_eq!(q, "?label=a%20b&limit=5");
+        assert_eq!(query(&json!({})), "");
+        assert_eq!(
+            recording_paths("yard", 10.5, 20.2),
+            [
+                "/vod/yard/start/10/end/21/index.m3u8",
+                "/api/yard/start/10/end/21/clip.mp4"
+            ]
+        );
+    }
+
+    #[test]
+    fn events_update_camera_state() {
+        let c = config();
+        let mut s = CameraState::default();
+        let e = event(&c, "yard/detect/state", "ON");
+        assert!(s.apply(&e));
+        assert!(s.feature("yard", "detect"));
+        assert!(s.apply(&event(&c, "yard/recordings/state", "OFF")));
+        assert!(!s.feature("yard", "record"));
+        assert!(s.apply(&event(&c, "yard/motion", "ON")));
+        assert_eq!(s.0["yard"]["motion"], true);
+        assert!(s.apply(&event(&c, "yard/all", "3")));
+        assert_eq!(s.0["yard"]["objectCount"], 3);
+        assert_eq!(event(&c, "nowhere/motion", "ON"), Event::Ignored);
+        assert_eq!(event(&c, "yard/unknown", "ON"), Event::Ignored);
+        assert_eq!(event(&c, "reviews", "{bad"), Event::Ignored);
+        let all = event(
+            &c,
+            "camera_activity",
+            r#"{"yard": {"config": {"detect": true}}}"#,
+        );
+        assert!(s.apply(&all));
+        assert!(s.feature("yard", "detect") && !s.0.contains_key("attic"));
+        let d = event(
+            &c,
+            "tracked_object_update",
+            r#"{"type": "description", "id": "1"}"#,
+        );
+        assert!(matches!(d, Event::Description(_)));
+    }
+
+    #[test]
+    fn sub_labels_and_texts() {
+        assert_eq!(sub_label(&json!({"sub_label": "Bob"})), "Bob");
+        assert_eq!(sub_label(&json!({"sub_label": ["Bob", 0.9]})), "Bob");
+        assert_eq!(sub_label(&json!({"sub_label": null})), "");
+        let t = texts(&json!(["a", {"description": "b"}, {"text": "c"}, {"x": 1}]));
+        assert_eq!(t, ["a", "b", "c", "{\"x\":1}"]);
+        assert!(texts(&json!("not a list")).is_empty());
+    }
+
+    #[test]
+    fn tray_items_and_notifications() {
+        let r = json!({"id": "1", "camera": "yard", "start_time": 10.2, "severity": "alert",
+                       "data": {"objects": ["dog"], "metadata": {"title": "", "shortSummary": "A dog"}}});
+        let t = tray_item(&r, "Yard", "Motion", "file:///t.jpg", "http://c");
+        assert_eq!(t["labels"], "Dog");
+        assert_eq!(t["summary"], "A dog");
+        assert_eq!(t["reviewed"], false);
+        assert_eq!(
+            tray_item(&json!({}), "", "Motion", "", "")["labels"],
+            "Motion"
+        );
+        assert_eq!(
+            review_clip_path(&r, 20.0),
+            "/api/yard/start/8/end/22/clip.mp4"
+        );
+        let new = json!({"type": "new", "after": r});
+        assert!(worth_notifying(&new, true, false, &[]));
+        assert!(!worth_notifying(&new, false, true, &[]));
+        assert!(!worth_notifying(&new, true, true, &["yard".to_owned()]));
+        let promoted = json!({"type": "update", "before": {"severity": "detection"}, "after": r});
+        assert!(worth_notifying(&promoted, true, false, &[]));
+        let update = json!({"type": "update", "before": {"severity": "alert"}, "after": r});
+        assert!(!worth_notifying(&update, true, true, &[]));
+    }
+
+    #[test]
+    fn summaries_and_recent_reviews() {
+        let s = json!({"last24Hours": {"total_alert": 5, "reviewed_alert": 2,
+                                        "total_detection": 1, "reviewed_detection": 3}});
+        assert_eq!(unreviewed(&s), Some((3, 0)));
+        assert_eq!(unreviewed(&json!({})), None);
+        let mut recent = vec![json!({"id": "a"}), json!({"id": "b"})];
+        track_review(&mut recent, &json!({"after": {"id": "b", "n": 2}}));
+        assert_eq!(recent, [json!({"id": "b", "n": 2}), json!({"id": "a"})]);
+        assert_eq!(error_message(r#"{"message": "No"}"#), "No");
+        assert_eq!(error_message(" plain "), "plain");
+        assert_eq!(with_muted("a,,b", "c", true), "a,b,c");
+        assert_eq!(with_muted("a,b", "a", false), "b");
+        assert_eq!(muted(""), Vec::<String>::new());
+        let mut l = vec![json!({"d": 1}), json!({"d": 3}), json!({})];
+        sort_by(&mut l, "d", true);
+        assert_eq!(l, [json!({"d": 3}), json!({"d": 1}), json!({})]);
+        assert!(truthy(&json!(1)) && !truthy(&json!("")) && !truthy(&json!(null)));
+        let r = json!({"id": "1", "severity": "alert", "camera": "yard",
+                       "data": {"objects": ["dog"], "zones": ["lawn"]}});
+        assert!(review_matches(&r, "alert", "", "", ""));
+        assert!(review_matches(&r, "alert", "yard", "dog", "lawn"));
+        assert!(!review_matches(&r, "detection", "", "", ""));
+        assert!(!review_matches(&r, "alert", "", "cat", ""));
+        let list = json!([r, {"id": "2", "has_been_reviewed": true}, {"id": "3"}]);
+        assert_eq!(unreviewed_ids(&list), ["1", "3"]);
+        let rs = json!([{"start_time": 100.0}, {"start_time": 50.0}, {"start_time": 200.0}]);
+        assert_eq!(next_review_start(&rs, 100.0, 1), Some(200.0));
+        assert_eq!(next_review_start(&rs, 100.0, -1), Some(50.0));
+        assert_eq!(next_review_start(&rs, 104.0, -1), Some(50.0));
+        assert_eq!(next_review_start(&rs, 250.0, 1), None);
+    }
+}

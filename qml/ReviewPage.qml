@@ -15,38 +15,41 @@ Kirigami.ScrollablePage {
     property string zone: ""
     /// One day's local midnight (Unix seconds), or 0 for any.
     property real day: 0
-    readonly property var zones: App.zonesFor(camera)
+    readonly property var zones: App.client.zonesFor(camera)
     property bool showReviewed: false
-    property bool loading: false
+    readonly property bool loading: reviewList.loading
     property bool exhausted: false
+    /// Every review item loaded, for Mark All Reviewed.
+    property var loaded: []
 
     ListModel { id: items }
 
-    function reload() {
+    function reload(): void {
         items.clear()
+        loaded = []
         exhausted = false
         load()
     }
-    function load() {
+    // Pages back from the oldest item loaded.
+    function load(): void {
         if (loading || exhausted)
             return
-        loading = true
-        const last = items.count ? items.get(items.count - 1).item.start_time : undefined
-        const dayEnd = day > 0 ? day + 86400 : undefined
-        App.get("/api/review" + App.query({
-            severity: severity, cameras: camera || "all", labels: label || "all", zones: zone || "all",
+        const before = items.count ? items.get(items.count - 1).item.start_time : day > 0 ? day + 86400 : undefined
+        reviewList.sendTo("GET", "/api/review" + App.client.query({
+            severity: severity, cameras: camera, labels: label, zones: zone,
             limit: 50, reviewed: showReviewed ? undefined : 0,
-            before: last !== undefined ? last : dayEnd, after: day > 0 ? day : undefined
-        }), (ok, data) => {
-            loading = false
-            if (!ok || !Array.isArray(data)) {
-                exhausted = true
-                return
+            before: before, after: day > 0 ? day : undefined
+        }), undefined)
+    }
+    FrigateRequest {
+        id: reviewList
+        onFinished: {
+            if (reviewList.ok) {
+                items.append(Array.from(App.client.reviewRows(reviewList.result)))
+                page.loaded = page.loaded.concat(reviewList.result)
             }
-            for (const r of data)
-                items.append({ item: r, day: App.day(r.start_time) })
-            exhausted = data.length < 50
-        })
+            page.exhausted = !reviewList.ok || reviewList.result.length < 50
+        }
     }
     Component.onCompleted: reload()
     onSeverityChanged: reload()
@@ -57,23 +60,20 @@ Kirigami.ScrollablePage {
     onShowReviewedChanged: reload()
 
     Connections {
-        target: App
-        function onReviewUpdate(u) {
-            const d = u.after.data || {}
-            if (u.type === "new" && u.after.severity === page.severity && page.day === 0
-                    && (page.camera === "" || u.after.camera === page.camera)
-                    && (page.label === "" || (d.objects || []).indexOf(page.label) >= 0)
-                    && (page.zone === "" || (d.zones || []).indexOf(page.zone) >= 0))
-                items.insert(0, { item: u.after, day: App.day(u.after.start_time) })
+        target: App.client
+        function onReviewUpdate(u: var): void {
+            if (u.type === "new" && page.day === 0
+                    && App.client.reviewMatches(u.after, page.severity, page.camera, page.label, page.zone))
+                items.insert(0, App.client.reviewRows([u.after])[0])
         }
     }
 
-    function markAllReviewed() {
-        const ids = []
-        for (let i = 0; i < items.count; i++)
-            if (!items.get(i).item.has_been_reviewed)
-                ids.push(items.get(i).item.id)
-        App.markReviewed(ids, () => page.reload())
+    function markAllReviewed(): void {
+        marking.sendTo("POST", "/api/reviews/viewed", { ids: App.client.unreviewedIds(loaded), reviewed: true })
+    }
+    FrigateRequest {
+        id: marking
+        onFinished: { App.client.refreshSummary(); page.reload() }
     }
 
     actions: [
@@ -99,29 +99,25 @@ Kirigami.ScrollablePage {
 
     // Frigate's generative AI over every review item in the period: the
     // chosen day, or the last 24 hours.
-    function summarize() {
+    function summarize(): void {
         const start = day > 0 ? day : Date.now() / 1000 - 86400
         const end = day > 0 ? day + 86400 : Date.now() / 1000
         summaryDialog.title = day > 0 ? qsTr("Summary of %1").arg(new Date(day * 1000).toLocaleDateString(Qt.locale(), Locale.LongFormat))
                                       : qsTr("The Last 24 Hours")
-        summaryDialog.text = ""
-        summaryDialog.loading = true
+        summary.path = "/api/review/summarize/start/" + Math.floor(start) + "/end/" + Math.ceil(end)
+        summary.start()
         summaryDialog.open()
-        // Through stream(), which waits minutes for the answer to start;
-        // the JSON comes back as one line.
-        let summary = null
-        App.stream("POST", "/api/review/summarize/start/" + Math.floor(start) + "/end/" + Math.ceil(end), null,
-                   line => { summary = line }, (ok, data) => {
-            summaryDialog.loading = false
-            const answer = ok ? summary : data
-            summaryDialog.text = answer && answer.summary ? answer.summary
-                : (answer && answer.message) || qsTr("Frigate could not write a summary.")
-        })
     }
+    // A stream, which waits minutes for the answer to start; the JSON comes
+    // back as one line.
+    FrigateStream { id: summary; method: "POST" }
     Kirigami.Dialog {
         id: summaryDialog
-        property string text
-        property bool loading: false
+        readonly property var answer: summary.ok ? summary.last : summary.result
+        readonly property string text: summary.running ? ""
+            : answer && answer.summary ? answer.summary
+            : (answer && answer.message) || summary.error || qsTr("Frigate could not write a summary.")
+        readonly property bool loading: summary.running
         preferredWidth: Kirigami.Units.gridUnit * 34
         preferredHeight: Kirigami.Units.gridUnit * 28
         standardButtons: Kirigami.Dialog.Close
@@ -167,18 +163,18 @@ Kirigami.ScrollablePage {
             }
             Item { Layout.fillWidth: true }
             Controls.ComboBox {
-                model: [qsTr("All cameras")].concat(App.cameras.map(App.cameraName))
+                model: [qsTr("All cameras")].concat(App.client.cameraNames(App.cameras))
                 currentIndex: page.camera === "" ? 0 : App.cameras.indexOf(page.camera) + 1
                 onActivated: index => page.camera = index === 0 ? "" : App.cameras[index - 1]
             }
             Controls.ComboBox {
-                model: [qsTr("All objects")].concat(App.labels.map(App.labelName))
+                model: [qsTr("All objects")].concat(App.client.labelNames(App.labels))
                 currentIndex: page.label === "" ? 0 : App.labels.indexOf(page.label) + 1
                 onActivated: index => page.label = index === 0 ? "" : App.labels[index - 1]
             }
             Controls.ComboBox {
                 visible: page.zones.length > 0
-                model: [qsTr("All zones")].concat(page.zones.map(App.labelName))
+                model: [qsTr("All zones")].concat(App.client.labelNames(page.zones))
                 currentIndex: page.zone === "" ? 0 : page.zones.indexOf(page.zone) + 1
                 onActivated: index => page.zone = index === 0 ? "" : page.zones[index - 1]
             }
@@ -201,7 +197,7 @@ Kirigami.ScrollablePage {
         section.delegate: Kirigami.ListSectionHeader {
             required property string section
             width: ListView.view.width
-            text: section
+            text: App.day(Number(section))
         }
         delegate: ReviewCard {
             required property var model

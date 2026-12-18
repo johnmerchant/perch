@@ -14,14 +14,18 @@ Kirigami.Page {
     readonly property bool all: camera === "" && App.cameras.length > 1
     /// Play from this moment when the page opens (Unix seconds), or 0.
     property real initialTime: 0
-    property real dayStart: _midnight(initialTime > 0 ? initialTime : Date.now() / 1000)
+    property real dayStart: App.client.localMidnight(initialTime > 0 ? initialTime : Date.now() / 1000)
     property real playStart: 0
     readonly property real window: 600 // seconds of recording per request
 
-    property var motion: ({})   // camera → [{start_time, motion}]
-    property var reviews: []     // every camera's
-    function reviewsOf(cam) { return reviews.filter(r => r.camera === cam) }
-    readonly property var shownReviews: all ? reviews : reviewsOf(camera)
+    // Every camera's reviews that day; each timeline asks for its motion.
+    readonly property var reviews: reviewList.ok ? reviewList.result : []
+    readonly property var shownReviews: all ? reviews : App.client.filterBy(reviews, "camera", camera)
+    FrigateRequest {
+        id: reviewList
+        auto: true
+        path: "/api/review" + App.client.query({ limit: 2000, after: page.dayStart, before: page.dayStart + 86400 })
+    }
 
     /// The wall-clock time playing: the single video's, or the furthest
     /// along of the grid's (sampled, as Repeater items are not bindable).
@@ -46,33 +50,16 @@ Kirigami.Page {
         }
     }
 
-    title: qsTr("History") + " · " + (all ? qsTr("All Cameras") : App.cameraName(camera))
+    title: qsTr("History") + " · " + (all ? qsTr("All Cameras") : App.client.cameraName(camera))
     padding: 0
 
-    function _midnight(ts) { const d = new Date(ts * 1000); d.setHours(0, 0, 0, 0); return d.getTime() / 1000 }
-
-    // Every camera's motion and reviews, for the stacked timelines.
-    function load() {
-        motion = ({}); reviews = []
-        const range = { after: dayStart, before: dayStart + 86400 }
-        const day = dayStart
-        for (const cam of App.cameras) {
-            App.get("/api/review/activity/motion" + App.query(Object.assign({ scale: 300, cameras: cam }, range)), (ok, data) => {
-                if (!ok || !Array.isArray(data) || day !== page.dayStart) return
-                const m = Object.assign({}, page.motion); m[cam] = data; page.motion = m
-            })
-        }
-        App.get("/api/review" + App.query(Object.assign({ limit: 2000 }, range)), (ok, data) => {
-            if (ok && Array.isArray(data) && day === page.dayStart) reviews = data
-        })
-    }
     /// Watch one camera alone from where the grid is (or from `time`).
-    function focusCamera(cam, time) {
+    function focusCamera(cam: string, time: real): void {
         const t = time || (playStart > 0 ? clock : 0)
         camera = cam
         if (t > 0) playFrom(t)
     }
-    function togglePlay() {
+    function togglePlay(): void {
         if (!all) { video.playing ? video.player.pause() : video.player.play(); return }
         const pause = gridPlaying
         for (let i = 0; i < tiles.count; i++) {
@@ -82,7 +69,7 @@ Kirigami.Page {
     }
     // The grid moves on to the next stretch once every camera is done
     // with this one (one with no recordings ends at once).
-    function tileEnded() {
+    function tileEnded(): void {
         if (playStart === 0 || playStart + window >= Date.now() / 1000 - 30) return
         for (let i = 0; i < tiles.count; i++) {
             const v = tiles.itemAt(i)
@@ -91,40 +78,29 @@ Kirigami.Page {
         }
         playFrom(playStart + window)
     }
-    function playFrom(t) {
-        const now = Date.now() / 1000
-        playStart = Math.min(t, now - 30)
+    function playFrom(t: real): void {
+        playStart = Math.min(t, Date.now() / 1000 - 30)
     }
-    function jump(direction) {
-        // Next or previous review segment from the playing position.
-        const pos = playStart > 0 ? clock : dayStart
-        const sorted = shownReviews.slice().sort((a, b) => a.start_time - b.start_time)
-        const target = direction > 0 ? sorted.find(r => r.start_time > pos + 1)
-                                     : sorted.reverse().find(r => r.start_time < pos - 6)
-        if (target) playFrom(target.start_time - 5)
+    /// Play the next (1) or previous (-1) review item from where it is.
+    function jump(direction: int): void {
+        const start = App.client.nextReviewStart(shownReviews, playStart > 0 ? clock : dayStart, direction)
+        if (start >= 0) playFrom(start - 5)
     }
 
-    function pickDate() {
+    function pickDate(): void {
         datePicker.active = true
         datePicker.item.open()
     }
 
-    onDayStartChanged: load()
-    Connections {
-        target: App
-        function onCamerasChanged() { page.load() }
-    }
-    Component.onCompleted: {
-        load()
-        if (initialTime > 0) playFrom(initialTime - 5)
-    }
+    function reload(): void { reviewList.send() }
+    Component.onCompleted: if (initialTime > 0) playFrom(initialTime - 5)
 
     actions: [
         Kirigami.Action {
             icon.name: "go-previous"
             text: qsTr("Previous Day")
             displayHint: Kirigami.DisplayHint.IconOnly
-            onTriggered: page.dayStart = page._midnight(page.dayStart - 43200)
+            onTriggered: page.dayStart = App.client.localMidnight(page.dayStart - 43200)
         },
         Kirigami.Action {
             icon.name: "view-calendar-day"
@@ -136,7 +112,7 @@ Kirigami.Page {
             text: qsTr("Next Day")
             displayHint: Kirigami.DisplayHint.IconOnly
             enabled: page.dayStart + 86400 < Date.now() / 1000
-            onTriggered: page.dayStart = page._midnight(page.dayStart + 129600)
+            onTriggered: page.dayStart = App.client.localMidnight(page.dayStart + 129600)
         },
         Kirigami.Action {
             icon.name: "document-export"
@@ -158,7 +134,7 @@ Kirigami.Page {
         active: false
         sourceComponent: DateAndTime.DatePopup {
             value: new Date(page.dayStart * 1000)
-            onAccepted: page.dayStart = page._midnight(Math.min(value.getTime() / 1000, Date.now() / 1000))
+            onAccepted: page.dayStart = App.client.localMidnight(Math.min(value.getTime() / 1000, Date.now() / 1000))
         }
     }
 
@@ -188,12 +164,12 @@ Kirigami.Page {
                     Layout.preferredHeight: 1
                     controlsVisible: false
                     muted: true
-                    fallbackImage: page.playStart > 0 ? "" : App.media("/api/" + modelData + "/latest.webp?height=360")
+                    fallbackImage: page.playStart > 0 ? "" : App.client.mediaUrl("/api/" + modelData + "/latest.webp?height=360")
                     sources: page.playStart > 0
-                             ? App.recordingSources(modelData, page.playStart, Math.min(page.playStart + page.window, Date.now() / 1000))
+                             ? App.client.recordingSources(modelData, page.playStart, Math.min(page.playStart + page.window, Date.now() / 1000))
                              : []
                     startTime: page.playStart
-                    onFullscreenRequested: page.focusCamera(modelData)
+                    onFullscreenRequested: page.focusCamera(modelData, 0)
                     Connections {
                         target: tile.player
                         function onMediaStatusChanged() {
@@ -202,7 +178,7 @@ Kirigami.Page {
                     }
                     Controls.Label {
                         anchors { left: parent.left; top: parent.top; margins: Kirigami.Units.smallSpacing }
-                        text: App.cameraName(tile.modelData)
+                        text: App.client.cameraName(tile.modelData)
                         color: "white"
                         font.bold: true
                         style: Text.Outline
@@ -213,8 +189,8 @@ Kirigami.Page {
                         icon.name: "zoom-in"
                         icon.color: "white"
                         display: Controls.AbstractButton.IconOnly
-                        text: qsTr("Watch %1 Alone").arg(App.cameraName(tile.modelData))
-                        onClicked: page.focusCamera(tile.modelData)
+                        text: qsTr("Watch %1 Alone").arg(App.client.cameraName(tile.modelData))
+                        onClicked: page.focusCamera(tile.modelData, 0)
                         Controls.ToolTip.text: text
                         Controls.ToolTip.visible: hovered
                     }
@@ -228,7 +204,7 @@ Kirigami.Page {
             Layout.fillWidth: true
             Layout.fillHeight: true
             sources: page.playStart > 0 && !page.all
-                     ? App.recordingSources(page.camera, page.playStart, Math.min(page.playStart + page.window, Date.now() / 1000))
+                     ? App.client.recordingSources(page.camera, page.playStart, Math.min(page.playStart + page.window, Date.now() / 1000))
                      : []
             startTime: page.playStart
             onFullscreenRequested: applicationWindow().fullscreen(sources, false, page.playStart, player.position)
@@ -261,9 +237,9 @@ Kirigami.Page {
                     // "All Cameras" first, when there is more than one.
                     Controls.ComboBox {
                         readonly property var keys: App.cameras.length > 1 ? [""].concat(App.cameras) : App.cameras
-                        model: keys.map(k => k === "" ? qsTr("All Cameras") : App.cameraName(k))
+                        model: keys.map(k => k === "" ? qsTr("All Cameras") : App.client.cameraName(k))
                         currentIndex: keys.indexOf(page.camera)
-                        onActivated: index => page.focusCamera(keys[index])
+                        onActivated: index => page.focusCamera(keys[index], 0)
                     }
                     Controls.ToolButton {
                         visible: page.all
@@ -316,10 +292,10 @@ Kirigami.Page {
                                     Layout.alignment: Qt.AlignTop
                                     Layout.topMargin: Kirigami.Units.smallSpacing
                                     visible: App.cameras.length > 1
-                                    text: App.cameraName(row.modelData)
+                                    text: App.client.cameraName(row.modelData)
                                     elide: Text.ElideRight
                                     font.bold: row.modelData === page.camera
-                                    TapHandler { onTapped: page.focusCamera(row.modelData) }
+                                    TapHandler { onTapped: page.focusCamera(row.modelData, 0) }
                                     HoverHandler { cursorShape: Qt.PointingHandCursor }
                                 }
                                 Timeline {
@@ -329,8 +305,14 @@ Kirigami.Page {
                                     Layout.preferredHeight: axis ? implicitHeight : Kirigami.Units.gridUnit * 2
                                     highlighted: !page.all && row.modelData === page.camera && App.cameras.length > 1
                                     dayStart: page.dayStart
-                                    motion: page.motion[row.modelData] || []
-                                    reviews: page.reviewsOf(row.modelData)
+                                    motion: motionList.ok ? motionList.result : []
+                                    reviews: App.client.filterBy(page.reviews, "camera", row.modelData)
+                                    FrigateRequest {
+                                        id: motionList
+                                        auto: true
+                                        path: "/api/review/activity/motion" + App.client.query({
+                                            scale: 300, cameras: row.modelData, after: page.dayStart, before: page.dayStart + 86400 })
+                                    }
                                     position: page.playStart > 0 ? page.clock : 0
                                     onPicked: time => page.all ? page.playFrom(time) : page.focusCamera(row.modelData, time)
                                 }

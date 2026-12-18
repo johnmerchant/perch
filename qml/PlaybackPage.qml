@@ -10,7 +10,7 @@ Kirigami.Page {
     id: page
     required property var review
     padding: 0
-    title: App.labelsText(review) + " · " + App.cameraName(review.camera)
+    title: (App.client.labelsText(review) || qsTr("Motion")) + " · " + App.client.cameraName(review.camera)
 
     // Frigate's own UI starts a few seconds early.
     readonly property real padStart: 5
@@ -19,7 +19,7 @@ Kirigami.Page {
 
     // Watching an item reviews it, as in Frigate's own UI. (PERCH_PAGE test
     // runs leave the server's data alone.)
-    Component.onCompleted: if (!review.has_been_reviewed && App.client.env("PERCH_PAGE") === "") App.markReviewed([review.id])
+    Component.onCompleted: if (!review.has_been_reviewed && App.client.env("PERCH_PAGE") === "") App.client.markReviewed([review.id])
 
     actions: [
         Kirigami.Action {
@@ -50,7 +50,7 @@ Kirigami.Page {
             icon.name: "mail-mark-unread"
             text: qsTr("Mark Unreviewed")
             displayHint: Kirigami.DisplayHint.AlwaysHide
-            onTriggered: App.send("POST", "/api/reviews/viewed", { ids: [page.review.id], reviewed: false }, () => App.refreshSummary())
+            onTriggered: unmark.sendTo("POST", "/api/reviews/viewed", { ids: [page.review.id], reviewed: false })
         },
         Kirigami.Action {
             icon.name: "edit-delete"
@@ -68,12 +68,13 @@ Kirigami.Page {
         customFooterActions: Kirigami.Action {
             text: qsTr("Delete")
             icon.name: "edit-delete"
-            onTriggered: App.send("POST", "/api/reviews/delete", { ids: [page.review.id] }, ok => {
-                deleteDialog.close()
-                if (ok) applicationWindow().pageStack.pop()
-                else App.showError(qsTr("Could not delete the review item."))
-            })
+            onTriggered: { deleteDialog.close(); deletion.sendTo("POST", "/api/reviews/delete", { ids: [page.review.id] }) }
         }
+    }
+    FrigateRequest { id: unmark; onFinished: App.client.refreshSummary() }
+    FrigateRequest {
+        id: deletion
+        onFinished: deletion.ok ? applicationWindow().pageStack.pop() : App.errorRaised(qsTr("Could not delete the review item."))
     }
 
     RowLayout {
@@ -84,9 +85,9 @@ Kirigami.Page {
             id: video
             Layout.fillWidth: true
             Layout.fillHeight: true
-            sources: App.recordingSources(page.review.camera, page.start, page.end)
+            sources: App.client.recordingSources(page.review.camera, page.start, page.end)
             startTime: page.start
-            fallbackImage: App.image(App.filePath(page.review.thumb_path))
+            fallbackImage: App.client.image(App.client.filePath(page.review.thumb_path))
             onFullscreenRequested: applicationWindow().fullscreen(sources, false, page.start, player.position)
         }
 
@@ -105,7 +106,7 @@ Kirigami.Page {
                 FormCard.FormCard {
                     FormCard.FormTextDelegate { text: qsTr("Severity"); description: page.review.severity === "alert" ? qsTr("Alert") : qsTr("Detection") }
                     FormCard.FormDelegateSeparator {}
-                    FormCard.FormTextDelegate { text: qsTr("Camera"); description: App.cameraName(page.review.camera) }
+                    FormCard.FormTextDelegate { text: qsTr("Camera"); description: App.client.cameraName(page.review.camera) }
                     FormCard.FormDelegateSeparator {}
                     FormCard.FormTextDelegate { text: qsTr("Started"); description: App.dateTime(page.review.start_time) }
                     FormCard.FormDelegateSeparator {}
@@ -114,13 +115,13 @@ Kirigami.Page {
                         description: page.review.end_time ? App.duration(page.review.end_time - page.review.start_time) : qsTr("ongoing")
                     }
                     FormCard.FormDelegateSeparator {}
-                    FormCard.FormTextDelegate { text: qsTr("Objects"); description: App.labelsText(page.review) }
+                    FormCard.FormTextDelegate { text: qsTr("Objects"); description: (App.client.labelsText(page.review) || qsTr("Motion")) }
                     FormCard.FormDelegateSeparator { visible: zonesText.description !== "" }
                     FormCard.FormTextDelegate {
                         id: zonesText
                         visible: description !== ""
                         text: qsTr("Zones")
-                        description: ((page.review.data && page.review.data.zones) || []).map(App.labelName).join(", ")
+                        description: App.client.labelNames((page.review.data && page.review.data.zones) || []).join(", ")
                     }
                     FormCard.FormDelegateSeparator { visible: summary.visible }
                     FormCard.FormTextDelegate {
@@ -159,10 +160,10 @@ Kirigami.Page {
                     visible: observationRepeater.count > 0
                     Repeater {
                         id: observationRepeater
-                        model: (summary.meta && Array.isArray(summary.meta.observations)) ? summary.meta.observations : []
+                        model: App.client.texts(summary.meta ? summary.meta.observations : [])
                         FormCard.FormSectionText {
-                            required property var modelData
-                            text: "• " + (typeof modelData === "string" ? modelData : (modelData.description || modelData.text || JSON.stringify(modelData)))
+                            required property string modelData
+                            text: "• " + modelData
                             wrapMode: Text.Wrap
                         }
                     }

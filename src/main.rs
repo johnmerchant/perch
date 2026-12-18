@@ -1,10 +1,14 @@
+mod chat_object;
 mod client_object;
 mod events;
+mod frigate;
 mod instance;
 mod native;
 mod proxy;
+mod request_object;
 mod session;
 mod tray;
+mod variant;
 
 fn main() {
     // The tray applet's commands: answered by the running copy.

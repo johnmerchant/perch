@@ -73,18 +73,40 @@ Kirigami.ApplicationWindow {
     }
     /// Ask Frigate's AI about a tracked object.
     function askAbout(eventId) {
-        App.chatAttachment = eventId
+        App.chat.attachment = eventId
         go("ask")
     }
     function openReviewList(camera) { go("review", { camera: camera }) }
     function openEvent(ev) {
         pageStack.push(Qt.resolvedUrl("EventPage.qml"), { event: ev })
     }
-    function openEventId(id) {
-        App.get("/api/events/" + id, (ok, data) => {
-            if (ok && data && data.id) openEvent(data)
-            else App.showError(qsTr("That tracked object is gone."))
-        })
+    function openEventId(id: string): void { eventFetch.sendTo("GET", "/api/events/" + id, undefined) }
+    FrigateRequest {
+        id: eventFetch
+        onFinished: eventFetch.ok && eventFetch.result.id ? root.openEvent(eventFetch.result)
+                                                         : App.errorRaised(qsTr("That tracked object is gone."))
+    }
+    FrigateRequest {
+        id: reviewFetch
+        onFinished: if (reviewFetch.ok && reviewFetch.result.id) root.openReview(reviewFetch.result)
+    }
+    // For the test hook: the latest of something, then what to do with it.
+    FrigateRequest {
+        id: latest
+        property string kind
+        onFinished: {
+            const d = latest.ok ? latest.result : []
+            if (!d.length) return
+            if (latest.kind === "playback") root.openReview(d[0])
+            else if (latest.kind === "event") root.openEvent(d[0])
+            else if (latest.kind === "askabout") root.askAbout(d[0].id)
+            else if (latest.kind === "share") root.share("/api/events/" + d[0].id + "/snapshot.jpg", d[0].camera + "-" + d[0].label + ".jpg", "image/jpeg")
+            else if (latest.kind === "notify") root.sendReviewNotification(d[0], "")
+        }
+    }
+    function testLatest(kind: string, path: string): void {
+        latest.kind = kind
+        latest.sendTo("GET", path, undefined)
     }
     // Test hook: PERCH_PAGE opens a section ("review"), a camera
     // ("camera:front"), its history ("history:front"), the latest review
@@ -103,22 +125,21 @@ Kirigami.ApplicationWindow {
         const [kind, arg] = page.split(":")
         if (kind === "camera") openCamera(arg || App.cameras[0])
         else if (kind === "history") openHistory(arg === "all" ? "" : (arg || App.cameras[0]), Date.now() / 1000 - 1800)
-        else if (kind === "playback") App.get("/api/review?limit=1", (ok, d) => { if (ok && d.length) openReview(d[0]) })
-        else if (kind === "event") App.get("/api/events?limit=1", (ok, d) => { if (ok && d.length) openEvent(d[0]) })
+        else if (kind === "playback") testLatest(kind, "/api/review?limit=1")
+        else if (kind === "event") testLatest(kind, "/api/events?limit=1")
         else if (kind === "datepicker") { go("history"); pageStack.currentItem.pickDate() }
         else if (kind === "system") go("system", { tab: arg || "overview" })
         else if (kind === "review") go("review", { severity: arg || "alert" })
         else if (kind === "export") { go("live"); exportRange(App.cameras[0], Date.now() / 1000 - 600, Date.now() / 1000 - 300) }
-        else if (kind === "fullscreen") fullscreen([App.liveUrl(App.cameras[0])], true, 0, 0)
+        else if (kind === "fullscreen") fullscreen([App.client.cameraLiveUrl(App.cameras[0])], true, 0, 0)
         else if (kind === "livevideo") { App.settings.gridVideo = true; go("live") }
         else if (kind === "signout") { go("settings"); App.client.logout(false); showConnect() }
         else if (kind === "ask") { go("ask"); const q = page.substring(4); if (q) pageStack.currentItem.ask(q) }
-        else if (kind === "askabout") App.get("/api/events?limit=1", (ok, d) => { if (ok && d.length) askAbout(d[0].id) })
-        else if (kind === "share") App.get("/api/events?limit=1&has_snapshot=1", (ok, d) => {
-            if (ok && d.length) share("/api/events/" + d[0].id + "/snapshot.jpg", d[0].camera + "-" + d[0].label + ".jpg", "image/jpeg") })
+        else if (kind === "askabout") testLatest(kind, "/api/events?limit=1")
+        else if (kind === "share") testLatest(kind, "/api/events?limit=1&has_snapshot=1")
         else if (kind === "summary") { go("review"); pageStack.currentItem.summarize() }
         else if (kind === "collapsed") { go(arg || "live"); drawer.collapsed = true }
-        else if (kind === "notify") App.get("/api/review?limit=1&severity=alert", (ok, d) => { if (ok && d.length) notifyReview({ type: "new", after: d[0] }) })
+        else if (kind === "notify") testLatest(kind, "/api/review?limit=1&severity=alert")
         else go(kind)
     }
 
@@ -149,13 +170,17 @@ Kirigami.ApplicationWindow {
         fileMode: FileDialog.SaveFile
         currentFolder: Platform.StandardPaths.writableLocation(Platform.StandardPaths.DownloadLocation)
         onAccepted: {
-            const dest = selectedFile.toString()
-            App.download(root._savePath, dest, (ok, result) => {
-                if (ok) root.showPassiveNotification(qsTr("Saved %1").arg(dest.substring(dest.lastIndexOf("/") + 1)), "short",
-                                                     qsTr("Open"), () => Qt.openUrlExternally(result))
-                else App.showError(qsTr("Could not save: %1").arg(result))
-            })
+            saving.dest = selectedFile.toString()
+            saving.start()
         }
+    }
+    FrigateDownload {
+        id: saving
+        path: root._savePath
+        onFinished: saving.ok
+            ? root.showPassiveNotification(qsTr("Saved %1").arg(saving.dest.substring(saving.dest.lastIndexOf("/") + 1)), "short",
+                                           qsTr("Open"), () => Qt.openUrlExternally(saving.url))
+            : App.errorRaised(qsTr("Could not save: %1").arg(saving.error))
     }
 
     ExportDialog { id: exportDialog }
@@ -184,9 +209,12 @@ Kirigami.ApplicationWindow {
 
     Connections {
         target: App
-        function onErrorRaised(message) { root.showPassiveNotification(message, "long") }
-        function onNoticeRaised(message) { root.showPassiveNotification(message) }
-        function onActivationRequested(token) {
+        function onErrorRaised(message: string): void { root.showPassiveNotification(message, "long") }
+        function onNoticeRaised(message: string): void { root.showPassiveNotification(message) }
+    }
+    Connections {
+        target: App.client
+        function onActivationRequested(token: string): void {
             App.client.setActivationToken(token)
             root.showMain()
         }
@@ -331,7 +359,7 @@ Kirigami.ApplicationWindow {
                     model: App.cameras
                     Controls.MenuItem {
                         required property string modelData
-                        text: App.cameraName(modelData)
+                        text: App.client.cameraName(modelData)
                         icon.name: "camera-web"
                         onTriggered: root.openCamera(modelData)
                     }
@@ -488,7 +516,7 @@ Kirigami.ApplicationWindow {
                     model: App.cameras
                     delegate: Platform.MenuItem {
                         required property string modelData
-                        text: App.cameraName(modelData)
+                        text: App.client.cameraName(modelData)
                         onTriggered: root.openCamera(modelData)
                     }
                     onObjectAdded: (index, object) => camerasMenu.insertItem(index, object)
@@ -516,30 +544,14 @@ Kirigami.ApplicationWindow {
         : (App.cameras.length === 1 ? qsTr("Watching 1 camera") : qsTr("Watching %1 cameras").arg(App.cameras.length))
 
     // What the applet shows: published to the app's Rust side, which adds
-    // camera snapshots and answers the applet.
-    property var trayRecent: []
-    property var trayThumbs: ({})
-    function refreshTrayRecent() {
-        if (!App.connected) { trayRecent = []; return }
-        // The day's alerts and detections: the applet's timeline.
-        App.get("/api/review" + App.query({ limit: 40, after: Math.floor(Date.now() / 1000 - 86400) }), (ok, data) => {
-            if (!ok || !Array.isArray(data)) return
-            trayRecent = data
-            for (const r of data) {
-                if (r.thumb_path && !trayThumbs[r.id])
-                    App.download(App.filePath(r.thumb_path), "", (ok, file) => {
-                        if (!ok) return
-                        const t = Object.assign({}, root.trayThumbs); t[r.id] = file; root.trayThumbs = t
-                    })
-            }
-        })
+    // camera snapshots and answers the applet. Rust keeps the day's review
+    // items (the applet's timeline) up to date; their times are added here,
+    // in the user's locale.
+    Timer { interval: 60000; running: App.connected; repeat: true; onTriggered: App.client.refreshTray() }
+    Binding { target: App.client; property: "notificationsPaused"; value: root.paused }
+    function withTimes(item: var): var {
+        return Object.assign({ time: App.time(item.start), ago: App.ago(item.start) }, item)
     }
-    Timer { interval: 60000; running: App.connected; repeat: true; triggeredOnStart: true; onTriggered: root.refreshTrayRecent() }
-    Connections {
-        target: App
-        function onReviewUpdate(u) { if (u.type === "new" || u.type === "end" || u.type === "genai") trayRefresh.restart() }
-    }
-    Timer { id: trayRefresh; interval: 2000; onTriggered: root.refreshTrayRecent() }
 
     readonly property string trayState: JSON.stringify({
         connected: App.connected,
@@ -550,27 +562,10 @@ Kirigami.ApplicationWindow {
         pausedUntil: pausedUntil === Infinity ? -1 : pausedUntil,
         // Live video and clips play through the app's local proxy (for this
         // user only), which holds the login.
-        cameras: App.cameras.map(c => ({ name: c, title: App.cameraName(c), live: App.liveUrl(c).toString() })),
-        recent: trayRecent.map(root.trayItem),
+        cameras: App.connected ? App.client.trayCameras(App.cameras, App.settings.streamQuality) : [],
+        recent: App.connected ? App.client.trayRecent.map(root.withTimes) : [],
         notifications: trayNotifications
     })
-    function trayItem(r) {
-        return {
-            id: r.id, camera: r.camera, cameraTitle: App.cameraName(r.camera),
-            // Frigate's generative AI title, once written, else the labels.
-            labels: (r.data && r.data.metadata && r.data.metadata.title) || App.labelsText(r),
-            summary: (r.data && r.data.metadata && r.data.metadata.shortSummary) || "",
-            threat: (r.data && r.data.metadata && r.data.metadata.potential_threat_level) || 0,
-            time: App.time(r.start_time), ago: App.ago(r.start_time),
-            start: r.start_time, end: r.end_time || 0,
-            severity: r.severity, reviewed: !!r.has_been_reviewed, thumb: trayThumbs[r.id] || "",
-            // The camera's recording over the item's span: that endpoint
-            // supports range requests, which the player needs to seek;
-            // /api/review/<id>/clip.mp4 does not.
-            clip: App.media("/api/" + r.camera + "/start/" + Math.floor(r.start_time - 2) + "/end/"
-                            + Math.ceil((r.end_time || Date.now() / 1000) + 2) + "/clip.mp4").toString()
-        }
-    }
     /// What Perch has notified, newest first, for the applet.
     property var trayNotifications: []
     function rememberNotification(entry) {
@@ -585,8 +580,8 @@ Kirigami.ApplicationWindow {
             if (name === "open") root.showMain()
             else if (name === "section") { if (root.sections[arg]) { root.go(arg); root.showMain() } }
             else if (name === "camera") { if (App.cameras.indexOf(arg) >= 0) root.openCamera(arg) }
-            else if (name === "review") App.get("/api/review/" + encodeURIComponent(arg), (ok, item) => { if (ok && item && item.id) root.openReview(item) })
-            else if (name === "reviewed") { App.markReviewed([arg]); trayRefresh.restart() }
+            else if (name === "review") reviewFetch.sendTo("GET", "/api/review/" + encodeURIComponent(arg), undefined)
+            else if (name === "reviewed") App.client.markReviewed([arg])
             else if (name === "pause") root.pauseFor(parseInt(arg) || 0)
             else if (name === "resume") root.pausedUntil = 0
         }
@@ -594,47 +589,20 @@ Kirigami.ApplicationWindow {
 
     // ---- Notifications -------------------------------------------------------
 
-    property var _notified: ({})
-
-    function notifyReview(u) {
-        const item = u.after
-        const alert = item.severity === "alert"
-        // A new segment, or a detection that became an alert.
-        const fresh = u.type === "new" || (alert && u.before && u.before.severity !== "alert")
-        if (!fresh || paused || App.isCameraMuted(item.camera))
-            return
-        if (alert ? !App.settings.notifyAlerts : !App.settings.notifyDetections)
-            return
-        if (_notified[item.id] === item.severity)
-            return
-        _notified[item.id] = item.severity
-        // The thumbnail is written as the segment starts; give it a moment.
-        delayed.createObject(root, { action: () => {
-            App.download(App.filePath(item.thumb_path), "", (ok, file) => sendReviewNotification(item, ok ? file : ""))
-        } })
-    }
-    Component {
-        id: delayed
-        Timer {
-            property var action
-            interval: 1500; running: true
-            onTriggered: { action(); destroy() }
-        }
-    }
-
-    function sendReviewNotification(item, image) {
+    // Rust decides what deserves a notification (App.client.notifyReview).
+    function sendReviewNotification(item: var, image: string): void {
         const alert = item.severity === "alert"
         const zones = (item.data && item.data.zones) || []
         const n = reviewNotification.createObject(root, {
             review: item,
             eventId: alert ? "alert" : "detection",
-            title: qsTr("%1 · %2").arg(App.labelsText(item)).arg(App.cameraName(item.camera)),
-            text: (zones.length ? zones.map(App.labelName).join(", ") + " · " : "") + App.time(item.start_time),
+            title: qsTr("%1 · %2").arg((App.client.labelsText(item) || qsTr("Motion"))).arg(App.client.cameraName(item.camera)),
+            text: (zones.length ? App.client.labelNames(zones).join(", ") + " · " : "") + App.time(item.start_time),
         })
         if (image) n.urls = [new URL(image)]
         n.sendEvent()
         _shown[item.id] = n
-        rememberNotification(Object.assign(trayItem(item), { title: n.title, text: n.text, thumb: image || "" }))
+        rememberNotification(Object.assign(withTimes(App.client.trayItem(item, image)), { title: n.title, text: n.text }))
     }
 
     // Notifications still on screen, by review id, so Frigate's generative
@@ -646,7 +614,7 @@ Kirigami.ApplicationWindow {
         const n = _shown[item.id]
         if (!meta || !meta.title || !n)
             return
-        n.title = qsTr("%1 · %2").arg(meta.title).arg(App.cameraName(item.camera))
+        n.title = qsTr("%1 · %2").arg(meta.title).arg(App.client.cameraName(item.camera))
         n.text = meta.shortSummary || meta.scene || n.text
         if ((meta.potential_threat_level || 0) > 1)
             n.urgency = Notification.CriticalUrgency
@@ -673,23 +641,21 @@ Kirigami.ApplicationWindow {
             actions: [
                 NotificationAction {
                     label: qsTr("Mark Reviewed")
-                    onActivated: App.markReviewed([n.review.id])
+                    onActivated: App.client.markReviewed([n.review.id])
                 }
             ]
         }
     }
 
     Connections {
-        target: App
-        function onReviewUpdate(u) {
-            if (u.type === "genai") root.summarizeNotification(u.after)
-            else root.notifyReview(u)
-        }
-        function onWatchTriggered(w) {
+        target: App.client
+        function onNotifyReview(item: var, image: string): void { root.sendReviewNotification(item, image) }
+        function onReviewUpdate(u: var): void { if (u.type === "genai") root.summarizeNotification(u.after) }
+        function onWatchTriggered(w: var): void {
             if (root.paused || !App.settings.notifyAlerts) return
             const n = watchNotification.createObject(root, {
                 camera: w.camera || "",
-                title: qsTr("%1: %2").arg(App.cameraName(w.camera || "")).arg(w.condition || qsTr("Watch")),
+                title: qsTr("%1: %2").arg(App.client.cameraName(w.camera || "")).arg(w.condition || qsTr("Watch")),
                 text: w.message || w.reasoning || ""
             })
             n.sendEvent()

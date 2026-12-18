@@ -11,7 +11,7 @@ Controls.ItemDelegate {
     required property string camera
     property bool video: App.settings.gridVideo
 
-    readonly property var state_: App.cameraState[camera] || ({})
+    readonly property var state_: App.client.cameraState[camera] || ({})
     readonly property bool enabled_: !state_.config || state_.config.enabled !== false
     readonly property var objects: (state_.objects || []).filter(o => !o.stationary)
 
@@ -41,7 +41,7 @@ Controls.ItemDelegate {
             anchors.fill: parent
             active: tile.video && tile.enabled_
             sourceComponent: VideoView {
-                sources: [App.liveUrl(tile.camera)]
+                sources: [App.client.cameraLiveUrl(tile.camera)]
                 live: true
                 controlsVisible: false
                 muted: true
@@ -73,7 +73,7 @@ Controls.ItemDelegate {
                 anchors { fill: parent; margins: Kirigami.Units.smallSpacing; leftMargin: Kirigami.Units.largeSpacing }
                 Controls.Label {
                     Layout.fillWidth: true
-                    text: App.cameraName(tile.camera)
+                    text: App.client.cameraName(tile.camera)
                     font.bold: true
                     elide: Text.ElideRight
                     color: "white"
@@ -82,8 +82,8 @@ Controls.ItemDelegate {
                     model: Array.from(new Set(tile.objects.map(o => o.label)))
                     Kirigami.Chip {
                         required property string modelData
-                        text: App.labelName(modelData)
-                        icon.name: App.labelIcon(modelData)
+                        text: App.client.labelName(modelData)
+                        icon.name: App.client.labelIcon(modelData)
                         closable: false
                         checkable: false
                     }
@@ -110,16 +110,16 @@ Controls.ItemDelegate {
         Controls.MenuItem { icon.name: "view-history"; text: qsTr("History"); onTriggered: tile.historyRequested() }
         Controls.MenuSeparator {}
         Controls.MenuItem {
-            text: qsTr("Detect"); checkable: true; checked: App.cameraFeature(tile.camera, "detect")
-            onTriggered: App.setFeature(tile.camera, "detect", checked)
+            text: qsTr("Detect"); checkable: true; checked: App.client.cameraFeature(App.client.cameraState, tile.camera, "detect")
+            onTriggered: App.client.setFeature(tile.camera, "detect", checked)
         }
         Controls.MenuItem {
-            text: qsTr("Record"); checkable: true; checked: App.cameraFeature(tile.camera, "record")
-            onTriggered: App.setFeature(tile.camera, "recordings", checked)
+            text: qsTr("Record"); checkable: true; checked: App.client.cameraFeature(App.client.cameraState, tile.camera, "record")
+            onTriggered: App.client.setFeature(tile.camera, "recordings", checked)
         }
         Controls.MenuItem {
-            text: qsTr("Notify on this desktop"); checkable: true; checked: !App.isCameraMuted(tile.camera)
-            onTriggered: App.setCameraMuted(tile.camera, !checked)
+            text: qsTr("Notify on this desktop"); checkable: true; checked: !App.client.isCameraMuted(App.settings.mutedCameras, tile.camera)
+            onTriggered: App.settings.mutedCameras = App.client.withCameraMuted(App.settings.mutedCameras, tile.camera, !checked)
         }
     }
 }

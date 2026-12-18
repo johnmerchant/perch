@@ -35,7 +35,12 @@ fn main() {
             "data/icons/hicolor/scalable/apps/dev.johnmerchant.Perch-alert-symbolic.svg",
         ])
         .qt_module("Network")
-        .files(["src/client_object.rs", "src/native.rs"])
+        .files([
+            "src/client_object.rs",
+            "src/request_object.rs",
+            "src/chat_object.rs",
+            "src/native.rs",
+        ])
         .cpp_files(["cpp/app.cpp"])
         .qt_module("Widgets")
         .qt_module("QuickControls2")

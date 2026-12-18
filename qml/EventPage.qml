@@ -10,37 +10,53 @@ Kirigami.Page {
     id: page
     required property var event
     padding: 0
-    title: App.labelName(event.label) + " · " + App.cameraName(event.camera)
+    title: App.client.labelName(event.label) + " · " + App.client.cameraName(event.camera)
 
     property bool showClip: false
     readonly property var data_: event.data || {}
     readonly property real score: data_.top_score || event.top_score || data_.score || 0
-    readonly property string subLabel: Array.isArray(event.sub_label) ? (event.sub_label[0] || "") : (event.sub_label || "")
+    readonly property string subLabel: App.client.subLabel(event)
 
-    // Refresh: list results can be abbreviated.
-    Component.onCompleted: App.get("/api/events/" + event.id, (ok, data) => { if (ok && data && data.id) page.event = data })
+    // The whole event from Frigate, again after each change: list results
+    // can be abbreviated.
+    FrigateRequest {
+        id: refresh
+        auto: true
+        path: "/api/events/" + page.event.id
+        onFinished: if (refresh.ok && refresh.result.id) page.event = refresh.result
+    }
+    // Changes: each refreshes the event when it is done, or says why not.
+    FrigateRequest {
+        id: change
+        property string failure
+        property bool leave: false // go back once it is done
+        onFinished: change.ok ? (change.leave ? applicationWindow().pageStack.pop() : refresh.send())
+                              : App.errorRaised(change.failure + (change.error ? " " + change.error : ""))
+    }
+    function act(method: string, path: string, body: var, failure: string): void {
+        change.failure = failure
+        change.leave = method === "DELETE"
+        change.sendTo(method, path, body)
+    }
 
     // A new generative AI description (regenerated here or elsewhere).
     property bool regenerating: false
-    function setDescription(text) {
-        page.event = Object.assign({}, page.event, { data: Object.assign({}, data_, { description: text }) })
-    }
     Connections {
-        target: App
-        function onDescriptionUpdated(u) {
-            if (u.id !== page.event.id) return
-            page.regenerating = false
-            page.setDescription(u.description || "")
+        target: App.client
+        function onDescriptionUpdated(u: var): void {
+            if (u.id === page.event.id) { page.regenerating = false; refresh.send() }
         }
     }
-    function regenerate(source) {
+    function regenerate(source: string): void {
         regenerating = true
-        App.send("PUT", "/api/events/" + event.id + "/description/regenerate" + App.query({ source: source, force: true }), null, (ok, data) => {
-            if (!ok) {
-                regenerating = false
-                App.showError((data && data.message) || qsTr("Could not regenerate the description."))
-            }
-        })
+        regeneration.sendTo("PUT", "/api/events/" + event.id + "/description/regenerate" + App.client.query({ source: source, force: true }), undefined)
+    }
+    FrigateRequest {
+        id: regeneration
+        onFinished: if (!regeneration.ok) {
+            page.regenerating = false
+            App.errorRaised(regeneration.error || qsTr("Could not regenerate the description."))
+        }
     }
 
     actions: [
@@ -93,9 +109,7 @@ Kirigami.Page {
             text: qsTr("Keep Forever")
             enabled: !page.event.retain_indefinitely
             displayHint: Kirigami.DisplayHint.AlwaysHide
-            onTriggered: App.send("POST", "/api/events/" + page.event.id + "/retain", null, ok => {
-                if (ok) page.event = Object.assign({}, page.event, { retain_indefinitely: true })
-            })
+            onTriggered: page.act("POST", "/api/events/" + page.event.id + "/retain", undefined, qsTr("Could not keep the tracked object."))
         },
         Kirigami.Action {
             icon.name: "tag"
@@ -146,11 +160,10 @@ Kirigami.Page {
         standardButtons: Kirigami.Dialog.Cancel
         customFooterActions: Kirigami.Action {
             text: qsTr("Delete"); icon.name: "edit-delete"
-            onTriggered: App.send("DELETE", "/api/events/", { event_ids: [page.event.id] }, ok => {
+            onTriggered: {
                 deleteDialog.close()
-                if (ok) applicationWindow().pageStack.pop()
-                else App.showError(qsTr("Could not delete the tracked object."))
-            })
+                page.act("DELETE", "/api/events/", { event_ids: [page.event.id] }, qsTr("Could not delete the tracked object."))
+            }
         }
     }
 
@@ -165,11 +178,8 @@ Kirigami.Page {
             wrapMode: TextEdit.Wrap
             implicitHeight: Kirigami.Units.gridUnit * 10
         }
-        onAccepted: App.send("POST", "/api/events/" + page.event.id + "/description",
-                             { description: descriptionField.text }, ok => {
-            if (ok) page.setDescription(descriptionField.text)
-            else App.showError(qsTr("Could not save the description."))
-        })
+        onAccepted: page.act("POST", "/api/events/" + page.event.id + "/description",
+                             { description: descriptionField.text }, qsTr("Could not save the description."))
     }
 
     Kirigami.PromptDialog {
@@ -177,11 +187,8 @@ Kirigami.Page {
         title: qsTr("Sub-label")
         standardButtons: Kirigami.Dialog.Ok | Kirigami.Dialog.Cancel
         Controls.TextField { id: subLabelField; text: page.subLabel; placeholderText: qsTr("e.g. a name") }
-        onAccepted: App.send("POST", "/api/events/" + page.event.id + "/sub_label",
-                             { subLabel: subLabelField.text, camera: page.event.camera }, ok => {
-            if (ok) page.event = Object.assign({}, page.event, { sub_label: subLabelField.text })
-            else App.showError(qsTr("Could not set the sub-label."))
-        })
+        onAccepted: page.act("POST", "/api/events/" + page.event.id + "/sub_label",
+                             { subLabel: subLabelField.text, camera: page.event.camera }, qsTr("Could not set the sub-label."))
     }
 
     RowLayout {
@@ -197,14 +204,14 @@ Kirigami.Page {
                 visible: !page.showClip
                 fillMode: Image.PreserveAspectFit
                 asynchronous: true
-                source: page.event.has_snapshot ? App.image("/api/events/" + page.event.id + "/snapshot.jpg?bbox=1")
-                                                : App.image("/api/events/" + page.event.id + "/thumbnail.webp")
+                source: page.event.has_snapshot ? App.client.image("/api/events/" + page.event.id + "/snapshot.jpg?bbox=1")
+                                                : App.client.image("/api/events/" + page.event.id + "/thumbnail.webp")
             }
             Loader {
                 anchors.fill: parent
                 active: page.showClip
                 sourceComponent: VideoView {
-                    sources: [App.media("/api/events/" + page.event.id + "/clip.mp4")]
+                    sources: [App.client.mediaUrl("/api/events/" + page.event.id + "/clip.mp4")]
                     onFullscreenRequested: applicationWindow().fullscreen(sources, false, 0, player.position)
                 }
             }
@@ -223,13 +230,13 @@ Kirigami.Page {
                 spacing: 0
                 FormCard.FormHeader { title: qsTr("Details") }
                 FormCard.FormCard {
-                    FormCard.FormTextDelegate { text: qsTr("Object"); description: App.labelName(page.event.label) }
+                    FormCard.FormTextDelegate { text: qsTr("Object"); description: App.client.labelName(page.event.label) }
                     FormCard.FormDelegateSeparator { visible: page.subLabel !== "" }
                     FormCard.FormTextDelegate { visible: page.subLabel !== ""; text: qsTr("Sub-label"); description: page.subLabel }
                     FormCard.FormDelegateSeparator {}
                     FormCard.FormTextDelegate { text: qsTr("Score"); description: Math.round(page.score * 100) + "%" }
                     FormCard.FormDelegateSeparator {}
-                    FormCard.FormTextDelegate { text: qsTr("Camera"); description: App.cameraName(page.event.camera) }
+                    FormCard.FormTextDelegate { text: qsTr("Camera"); description: App.client.cameraName(page.event.camera) }
                     FormCard.FormDelegateSeparator {}
                     FormCard.FormTextDelegate { text: qsTr("Seen"); description: App.dateTime(page.event.start_time) }
                     FormCard.FormDelegateSeparator {}
@@ -240,7 +247,7 @@ Kirigami.Page {
                     FormCard.FormDelegateSeparator { visible: (page.event.zones || []).length > 0 }
                     FormCard.FormTextDelegate {
                         visible: (page.event.zones || []).length > 0
-                        text: qsTr("Zones"); description: (page.event.zones || []).map(App.labelName).join(", ")
+                        text: qsTr("Zones"); description: App.client.labelNames(page.event.zones || []).join(", ")
                     }
                     FormCard.FormDelegateSeparator { visible: page.regenerating }
                     FormCard.FormTextDelegate {

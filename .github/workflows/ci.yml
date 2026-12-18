@@ -18,11 +18,13 @@ concurrency:
 
 jobs:
   check:
-    name: fmt, clippy, test
+    name: fmt, clippy, test, QML logic
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: cachix/install-nix-action@v32
+      - name: QML logic budget (docs/qml.md)
+        run: tools/qml-logic.sh
       - name: cargo fmt
         run: nix develop --command cargo fmt --check
       - name: cargo clippy
