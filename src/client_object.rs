@@ -438,7 +438,7 @@ pub mod qobject {
 }
 
 use crate::variant::{from_variant, string_list, to_variant};
-use crate::{events, frigate, instance, proxy, session, tray};
+use crate::{events, frigate, instance, model, proxy, session, tray};
 use core::pin::Pin;
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{QString, QStringList, QUrl, QVariant};
@@ -1048,7 +1048,7 @@ impl qobject::FrigateClient {
         let muted = frigate::muted(&self.muted_cameras().to_string());
         if *self.notifications_paused()
             || !frigate::worth_notifying(
-                update,
+                &model::from_value(update),
                 *self.notify_alerts(),
                 *self.notify_detections(),
                 &muted,
@@ -1121,7 +1121,9 @@ impl qobject::FrigateClient {
     }
 
     fn tray_value(&self, review: &Value, thumb: &str) -> Value {
-        let camera = review["camera"].as_str().unwrap_or("");
+        let review: model::Review = model::from_value(review);
+        let review = &review;
+        let camera = review.camera.as_str();
         let now = frigate::secs_f64(cxx_qt_lib::QDateTime::current_secs_since_epoch());
         let clip = proxy::media_url(&frigate::review_clip_path(review, now));
         frigate::tray_item(
@@ -1180,7 +1182,7 @@ impl qobject::FrigateClient {
     }
 
     pub fn labels_text(&self, item: &QVariant) -> QString {
-        QString::from(frigate::labels_text(&from_variant(item)).as_str())
+        QString::from(frigate::labels_text(&model::from_value(&from_variant(item))).as_str())
     }
 
     pub fn file_path(&self, disk_path: &QString) -> QString {
@@ -1335,8 +1337,8 @@ impl qobject::FrigateClient {
         zone: &QString,
     ) -> bool {
         frigate::review_matches(
-            &from_variant(item),
-            &severity.to_string(),
+            &model::from_value(&from_variant(item)),
+            model::from_value(&Value::String(severity.to_string())),
             &camera.to_string(),
             &label.to_string(),
             &zone.to_string(),
@@ -1344,7 +1346,9 @@ impl qobject::FrigateClient {
     }
 
     pub fn unreviewed_ids(&self, items: &QVariant) -> QStringList {
-        string_list(frigate::unreviewed_ids(&from_variant(items)))
+        string_list(frigate::unreviewed_ids(&model::reviews(&from_variant(
+            items,
+        ))))
     }
 
     pub fn filter_by(&self, list: &QVariant, key: &QString, value: &QString) -> QVariant {
@@ -1357,7 +1361,8 @@ impl qobject::FrigateClient {
     }
 
     pub fn next_review_start(&self, reviews: &QVariant, position: f64, direction: i32) -> f64 {
-        frigate::next_review_start(&from_variant(reviews), position, direction).unwrap_or(-1.0)
+        frigate::next_review_start(&model::reviews(&from_variant(reviews)), position, direction)
+            .unwrap_or(-1.0)
     }
 
     pub fn sub_label(&self, event: &QVariant) -> QString {

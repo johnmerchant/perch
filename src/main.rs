@@ -3,6 +3,7 @@ mod client_object;
 mod events;
 mod frigate;
 mod instance;
+mod model;
 mod native;
 mod proxy;
 mod request_object;
