@@ -9,14 +9,11 @@ import dev.johnmerchant.perch
 ColumnLayout {
     id: pad
     required property string camera
-    property var presets: []
+    readonly property list<string> presets: info.ok && info.result.presets ? info.result.presets : []
 
-    function send(command) { App.client.publish(camera + "/ptz", command) }
+    function send(command: string): void { App.client.publish(camera + "/ptz", command) }
 
-    Component.onCompleted: App.get("/api/" + camera + "/ptz/info", (ok, data) => {
-        if (ok && data && data.presets)
-            presets = data.presets
-    })
+    FrigateRequest { id: info; auto: true; path: "/api/" + pad.camera + "/ptz/info" }
 
     component MoveButton: Controls.ToolButton {
         property string command
@@ -45,6 +42,6 @@ ColumnLayout {
         visible: pad.presets.length > 0
         model: pad.presets
         displayText: qsTr("Go to preset…")
-        onActivated: index => pad.send("preset_" + pad.presets[index])
+        onActivated: pad.send("preset_" + currentText)
     }
 }

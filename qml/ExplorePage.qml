@@ -14,10 +14,10 @@ Kirigami.ScrollablePage {
     property string zone: ""
     /// One day's local midnight (Unix seconds), overriding the range; or 0.
     property real day: 0
-    readonly property var zones: App.zonesFor(camera)
+    readonly property var zones: App.client.zonesFor(camera)
     property int range: 1 // index into ranges
     property string search: ""
-    property bool loading: false
+    readonly property bool loading: eventList.loading
     property bool exhausted: false
 
     readonly property var ranges: [
@@ -30,42 +30,36 @@ Kirigami.ScrollablePage {
 
     ListModel { id: events }
 
-    function reload() {
+    // The time range asked for: one day, or back from now.
+    readonly property real _after: day > 0 ? day
+        : ranges[range].seconds ? Math.floor(Date.now() / 1000 - ranges[range].seconds) : 0
+    readonly property real _before: day > 0 ? day + 86400 : 0
+    // Semantic search ranks by similarity; it does not page. The list does,
+    // from `offset`.
+    readonly property string _path: search !== ""
+        ? "/api/events/search" + App.client.query({
+            query: search, search_type: "description,thumbnail", limit: 50,
+            cameras: camera, labels: label, zones: zone, after: _after || undefined, before: _before || undefined })
+        : "/api/events" + App.client.query({
+            cameras: camera, labels: label, zones: zone, limit: 60,
+            after: _after || undefined, before: _before || undefined, include_thumbnails: 0 })
+
+    function reload(): void {
         events.clear()
         exhausted = false
         load()
     }
-    function load() {
-        if (loading || exhausted)
-            return
-        loading = true
-        const secs = ranges[range].seconds
-        const after = day > 0 ? day : secs ? Math.floor(Date.now() / 1000 - secs) : undefined
-        const before = day > 0 ? day + 86400 : undefined
-        let path
-        if (search !== "") {
-            // Semantic search ranks by similarity; it does not page.
-            path = "/api/events/search" + App.query({
-                query: search, search_type: "description,thumbnail", limit: 50,
-                cameras: camera || "all", labels: label || "all", zones: zone || "all",
-                after: after, before: before
-            })
-        } else {
-            path = "/api/events" + App.query({
-                cameras: camera || "all", labels: label || "all", zones: zone || "all", limit: 60,
-                offset: events.count, after: after, before: before, include_thumbnails: 0
-            })
+    function load(): void {
+        if (!loading && !exhausted)
+            eventList.sendTo("GET", _path + (search === "" ? "&offset=" + events.count : ""), undefined)
+    }
+    FrigateRequest {
+        id: eventList
+        onFinished: {
+            if (eventList.ok)
+                events.append(Array.from(App.client.wrapEach(eventList.result, "event")))
+            page.exhausted = !eventList.ok || page.search !== "" || eventList.result.length < 60
         }
-        App.get(path, (ok, data) => {
-            loading = false
-            if (!ok || !Array.isArray(data)) {
-                exhausted = true
-                return
-            }
-            for (const e of data)
-                events.append({ event: e })
-            exhausted = search !== "" || data.length < 60
-        })
     }
     Component.onCompleted: reload()
     onCameraChanged: { if (zone !== "" && zones.indexOf(zone) < 0) zone = ""; reload() }
@@ -91,16 +85,16 @@ Kirigami.ScrollablePage {
             }
             Item { Layout.fillWidth: true; visible: !App.semanticSearch }
             Controls.ComboBox {
-                model: [qsTr("All cameras")].concat(App.cameras.map(App.cameraName))
+                model: [qsTr("All cameras")].concat(App.client.cameraNames(App.cameras))
                 onActivated: index => page.camera = index === 0 ? "" : App.cameras[index - 1]
             }
             Controls.ComboBox {
-                model: [qsTr("All objects")].concat(App.labels.map(App.labelName))
+                model: [qsTr("All objects")].concat(App.client.labelNames(App.labels))
                 onActivated: index => page.label = index === 0 ? "" : App.labels[index - 1]
             }
             Controls.ComboBox {
                 visible: page.zones.length > 0
-                model: [qsTr("All zones")].concat(page.zones.map(App.labelName))
+                model: [qsTr("All zones")].concat(App.client.labelNames(page.zones))
                 currentIndex: page.zone === "" ? 0 : page.zones.indexOf(page.zone) + 1
                 onActivated: index => page.zone = index === 0 ? "" : page.zones[index - 1]
             }
@@ -133,7 +127,7 @@ Kirigami.ScrollablePage {
             height: grid.cellHeight
             padding: Kirigami.Units.smallSpacing
             onClicked: applicationWindow().openEvent(ev)
-            Controls.ToolTip.text: App.labelName(ev.label) + " · " + App.cameraName(ev.camera) + "\n" + App.dateTime(ev.start_time)
+            Controls.ToolTip.text: App.client.labelName(ev.label) + " · " + App.client.cameraName(ev.camera) + "\n" + App.dateTime(ev.start_time)
             Controls.ToolTip.visible: hovered
             Controls.ToolTip.delay: Kirigami.Units.toolTipDelay
 
@@ -149,7 +143,7 @@ Kirigami.ScrollablePage {
                         anchors.fill: parent
                         fillMode: Image.PreserveAspectCrop
                         asynchronous: true
-                        source: App.image("/api/events/" + tile.ev.id + "/thumbnail.webp")
+                        source: App.client.image("/api/events/" + tile.ev.id + "/thumbnail.webp")
                     }
                     Kirigami.Icon {
                         visible: !!tile.ev.retain_indefinitely
@@ -161,7 +155,7 @@ Kirigami.ScrollablePage {
                 }
                 Controls.Label {
                     Layout.fillWidth: true
-                    text: (tile.ev.sub_label ? (Array.isArray(tile.ev.sub_label) ? tile.ev.sub_label[0] : tile.ev.sub_label) : App.labelName(tile.ev.label))
+                    text: (tile.ev.sub_label ? (Array.isArray(tile.ev.sub_label) ? tile.ev.sub_label[0] : tile.ev.sub_label) : App.client.labelName(tile.ev.label))
                         + " · " + App.ago(tile.ev.start_time)
                     elide: Text.ElideRight
                     font: Kirigami.Theme.smallFont

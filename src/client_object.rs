@@ -16,6 +16,10 @@ pub mod qobject {
         type QString = cxx_qt_lib::QString;
         include!("cxx-qt-lib/qurl.h");
         type QUrl = cxx_qt_lib::QUrl;
+        include!("cxx-qt-lib/qvariant.h");
+        type QVariant = cxx_qt_lib::QVariant;
+        include!("cxx-qt-lib/qstringlist.h");
+        type QStringList = cxx_qt_lib::QStringList;
     }
 
     extern "RustQt" {
@@ -33,7 +37,220 @@ pub mod qobject {
         #[qproperty(bool, online)]
         /// Frigate's `/api/config`, as JSON.
         #[qproperty(QString, config_json, cxx_name = "configJson")]
+        /// Camera names in the order Frigate's UI shows them.
+        #[qproperty(QStringList, cameras)]
+        /// Labels any camera tracks.
+        #[qproperty(QStringList, labels)]
+        /// Frigate has a GenAI provider for chat (Ask, VLM watches).
+        #[qproperty(bool, chat_available, cxx_name = "chatAvailable")]
+        /// ... for object descriptions and review summaries.
+        #[qproperty(bool, descriptions_available, cxx_name = "descriptionsAvailable")]
+        #[qproperty(bool, semantic_search, cxx_name = "semanticSearch")]
+        /// Per camera: {config: {detect, record, ...}, motion, objects,
+        /// objectCount}, from the event socket.
+        #[qproperty(QVariant, camera_state, cxx_name = "cameraState")]
+        /// Unreviewed alerts and detections in the last 24 hours.
+        #[qproperty(i32, unreviewed_alerts, cxx_name = "unreviewedAlerts")]
+        #[qproperty(i32, unreviewed_detections, cxx_name = "unreviewedDetections")]
+        /// Review segments seen on the event socket, newest first.
+        #[qproperty(QVariant, recent_reviews, cxx_name = "recentReviews")]
+        /// Frigate's latest stats.
+        #[qproperty(QVariant, stats)]
+        /// "main" or "sub": which live stream to watch.
+        #[qproperty(QString, stream_quality, cxx_name = "streamQuality")]
+        /// The notification settings: which kinds, cameras left out
+        /// (comma-separated), and whether they are paused.
+        #[qproperty(bool, notify_alerts, cxx_name = "notifyAlerts")]
+        #[qproperty(bool, notify_detections, cxx_name = "notifyDetections")]
+        #[qproperty(QString, muted_cameras, cxx_name = "mutedCameras")]
+        #[qproperty(bool, notifications_paused, cxx_name = "notificationsPaused")]
+        /// What to call a review item with no objects ("Motion", translated).
+        #[qproperty(QString, motion_text, cxx_name = "motionText")]
+        /// The day's review items as the tray applet shows them (see
+        /// `frigate::tray_item`), newest first.
+        #[qproperty(QVariant, tray_recent, cxx_name = "trayRecent")]
         type FrigateClient = super::FrigateClientRust;
+
+        /// Fetch the day's review items, and their thumbnails, for the tray.
+        #[qinvokable]
+        #[cxx_name = "refreshTray"]
+        fn refresh_tray(self: Pin<&mut Self>);
+
+        /// A review item as the tray applet shows it.
+        #[qinvokable]
+        #[cxx_name = "trayItem"]
+        fn tray_item(&self, review: &QVariant, thumb: &QString) -> QVariant;
+
+        /// The cameras as the tray applet shows them: {name, title, live}.
+        #[qinvokable]
+        #[cxx_name = "trayCameras"]
+        fn tray_cameras(&self, quality: &QString) -> QVariant;
+
+        /// Zone names on `camera`, or on every camera when it is "".
+        #[qinvokable]
+        #[cxx_name = "zonesFor"]
+        fn zones_for(&self, camera: &QString) -> QStringList;
+
+        /// The camera's friendly name, or its name made readable.
+        #[qinvokable]
+        #[cxx_name = "cameraName"]
+        fn camera_name(&self, camera: &QString) -> QString;
+
+        #[qinvokable]
+        #[cxx_name = "labelName"]
+        fn label_name(&self, label: &QString) -> QString;
+
+        /// `cameraName` of each camera.
+        #[qinvokable]
+        #[cxx_name = "cameraNames"]
+        fn camera_names(&self, cameras: &QStringList) -> QStringList;
+
+        /// `labelName` of each label (or zone).
+        #[qinvokable]
+        #[cxx_name = "labelNames"]
+        fn label_names(&self, labels: &QStringList) -> QStringList;
+
+        #[qinvokable]
+        #[cxx_name = "labelIcon"]
+        fn label_icon(&self, label: &QString) -> QString;
+
+        /// A review item's objects and sounds, as shown; "" for motion only.
+        #[qinvokable]
+        #[cxx_name = "labelsText"]
+        fn labels_text(&self, item: &QVariant) -> QString;
+
+        /// A file path from the API (thumb_path, ...) as a path on the server.
+        #[qinvokable]
+        #[cxx_name = "filePath"]
+        fn file_path(&self, disk_path: &QString) -> QString;
+
+        /// A query string (`?a=1&b=2`) from an object, without empty values
+        /// and "all".
+        #[qinvokable]
+        fn query(&self, params: &QVariant) -> QString;
+
+        /// An image from Frigate, through the local proxy that adds the
+        /// login token; empty for no path.
+        #[qinvokable]
+        fn image(&self, path: &QString) -> QUrl;
+
+        /// The camera's live video, in the `streamQuality` chosen.
+        #[qinvokable]
+        #[cxx_name = "cameraLiveUrl"]
+        fn camera_live_url(&self, camera: &QString) -> QUrl;
+
+        /// Recorded video between two times, best source first.
+        #[qinvokable]
+        #[cxx_name = "recordingSources"]
+        fn recording_sources(&self, camera: &QString, start: f64, end: f64) -> QStringList;
+
+        #[qinvokable]
+        #[cxx_name = "hasPtz"]
+        fn has_ptz(&self, camera: &QString) -> bool;
+
+        /// A camera feature (detect, recordings, snapshots, ...) is on in
+        /// `state` (`cameraState`, passed in so a binding follows it).
+        #[qinvokable]
+        #[cxx_name = "cameraFeature"]
+        fn camera_feature(&self, state: &QVariant, camera: &QString, feature: &QString) -> bool;
+
+        /// Turn a camera feature on or off; `errorRaised` if Frigate refuses.
+        #[qinvokable]
+        #[cxx_name = "setFeature"]
+        fn set_feature(self: Pin<&mut Self>, camera: &QString, feature: &QString, on: bool);
+
+        /// Ask Frigate again for the unreviewed counts.
+        #[qinvokable]
+        #[cxx_name = "refreshSummary"]
+        fn refresh_summary(self: Pin<&mut Self>);
+
+        /// Mark review items reviewed, then refresh the counts.
+        #[qinvokable]
+        #[cxx_name = "markReviewed"]
+        fn mark_reviewed(self: Pin<&mut Self>, ids: &QStringList);
+
+        /// Review items as ListModel rows: {item, day}, where day is the
+        /// local midnight (seconds) starting the item's day, for sections.
+        #[qinvokable]
+        #[cxx_name = "reviewRows"]
+        fn review_rows(&self, items: &QVariant) -> QVariant;
+
+        /// A review item is in a list filtered by these ("" for any).
+        #[qinvokable]
+        #[cxx_name = "reviewMatches"]
+        fn review_matches(
+            &self,
+            item: &QVariant,
+            severity: &QString,
+            camera: &QString,
+            label: &QString,
+            zone: &QString,
+        ) -> bool;
+
+        /// The ids of the review items not yet reviewed.
+        #[qinvokable]
+        #[cxx_name = "unreviewedIds"]
+        fn unreviewed_ids(&self, items: &QVariant) -> QStringList;
+
+        /// The objects in `list` whose `key` is `value`.
+        #[qinvokable]
+        #[cxx_name = "filterBy"]
+        fn filter_by(&self, list: &QVariant, key: &QString, value: &QString) -> QVariant;
+
+        /// The start of the next review item after `position` (`direction`
+        /// 1) or the one before it (-1), from `reviews`; -1 if none.
+        #[qinvokable]
+        #[cxx_name = "nextReviewStart"]
+        fn next_review_start(&self, reviews: &QVariant, position: f64, direction: i32) -> f64;
+
+        /// The local midnight starting `ts`'s day (seconds since the epoch).
+        #[qinvokable]
+        #[cxx_name = "localMidnight"]
+        fn local_midnight(&self, ts: f64) -> f64;
+
+        /// `list` (an array of objects) sorted by each one's `key`.
+        #[qinvokable]
+        #[cxx_name = "sortBy"]
+        fn sort_by(&self, list: &QVariant, key: &QString, descending: bool) -> QVariant;
+
+        /// Some object in `list` has a true `key`.
+        #[qinvokable]
+        #[cxx_name = "anyOf"]
+        fn any_of(&self, list: &QVariant, key: &QString) -> bool;
+
+        /// Each item of `list` as {`role`: item}, for a ListModel's append.
+        #[qinvokable]
+        #[cxx_name = "wrapEach"]
+        fn wrap_each(&self, list: &QVariant, role: &QString) -> QVariant;
+
+        /// `text` as "yyyy-MM-dd HH:mm:ss" in local time, in seconds since
+        /// the epoch; NaN if it isn't one.
+        #[qinvokable]
+        #[cxx_name = "parseLocalTime"]
+        fn parse_local_time(&self, text: &QString) -> f64;
+
+        /// `ts` (seconds since the epoch) as "yyyy-MM-dd HH:mm:ss" in local
+        /// time, for typing over.
+        #[qinvokable]
+        #[cxx_name = "formatLocalTime"]
+        fn format_local_time(&self, ts: f64) -> QString;
+
+        /// Calendar days from `ts` (seconds since the epoch) to today, in
+        /// local time: 0 today, 1 yesterday.
+        #[qinvokable]
+        #[cxx_name = "daysAgo"]
+        fn days_ago(&self, ts: f64) -> i64;
+
+        /// `camera` is in `muted`, a comma-separated list (the setting,
+        /// passed in so a binding follows it).
+        #[qinvokable]
+        #[cxx_name = "isCameraMuted"]
+        fn is_camera_muted(&self, muted: &QString, camera: &QString) -> bool;
+
+        /// `muted` with `camera` muted or not.
+        #[qinvokable]
+        #[cxx_name = "withCameraMuted"]
+        fn with_camera_muted(&self, muted: &QString, camera: &QString, on: bool) -> QString;
 
         /// Connect to `serverUrl`, logging in with the password saved for
         /// `username` if Frigate asks for one.
@@ -152,10 +369,33 @@ pub mod qobject {
         #[qsignal]
         fn downloaded(self: Pin<&mut Self>, id: i32, ok: bool, result: QString);
 
-        /// A message from Frigate's event socket.
+        /// A review segment started, changed or ended: {type, before, after}.
         #[qsignal]
-        #[cxx_name = "eventReceived"]
-        fn event_received(self: Pin<&mut Self>, topic: QString, payload: QString);
+        #[cxx_name = "reviewUpdate"]
+        fn review_update(self: Pin<&mut Self>, update: QVariant);
+
+        /// A VLM watch saw what it was asked to look for: {camera,
+        /// condition, message, reasoning, job_id}.
+        #[qsignal]
+        #[cxx_name = "watchTriggered"]
+        fn watch_triggered(self: Pin<&mut Self>, event: QVariant);
+
+        /// A tracked object's generative AI description changed:
+        /// {id, description}.
+        #[qsignal]
+        #[cxx_name = "descriptionUpdated"]
+        fn description_updated(self: Pin<&mut Self>, update: QVariant);
+
+        /// A review item to notify about (see `frigate::worth_notifying`),
+        /// with its thumbnail as a local file URL, or "".
+        #[qsignal]
+        #[cxx_name = "notifyReview"]
+        fn notify_review(self: Pin<&mut Self>, item: QVariant, image: QString);
+
+        /// Something the user asked for failed.
+        #[qsignal]
+        #[cxx_name = "errorRaised"]
+        fn error_raised(self: Pin<&mut Self>, message: QString);
 
         /// Another copy of the app was started: show the window.
         #[qsignal]
@@ -177,10 +417,12 @@ pub mod qobject {
     impl cxx_qt::Initialize for FrigateClient {}
 }
 
-use crate::{events, instance, proxy, session, tray};
+use crate::variant::{from_variant, string_list, to_variant};
+use crate::{events, frigate, instance, proxy, session, tray};
 use core::pin::Pin;
 use cxx_qt::{CxxQtType, Threading};
-use cxx_qt_lib::{QString, QUrl};
+use cxx_qt_lib::{QString, QStringList, QUrl, QVariant};
+use serde_json::Value;
 use session::Session;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -200,11 +442,68 @@ pub struct FrigateClientRust {
     needs_login: bool,
     online: bool,
     config_json: QString,
+    cameras: QStringList,
+    labels: QStringList,
+    chat_available: bool,
+    descriptions_available: bool,
+    semantic_search: bool,
+    camera_state: QVariant,
+    unreviewed_alerts: i32,
+    unreviewed_detections: i32,
+    recent_reviews: QVariant,
+    stats: QVariant,
+    stream_quality: QString,
+    config: frigate::Config,
+    state: frigate::CameraState,
+    recent: Vec<Value>,
+    /// Bumped by each review that should refresh the counts, so a burst
+    /// of them makes one request.
+    summary_due: u64,
+    notify_alerts: bool,
+    notify_detections: bool,
+    muted_cameras: QString,
+    notifications_paused: bool,
+    motion_text: QString,
+    tray_recent: QVariant,
+    tray_due: u64,
+    /// The severity each review item was last notified at.
+    notified: std::collections::HashMap<String, String>,
     /// Bumped by each connection attempt, so a slower, older one that
     /// finishes later cannot undo a newer one.
     attempt: u64,
     next_id: i32,
     outbox: Option<events::Outbox>,
+}
+
+/// Send a request on the current session and wait: the status (0 when
+/// there was no answer) and the body, or the error.
+pub fn http(method: &str, path: &str, body: Option<&[u8]>) -> (i32, String) {
+    let Some(s) = session::current() else {
+        return (0, "Not connected.".to_owned());
+    };
+    match s.send(method, path, body, &[]) {
+        Ok(mut r) => {
+            let status = i32::from(r.status().as_u16());
+            let text = r
+                .body_mut()
+                .with_config()
+                .limit(64 * 1024 * 1024)
+                .read_to_string()
+                .unwrap_or_default();
+            (status, text)
+        }
+        Err(e) => (0, e.to_string()),
+    }
+}
+
+/// `http` with a JSON body.
+pub fn http_json(method: &str, path: &str, body: &Value) -> (i32, String) {
+    let body = (!body.is_null()).then(|| body.to_string());
+    http(method, path, body.as_deref().map(str::as_bytes))
+}
+
+pub fn success(status: i32) -> bool {
+    (200..300).contains(&status)
 }
 
 enum Outcome {
@@ -309,7 +608,15 @@ fn prune_cache() {
 }
 
 impl cxx_qt::Initialize for qobject::FrigateClient {
-    fn initialize(self: Pin<&mut Self>) {
+    fn initialize(mut self: Pin<&mut Self>) {
+        // Empty, not undefined, until Frigate answers: QML reads into them.
+        self.as_mut()
+            .set_camera_state(to_variant(&serde_json::json!({})));
+        self.as_mut().set_stats(to_variant(&serde_json::json!({})));
+        self.as_mut()
+            .set_recent_reviews(to_variant(&serde_json::json!([])));
+        self.as_mut()
+            .set_tray_recent(to_variant(&serde_json::json!([])));
         proxy::start();
         std::thread::spawn(prune_cache);
         let qt_thread = self.qt_thread();
@@ -369,6 +676,7 @@ impl qobject::FrigateClient {
                         session::set_current(Some(session.clone()));
                         this.as_mut().start_events(session);
                         this.as_mut().set_version(QString::from(version.as_str()));
+                        this.as_mut().apply_config(&config);
                         this.as_mut()
                             .set_config_json(QString::from(config.as_str()));
                         this.as_mut().set_needs_login(false);
@@ -376,6 +684,8 @@ impl qobject::FrigateClient {
                             this.as_mut().set_error(QString::from(e.as_str()));
                         }
                         this.as_mut().set_connected(true);
+                        this.as_mut().refresh_summary();
+                        this.as_mut().refresh_tray();
                     }
                     Outcome::NeedsLogin(message) => {
                         this.as_mut().set_connected(false);
@@ -397,10 +707,9 @@ impl qobject::FrigateClient {
         let outbox = events::spawn(session, move |event| {
             let _ = qt_thread.queue(move |mut this| match event {
                 events::Event::Connected(up) => this.as_mut().set_online(up),
-                events::Event::Message { topic, payload } => this.as_mut().event_received(
-                    QString::from(topic.as_str()),
-                    QString::from(payload.as_str()),
-                ),
+                events::Event::Message { topic, payload } => {
+                    this.as_mut().handle_event(&topic, &payload)
+                }
             });
         });
         self.as_mut().rust_mut().outbox = Some(outbox);
@@ -449,25 +758,11 @@ impl qobject::FrigateClient {
         let body = body.to_string();
         let qt_thread = self.qt_thread();
         std::thread::spawn(move || {
-            let (status, text) = match session::current() {
-                None => (0, "Not connected.".to_owned()),
-                Some(s) => {
-                    let body = (!body.is_empty()).then_some(body.as_bytes());
-                    match s.send(&method, &path, body, &[]) {
-                        Ok(mut r) => {
-                            let status = r.status().as_u16() as i32;
-                            let text = r
-                                .body_mut()
-                                .with_config()
-                                .limit(64 * 1024 * 1024)
-                                .read_to_string()
-                                .unwrap_or_default();
-                            (status, text)
-                        }
-                        Err(e) => (0, e.to_string()),
-                    }
-                }
-            };
+            let (status, text) = http(
+                &method,
+                &path,
+                (!body.is_empty()).then_some(body.as_bytes()),
+            );
             let _ =
                 qt_thread.queue(move |this| this.replied(id, status, QString::from(text.as_str())));
         });
@@ -667,4 +962,441 @@ impl qobject::FrigateClient {
             unsafe { std::env::set_var("XDG_ACTIVATION_TOKEN", token) };
         }
     }
+}
+
+/// The local midnight starting `ts`'s day, in seconds since the epoch.
+fn local_midnight(ts: f64) -> f64 {
+    let now = cxx_qt_lib::QDateTime::current_date_time();
+    let then = now.add_secs(ts as i64 - cxx_qt_lib::QDateTime::current_secs_since_epoch());
+    let into_day = i64::from(then.time().msecs_since_start_of_day()) / 1000;
+    (ts as i64 - into_day) as f64
+}
+
+/// What Perch makes of Frigate's config and events (see `frigate`).
+impl qobject::FrigateClient {
+    fn apply_config(mut self: Pin<&mut Self>, text: &str) {
+        let config = frigate::Config::parse(text);
+        let roles = config.genai_roles();
+        self.as_mut().set_cameras(string_list(config.cameras()));
+        self.as_mut().set_labels(string_list(config.labels()));
+        self.as_mut().set_chat_available(roles.contains("chat"));
+        self.as_mut()
+            .set_descriptions_available(roles.contains("descriptions"));
+        self.as_mut().set_semantic_search(config.semantic_search());
+        self.as_mut().rust_mut().config = config;
+    }
+
+    fn publish_state(mut self: Pin<&mut Self>) {
+        let state = to_variant(&Value::Object(self.rust().state.0.clone()));
+        self.as_mut().set_camera_state(state);
+    }
+
+    fn handle_event(mut self: Pin<&mut Self>, topic: &str, payload: &str) {
+        let event = frigate::event(&self.rust().config, topic, payload);
+        if self.as_mut().rust_mut().state.apply(&event) {
+            self.as_mut().publish_state();
+            return;
+        }
+        match event {
+            frigate::Event::Review(update) => {
+                frigate::track_review(&mut self.as_mut().rust_mut().recent, &update);
+                let recent = to_variant(&Value::Array(self.rust().recent.clone()));
+                self.as_mut().set_recent_reviews(recent);
+                if update["type"] == "new" || update["type"] == "end" {
+                    self.as_mut().refresh_summary_soon();
+                }
+                if update["type"] != "update" {
+                    self.as_mut().refresh_tray_soon();
+                }
+                if update["type"] != "genai" {
+                    self.as_mut().maybe_notify(&update);
+                }
+                self.as_mut().review_update(to_variant(&update));
+            }
+            frigate::Event::Stats(stats) => self.as_mut().set_stats(to_variant(&stats)),
+            frigate::Event::Watch(watch) => self.as_mut().watch_triggered(to_variant(&watch)),
+            frigate::Event::Description(update) => {
+                self.as_mut().description_updated(to_variant(&update))
+            }
+            _ => {}
+        }
+    }
+
+    fn maybe_notify(mut self: Pin<&mut Self>, update: &Value) {
+        let muted = frigate::muted(&self.muted_cameras().to_string());
+        if *self.notifications_paused()
+            || !frigate::worth_notifying(
+                update,
+                *self.notify_alerts(),
+                *self.notify_detections(),
+                &muted,
+            )
+        {
+            return;
+        }
+        let item = update["after"].clone();
+        let (Some(id), Some(severity)) = (item["id"].as_str(), item["severity"].as_str()) else {
+            return;
+        };
+        let previous = self
+            .as_mut()
+            .rust_mut()
+            .notified
+            .insert(id.to_owned(), severity.to_owned());
+        if previous.as_deref() == Some(severity) {
+            return;
+        }
+        let qt_thread = self.qt_thread();
+        std::thread::spawn(move || {
+            // The thumbnail is written as the segment starts; give it a moment.
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+            let image = thumbnail(&item).unwrap_or_default();
+            let _ = qt_thread.queue(move |this| {
+                this.notify_review(to_variant(&item), QString::from(image.as_str()))
+            });
+        });
+    }
+
+    pub fn refresh_tray(self: Pin<&mut Self>) {
+        let qt_thread = self.qt_thread();
+        std::thread::spawn(move || {
+            let after = cxx_qt_lib::QDateTime::current_secs_since_epoch() - 86400;
+            let (status, text) = http("GET", &format!("/api/review?limit=40&after={after}"), None);
+            let Ok(Value::Array(items)) = serde_json::from_str::<Value>(&text) else {
+                return;
+            };
+            if !success(status) {
+                return;
+            }
+            let thumbs: Vec<String> = items
+                .iter()
+                .map(|r| thumbnail(r).unwrap_or_default())
+                .collect();
+            let _ = qt_thread.queue(move |mut this| {
+                let tray: Vec<Value> = items
+                    .iter()
+                    .zip(&thumbs)
+                    .map(|(r, thumb)| this.tray_value(r, thumb))
+                    .collect();
+                this.as_mut()
+                    .set_tray_recent(to_variant(&Value::Array(tray)));
+            });
+        });
+    }
+
+    fn refresh_tray_soon(mut self: Pin<&mut Self>) {
+        self.as_mut().rust_mut().tray_due += 1;
+        let due = self.rust().tray_due;
+        let qt_thread = self.qt_thread();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+            let _ = qt_thread.queue(move |this| {
+                if this.rust().tray_due == due {
+                    this.refresh_tray();
+                }
+            });
+        });
+    }
+
+    fn tray_value(&self, review: &Value, thumb: &str) -> Value {
+        let camera = review["camera"].as_str().unwrap_or("");
+        let now = cxx_qt_lib::QDateTime::current_secs_since_epoch() as f64;
+        let clip = proxy::media_url(&frigate::review_clip_path(review, now));
+        frigate::tray_item(
+            review,
+            &self.rust().config.camera_name(camera),
+            &self.motion_text().to_string(),
+            thumb,
+            &clip,
+        )
+    }
+
+    pub fn tray_item(&self, review: &QVariant, thumb: &QString) -> QVariant {
+        to_variant(&self.tray_value(&from_variant(review), &thumb.to_string()))
+    }
+
+    pub fn tray_cameras(&self, quality: &QString) -> QVariant {
+        let quality = quality.to_string();
+        let config = &self.rust().config;
+        let cameras = config
+            .cameras()
+            .into_iter()
+            .map(|c| {
+                let live = proxy::live_url(&config.live_stream(&c, &quality));
+                serde_json::json!({"name": c, "title": config.camera_name(&c), "live": live})
+            })
+            .collect();
+        to_variant(&Value::Array(cameras))
+    }
+
+    pub fn zones_for(&self, camera: &QString) -> QStringList {
+        string_list(self.rust().config.zones(&camera.to_string()))
+    }
+
+    pub fn camera_name(&self, camera: &QString) -> QString {
+        QString::from(self.rust().config.camera_name(&camera.to_string()).as_str())
+    }
+
+    pub fn label_name(&self, label: &QString) -> QString {
+        QString::from(frigate::label_name(&label.to_string()).as_str())
+    }
+
+    pub fn camera_names(&self, cameras: &QStringList) -> QStringList {
+        string_list(
+            cameras
+                .iter()
+                .map(|c| self.rust().config.camera_name(&c.to_string())),
+        )
+    }
+
+    pub fn label_names(&self, labels: &QStringList) -> QStringList {
+        string_list(labels.iter().map(|l| frigate::label_name(&l.to_string())))
+    }
+
+    pub fn label_icon(&self, label: &QString) -> QString {
+        QString::from(frigate::label_icon(&label.to_string()))
+    }
+
+    pub fn labels_text(&self, item: &QVariant) -> QString {
+        QString::from(frigate::labels_text(&from_variant(item)).as_str())
+    }
+
+    pub fn file_path(&self, disk_path: &QString) -> QString {
+        QString::from(frigate::file_path(&disk_path.to_string()).as_str())
+    }
+
+    pub fn query(&self, params: &QVariant) -> QString {
+        QString::from(frigate::query(&from_variant(params)).as_str())
+    }
+
+    pub fn image(&self, path: &QString) -> QUrl {
+        if path.is_empty() {
+            QUrl::default()
+        } else {
+            self.media_url(path)
+        }
+    }
+
+    pub fn camera_live_url(&self, camera: &QString) -> QUrl {
+        let stream = self
+            .rust()
+            .config
+            .live_stream(&camera.to_string(), &self.stream_quality().to_string());
+        self.live_url(&QString::from(stream.as_str()))
+    }
+
+    pub fn recording_sources(&self, camera: &QString, start: f64, end: f64) -> QStringList {
+        string_list(
+            frigate::recording_paths(&camera.to_string(), start, end).map(|p| proxy::media_url(&p)),
+        )
+    }
+
+    pub fn has_ptz(&self, camera: &QString) -> bool {
+        self.rust().config.has_ptz(&camera.to_string())
+    }
+
+    pub fn camera_feature(&self, state: &QVariant, camera: &QString, feature: &QString) -> bool {
+        let feature = feature.to_string();
+        from_variant(state)[camera.to_string()]["config"][frigate::state_key(&feature)]
+            .as_bool()
+            .unwrap_or(false)
+    }
+
+    pub fn set_feature(mut self: Pin<&mut Self>, camera: &QString, feature: &QString, on: bool) {
+        let (camera, feature) = (camera.to_string(), feature.to_string());
+        let key = frigate::state_key(&feature).to_owned();
+        // Shown at once; put back if Frigate refuses.
+        self.as_mut()
+            .rust_mut()
+            .state
+            .set_feature(&camera, &key, on);
+        self.as_mut().publish_state();
+        let qt_thread = self.qt_thread();
+        std::thread::spawn(move || {
+            let path = format!("/api/camera/{camera}/set/{feature}");
+            let body = serde_json::json!({"value": if on { "ON" } else { "OFF" }});
+            let (status, text) = http_json("PUT", &path, &body);
+            if success(status) {
+                return;
+            }
+            let _ = qt_thread.queue(move |mut this| {
+                this.as_mut()
+                    .rust_mut()
+                    .state
+                    .set_feature(&camera, &key, !on);
+                this.as_mut().publish_state();
+                let message = format!(
+                    "Could not change {feature}: {}",
+                    frigate::error_message(&text)
+                );
+                this.as_mut().error_raised(QString::from(message.as_str()));
+            });
+        });
+    }
+
+    pub fn refresh_summary(self: Pin<&mut Self>) {
+        let qt_thread = self.qt_thread();
+        std::thread::spawn(move || {
+            let (status, text) = http("GET", "/api/review/summary", None);
+            let counts = serde_json::from_str::<Value>(&text)
+                .ok()
+                .filter(|_| success(status))
+                .and_then(|v| frigate::unreviewed(&v));
+            if let Some((alerts, detections)) = counts {
+                let _ = qt_thread.queue(move |mut this| {
+                    this.as_mut()
+                        .set_unreviewed_alerts(i32::try_from(alerts).unwrap_or(i32::MAX));
+                    this.as_mut()
+                        .set_unreviewed_detections(i32::try_from(detections).unwrap_or(i32::MAX));
+                });
+            }
+        });
+    }
+
+    /// Refresh the counts in a moment: a review starting or ending comes
+    /// with others, and Frigate counts it a little later.
+    fn refresh_summary_soon(mut self: Pin<&mut Self>) {
+        self.as_mut().rust_mut().summary_due += 1;
+        let due = self.rust().summary_due;
+        let qt_thread = self.qt_thread();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(1500));
+            let _ = qt_thread.queue(move |this| {
+                if this.rust().summary_due == due {
+                    this.refresh_summary();
+                }
+            });
+        });
+    }
+
+    pub fn mark_reviewed(self: Pin<&mut Self>, ids: &QStringList) {
+        let ids: Vec<String> = ids.iter().map(|s| s.to_string()).collect();
+        if ids.is_empty() {
+            return;
+        }
+        let qt_thread = self.qt_thread();
+        std::thread::spawn(move || {
+            let body = serde_json::json!({"ids": ids, "reviewed": true});
+            http_json("POST", "/api/reviews/viewed", &body);
+            let _ = qt_thread.queue(|mut this| {
+                this.as_mut().refresh_summary();
+                this.refresh_tray();
+            });
+        });
+    }
+
+    pub fn review_rows(&self, items: &QVariant) -> QVariant {
+        let rows = frigate::items(&from_variant(items))
+            .into_iter()
+            .map(|item| {
+                let day = local_midnight(item["start_time"].as_f64().unwrap_or(0.0));
+                serde_json::json!({ "item": item, "day": day })
+            })
+            .collect();
+        to_variant(&Value::Array(rows))
+    }
+
+    pub fn review_matches(
+        &self,
+        item: &QVariant,
+        severity: &QString,
+        camera: &QString,
+        label: &QString,
+        zone: &QString,
+    ) -> bool {
+        frigate::review_matches(
+            &from_variant(item),
+            &severity.to_string(),
+            &camera.to_string(),
+            &label.to_string(),
+            &zone.to_string(),
+        )
+    }
+
+    pub fn unreviewed_ids(&self, items: &QVariant) -> QStringList {
+        string_list(frigate::unreviewed_ids(&from_variant(items)))
+    }
+
+    pub fn filter_by(&self, list: &QVariant, key: &QString, value: &QString) -> QVariant {
+        let (key, value) = (key.to_string(), value.to_string());
+        let items = frigate::items(&from_variant(list))
+            .into_iter()
+            .filter(|i| i[key.as_str()] == value.as_str())
+            .collect();
+        to_variant(&Value::Array(items))
+    }
+
+    pub fn next_review_start(&self, reviews: &QVariant, position: f64, direction: i32) -> f64 {
+        frigate::next_review_start(&from_variant(reviews), position, direction).unwrap_or(-1.0)
+    }
+
+    pub fn local_midnight(&self, ts: f64) -> f64 {
+        local_midnight(ts)
+    }
+
+    pub fn sort_by(&self, list: &QVariant, key: &QString, descending: bool) -> QVariant {
+        let mut items = frigate::items(&from_variant(list));
+        frigate::sort_by(&mut items, &key.to_string(), descending);
+        to_variant(&Value::Array(items))
+    }
+
+    pub fn any_of(&self, list: &QVariant, key: &QString) -> bool {
+        let key = key.to_string();
+        frigate::items(&from_variant(list))
+            .iter()
+            .any(|i| frigate::truthy(&i[key.as_str()]))
+    }
+
+    pub fn wrap_each(&self, list: &QVariant, role: &QString) -> QVariant {
+        let role = role.to_string();
+        let items = frigate::items(&from_variant(list))
+            .into_iter()
+            .map(|i| serde_json::json!({ role.as_str(): i }))
+            .collect();
+        to_variant(&Value::Array(items))
+    }
+
+    pub fn parse_local_time(&self, text: &QString) -> f64 {
+        let iso = text.to_string().trim().replacen(' ', "T", 1);
+        cxx_qt_lib::QDateTime::from_string(
+            &QString::from(iso.as_str()),
+            cxx_qt_lib::DateFormat::ISODate,
+        )
+        .filter(|d| d.is_valid())
+        .map_or(f64::NAN, |d| d.to_secs_since_epoch() as f64)
+    }
+
+    pub fn format_local_time(&self, ts: f64) -> QString {
+        let now = cxx_qt_lib::QDateTime::current_date_time();
+        let then = now.add_secs(ts as i64 - cxx_qt_lib::QDateTime::current_secs_since_epoch());
+        let iso = then
+            .format_enum(cxx_qt_lib::DateFormat::ISODate)
+            .to_string();
+        // 2026-12-18T10:30:00(+10:30): the date and time, without the offset.
+        QString::from(iso.get(..19).unwrap_or(&iso).replacen('T', " ", 1).as_str())
+    }
+
+    pub fn days_ago(&self, ts: f64) -> i64 {
+        let now = cxx_qt_lib::QDateTime::current_date_time();
+        let then = now.add_secs(ts as i64 - cxx_qt_lib::QDateTime::current_secs_since_epoch());
+        then.date().days_to(now.date())
+    }
+
+    pub fn is_camera_muted(&self, muted: &QString, camera: &QString) -> bool {
+        frigate::muted(&muted.to_string()).contains(&camera.to_string())
+    }
+
+    pub fn with_camera_muted(&self, muted: &QString, camera: &QString, on: bool) -> QString {
+        QString::from(frigate::with_muted(&muted.to_string(), &camera.to_string(), on).as_str())
+    }
+}
+
+/// A review item's thumbnail, saved in the cache: its file:// URL.
+fn thumbnail(review: &Value) -> Option<String> {
+    let path = frigate::file_path(review["thumb_path"].as_str().filter(|p| !p.is_empty())?);
+    let dest = crate::request_object::cache_file(&path);
+    if !dest.exists() {
+        session::current()?.download(&path, &dest).ok()?;
+    }
+    Some(format!("file://{}", dest.display()))
 }

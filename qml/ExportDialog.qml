@@ -15,33 +15,30 @@ FormCard.FormCardDialog {
     title: qsTr("Export Recording")
     standardButtons: Controls.Dialog.Cancel | Controls.Dialog.Ok
 
-    readonly property string _fmt: "yyyy-MM-dd HH:mm:ss"
-    function _parse(text) {
-        const d = Date.fromLocaleString(Qt.locale("C"), text, _fmt)
-        return isNaN(d.getTime()) ? NaN : d.getTime() / 1000
-    }
+    readonly property real _start: App.client.parseLocalTime(startField.text)
+    readonly property real _end: App.client.parseLocalTime(endField.text)
 
     onOpened: {
-        nameField.text = App.cameraName(camera) + " " + Qt.formatDateTime(new Date(start * 1000), "yyyy-MM-dd HH:mm")
-        startField.text = Qt.formatDateTime(new Date(start * 1000), _fmt)
-        endField.text = Qt.formatDateTime(new Date(end * 1000), _fmt)
+        nameField.text = App.client.cameraName(camera) + " " + Qt.formatDateTime(new Date(start * 1000), "yyyy-MM-dd HH:mm")
+        startField.text = App.client.formatLocalTime(start)
+        endField.text = App.client.formatLocalTime(end)
         cameraBox.currentIndex = Math.max(0, App.cameras.indexOf(camera))
     }
 
     onAccepted: {
-        const s = _parse(startField.text), e = _parse(endField.text)
-        if (isNaN(s) || isNaN(e) || e <= s) {
-            App.showError(qsTr("The export's end must come after its start."))
-            return
-        }
-        const cam = App.cameras[cameraBox.currentIndex]
-        App.send("POST", "/api/export/" + cam + "/start/" + Math.floor(s) + "/end/" + Math.ceil(e),
-                 { source: "recordings", name: nameField.text }, (ok, data) => {
-            if (ok)
-                App.notice(qsTr("Export started. It will appear under Exports when it is ready."))
-            else
-                App.showError(qsTr("Could not start the export: %1").arg(data && data.message ? data.message : data))
-        })
+        if (isNaN(_start) || isNaN(_end) || _end <= _start)
+            App.errorRaised(qsTr("The export's end must come after its start."))
+        else
+            exportRequest.sendTo("POST", "/api/export/" + App.cameras[cameraBox.currentIndex] + "/start/"
+                                 + Math.floor(_start) + "/end/" + Math.ceil(_end),
+                                 { source: "recordings", name: nameField.text })
+    }
+
+    FrigateRequest {
+        id: exportRequest
+        onFinished: exportRequest.ok
+            ? App.noticeRaised(qsTr("Export started. It will appear under Exports when it is ready."))
+            : App.errorRaised(qsTr("Could not start the export: %1").arg(exportRequest.error))
     }
 
     FormCard.FormTextFieldDelegate { id: nameField; label: qsTr("Name") }
@@ -49,10 +46,10 @@ FormCard.FormCardDialog {
     FormCard.FormComboBoxDelegate {
         id: cameraBox
         text: qsTr("Camera")
-        model: App.cameras.map(App.cameraName)
+        model: App.client.cameraNames(App.cameras)
     }
     FormCard.FormDelegateSeparator {}
-    FormCard.FormTextFieldDelegate { id: startField; label: qsTr("Start"); placeholderText: dialog._fmt }
+    FormCard.FormTextFieldDelegate { id: startField; label: qsTr("Start"); placeholderText: "yyyy-MM-dd HH:mm:ss" }
     FormCard.FormDelegateSeparator {}
-    FormCard.FormTextFieldDelegate { id: endField; label: qsTr("End"); placeholderText: dialog._fmt }
+    FormCard.FormTextFieldDelegate { id: endField; label: qsTr("End"); placeholderText: "yyyy-MM-dd HH:mm:ss" }
 }

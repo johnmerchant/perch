@@ -16,23 +16,24 @@ Kirigami.Dialog {
     padding: 0
     standardButtons: Kirigami.Dialog.Close
 
-    property string fileUrl: ""
+    readonly property string fileUrl: download.running ? "" : download.url
     property string mimeType: ""
     property string error: ""
-    property bool downloading: false
+    readonly property bool downloading: download.running
 
     /// Share Frigate's `path` as a file named `name`, of type `mimeType`.
-    function share(path, name, mimeType) {
-        fileUrl = ""
+    function share(path: string, name: string, mimeType: string): void {
         error = ""
         dialog.mimeType = mimeType
-        downloading = true
+        download.path = path
+        download.dest = App.client.sharePath(name)
+        download.start()
         open()
-        App.download(path, App.client.sharePath(name), (ok, result) => {
-            downloading = false
-            if (ok) fileUrl = result
-            else error = qsTr("Could not download it from Frigate: %1").arg(result)
-        })
+    }
+
+    FrigateDownload {
+        id: download
+        onFinished: if (!download.ok) dialog.error = qsTr("Could not download it from Frigate: %1").arg(download.error)
     }
 
     ColumnLayout {
@@ -60,7 +61,7 @@ Kirigami.Dialog {
                 item.inputData = { urls: [dialog.fileUrl], mimeType: dialog.mimeType }
                 item.finished.connect((output, error, message) => {
                     if (error !== 0 && message) dialog.error = message
-                    else if (output && output.url) { dialog.close(); App.notice(qsTr("Shared: %1").arg(output.url)) }
+                    else if (output && output.url) { dialog.close(); App.noticeRaised(qsTr("Shared: %1").arg(output.url)) }
                     else dialog.close()
                 })
             }

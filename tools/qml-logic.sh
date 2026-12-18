@@ -63,7 +63,7 @@ if js=$(grep -l -E '^[[:space:]]*import[[:space:]]+"[^"]+\.m?js"' qml/*.qml); th
     echo "error: QML imports a JavaScript file; put the logic in Rust instead: $js"
     status=1
 fi
-if compgen -G 'qml/*.js' > /dev/null || compgen -G 'qml/*.mjs' > /dev/null; then
+if [ -n "$(find qml -name '*.js' -o -name '*.mjs')" ]; then
     echo "error: JavaScript files in qml/; put the logic in Rust instead"
     status=1
 fi

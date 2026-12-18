@@ -34,7 +34,7 @@ Controls.ItemDelegate {
                 anchors.fill: parent
                 fillMode: Image.PreserveAspectCrop
                 asynchronous: true
-                source: App.image(App.filePath(card.item.thumb_path))
+                source: App.client.image(App.client.filePath(card.item.thumb_path))
                 opacity: card.reviewed ? 0.6 : 1
             }
             Rectangle {
@@ -63,7 +63,7 @@ Controls.ItemDelegate {
                 }
                 Controls.Label {
                     Layout.fillWidth: true
-                    text: card.summary && card.summary.title ? card.summary.title : App.labelsText(card.item)
+                    text: card.summary && card.summary.title ? card.summary.title : (App.client.labelsText(card.item) || qsTr("Motion"))
                     font.bold: !card.reviewed
                     elide: Text.ElideRight
                 }
@@ -80,9 +80,9 @@ Controls.ItemDelegate {
             }
             Controls.Label {
                 Layout.fillWidth: true
-                text: App.cameraName(card.item.camera)
+                text: App.client.cameraName(card.item.camera)
                     + ((card.item.data && card.item.data.zones && card.item.data.zones.length)
-                       ? " · " + card.item.data.zones.map(App.labelName).join(", ") : "")
+                       ? " · " + App.client.labelNames(card.item.data.zones).join(", ") : "")
                 elide: Text.ElideRight
                 opacity: 0.8
             }

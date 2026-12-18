@@ -16,7 +16,7 @@ Item {
     property bool _aFront: true
 
     function _url() {
-        return App.image("/api/" + camera + "/latest.webp?h=" + frameHeight + "&t=" + _tick)
+        return App.client.image("/api/" + camera + "/latest.webp?h=" + frameHeight + "&t=" + _tick)
     }
 
     Timer {

@@ -9,21 +9,19 @@ import dev.johnmerchant.perch
 Kirigami.Page {
     id: page
     required property string camera
-    title: App.cameraName(camera)
+    title: App.client.cameraName(camera)
     padding: 0
 
-    property var reviews: []
+    readonly property var reviews: reviewList.ok ? reviewList.result : []
 
-    function loadReviews() {
-        App.get("/api/review" + App.query({ cameras: camera, limit: 30 }), (ok, data) => {
-            if (ok && Array.isArray(data))
-                reviews = data
-        })
+    FrigateRequest {
+        id: reviewList
+        auto: true
+        path: "/api/review" + App.client.query({ cameras: page.camera, limit: 30 })
     }
-    Component.onCompleted: loadReviews()
     Connections {
-        target: App
-        function onReviewUpdate(u) { if (u.after.camera === page.camera && u.type !== "update") page.loadReviews() }
+        target: App.client
+        function onReviewUpdate(u: var): void { if (u.after.camera === page.camera && u.type !== "update") reviewList.send() }
     }
 
     actions: [
@@ -41,7 +39,7 @@ Kirigami.Page {
         Kirigami.Action {
             icon.name: "view-fullscreen"
             text: qsTr("Full Screen")
-            onTriggered: applicationWindow().fullscreen([App.liveUrl(page.camera)], true, 0, 0)
+            onTriggered: applicationWindow().fullscreen([App.client.cameraLiveUrl(page.camera)], true, 0, 0)
         },
         Kirigami.Action {
             icon.name: "configure"
@@ -61,10 +59,10 @@ Kirigami.Page {
             id: video
             Layout.fillWidth: true
             Layout.fillHeight: true
-            sources: [App.liveUrl(page.camera)]
+            sources: [App.client.cameraLiveUrl(page.camera)]
             live: true
-            fallbackImage: App.image("/api/" + page.camera + "/latest.webp?h=720")
-            onFullscreenRequested: applicationWindow().fullscreen([App.liveUrl(page.camera)], true, 0, 0)
+            fallbackImage: App.client.image("/api/" + page.camera + "/latest.webp?h=720")
+            onFullscreenRequested: applicationWindow().fullscreen([App.client.cameraLiveUrl(page.camera)], true, 0, 0)
         }
 
         Kirigami.Separator { Layout.fillHeight: true; visible: side.visible }
@@ -85,8 +83,8 @@ Kirigami.Page {
                     component Feature: FormCard.FormSwitchDelegate {
                         property string feature
                         property string key: feature
-                        checked: App.cameraFeature(page.camera, key)
-                        onToggled: App.setFeature(page.camera, feature, checked)
+                        checked: App.client.cameraFeature(App.client.cameraState, page.camera, key)
+                        onToggled: App.client.setFeature(page.camera, feature, checked)
                     }
                     Feature { text: qsTr("Enabled"); feature: "enabled" }
                     FormCard.FormDelegateSeparator {}
@@ -101,8 +99,8 @@ Kirigami.Page {
                     Feature { text: qsTr("Alerts"); feature: "review_alerts"; key: "alerts" }
                     FormCard.FormDelegateSeparator {}
                     Feature { text: qsTr("Detections"); feature: "review_detections"; key: "detections" }
-                    FormCard.FormDelegateSeparator { visible: App.hasPtz(page.camera) }
-                    Feature { text: qsTr("PTZ autotracking"); feature: "ptz_autotracker"; key: "autotracking"; visible: App.hasPtz(page.camera) }
+                    FormCard.FormDelegateSeparator { visible: App.client.hasPtz(page.camera) }
+                    Feature { text: qsTr("PTZ autotracking"); feature: "ptz_autotracker"; key: "autotracking"; visible: App.client.hasPtz(page.camera) }
                 }
 
                 FormCard.FormHeader { title: qsTr("This Desktop") }
@@ -110,14 +108,14 @@ Kirigami.Page {
                     FormCard.FormSwitchDelegate {
                         text: qsTr("Notifications")
                         description: qsTr("Show alerts from this camera on this computer")
-                        checked: !App.isCameraMuted(page.camera)
-                        onToggled: App.setCameraMuted(page.camera, !checked)
+                        checked: !App.client.isCameraMuted(App.settings.mutedCameras, page.camera)
+                        onToggled: App.settings.mutedCameras = App.client.withCameraMuted(App.settings.mutedCameras, page.camera, !checked)
                     }
                 }
 
-                FormCard.FormHeader { title: qsTr("Pan, Tilt and Zoom"); visible: App.hasPtz(page.camera) }
+                FormCard.FormHeader { title: qsTr("Pan, Tilt and Zoom"); visible: App.client.hasPtz(page.camera) }
                 FormCard.FormCard {
-                    visible: App.hasPtz(page.camera)
+                    visible: App.client.hasPtz(page.camera)
                     FormCard.AbstractFormDelegate {
                         background: null
                         contentItem: PtzPad { camera: page.camera }

@@ -9,23 +9,22 @@ Kirigami.ScrollablePage {
     id: page
     title: qsTr("Exports")
 
-    property var exports: []
-    property bool loading: false
+    readonly property var exports: exportList.ok ? App.client.sortBy(exportList.result, "date", true) : []
+    readonly property bool loading: exportList.loading
 
-    function reload() {
-        loading = true
-        App.get("/api/exports", (ok, data) => {
-            loading = false
-            if (ok && Array.isArray(data))
-                exports = data.sort((a, b) => b.date - a.date)
-        })
-    }
-    Component.onCompleted: reload()
+    function reload(): void { exportList.send() }
+    FrigateRequest { id: exportList; auto: true; path: "/api/exports" }
     // Exports in progress finish on their own; look again now and then.
     Timer {
         interval: 5000; repeat: true
-        running: page.visible && page.exports.some(e => e.in_progress)
+        running: page.visible && App.client.anyOf(page.exports, "in_progress")
         onTriggered: page.reload()
+    }
+    // Renames and deletes.
+    FrigateRequest {
+        id: change
+        property string failure
+        onFinished: change.ok ? page.reload() : App.errorRaised(change.failure)
     }
 
     actions: [
@@ -42,9 +41,10 @@ Kirigami.ScrollablePage {
         title: qsTr("Rename Export")
         standardButtons: Kirigami.Dialog.Ok | Kirigami.Dialog.Cancel
         Controls.TextField { id: renameField }
-        onAccepted: App.send("PATCH", "/api/export/" + page.renaming.id + "/rename", { name: renameField.text }, ok => {
-            if (ok) page.reload(); else App.showError(qsTr("Could not rename the export."))
-        })
+        onAccepted: {
+            change.failure = qsTr("Could not rename the export.")
+            change.sendTo("PATCH", "/api/export/" + page.renaming.id + "/rename", { name: renameField.text })
+        }
     }
     property var deleting: null
     Kirigami.PromptDialog {
@@ -54,10 +54,11 @@ Kirigami.ScrollablePage {
         standardButtons: Kirigami.Dialog.Cancel
         customFooterActions: Kirigami.Action {
             text: qsTr("Delete"); icon.name: "edit-delete"
-            onTriggered: App.send("POST", "/api/exports/delete", { ids: [page.deleting.id] }, ok => {
+            onTriggered: {
                 deleteDialog.close()
-                if (ok) page.reload(); else App.showError(qsTr("Could not delete the export."))
-            })
+                change.failure = qsTr("Could not delete the export.")
+                change.sendTo("POST", "/api/exports/delete", { ids: [page.deleting.id] })
+            }
         }
     }
 
@@ -75,7 +76,7 @@ Kirigami.ScrollablePage {
             height: grid.cellHeight
             padding: Kirigami.Units.smallSpacing
             enabled: !modelData.in_progress
-            onClicked: applicationWindow().fullscreen([App.media(App.filePath(modelData.video_path))], false, 0, 0)
+            onClicked: applicationWindow().fullscreen([App.client.mediaUrl(App.client.filePath(modelData.video_path))], false, 0, 0)
 
             contentItem: ColumnLayout {
                 spacing: Kirigami.Units.smallSpacing
@@ -89,7 +90,7 @@ Kirigami.ScrollablePage {
                         anchors.fill: parent
                         fillMode: Image.PreserveAspectCrop
                         asynchronous: true
-                        source: card.modelData.thumb_path ? App.image(App.filePath(card.modelData.thumb_path)) : ""
+                        source: card.modelData.thumb_path ? App.client.image(App.client.filePath(card.modelData.thumb_path)) : ""
                     }
                     Controls.BusyIndicator { anchors.centerIn: parent; running: !!card.modelData.in_progress }
                     Kirigami.Icon {
@@ -107,20 +108,20 @@ Kirigami.ScrollablePage {
                         Controls.Label {
                             Layout.fillWidth: true
                             text: card.modelData.in_progress ? qsTr("Exporting…")
-                                : App.cameraName(card.modelData.camera) + " · " + App.dateTime(card.modelData.date)
+                                : App.client.cameraName(card.modelData.camera) + " · " + App.dateTime(card.modelData.date)
                             elide: Text.ElideRight; opacity: 0.7; font: Kirigami.Theme.smallFont
                         }
                     }
                     Controls.ToolButton {
                         icon.name: "document-save"; display: Controls.AbstractButton.IconOnly; text: qsTr("Save…")
-                        onClicked: applicationWindow().saveFile(App.filePath(card.modelData.video_path), card.modelData.name + ".mp4")
+                        onClicked: applicationWindow().saveFile(App.client.filePath(card.modelData.video_path), card.modelData.name + ".mp4")
                         Controls.ToolTip.text: text; Controls.ToolTip.visible: hovered
                     }
                     Controls.ToolButton {
                         visible: App.shareAvailable
                         icon.name: "emblem-shared-symbolic"; display: Controls.AbstractButton.IconOnly; text: qsTr("Share…")
                         enabled: !card.modelData.in_progress
-                        onClicked: applicationWindow().share(App.filePath(card.modelData.video_path), card.modelData.name + ".mp4", "video/mp4")
+                        onClicked: applicationWindow().share(App.client.filePath(card.modelData.video_path), card.modelData.name + ".mp4", "video/mp4")
                         Controls.ToolTip.text: text; Controls.ToolTip.visible: hovered
                     }
                     Controls.ToolButton {

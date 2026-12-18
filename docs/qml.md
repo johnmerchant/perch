@@ -65,12 +65,18 @@ why that logic can't be in Rust.
 ## Moving what is there
 
 The budget started with about 120 functions (none of them typed), 100 arrow
-functions and 70 `property var`s, most in `App.qml` and `Main.qml`. They
-move in this order, since each step makes the next smaller:
+functions, 70 `property var`s, 23 loops and 14 uses of `JSON`. The first
+pass moved the Frigate config, every request, the Ask conversation, the
+tray's recent items and the notification rules to Rust, leaving 77
+functions (33 untyped), 32 arrow functions, 52 `property var`s, 5 loops and
+2 uses of `JSON`. The objects QML uses for this:
 
-1. `App.qml`: the shared state every page reads. The Frigate config
-   (cameras, labels, zones), formatting helpers and the request callbacks
-   become properties and invokables on the Rust side.
-2. `Main.qml`: notifications, the tray's recent items and the test hooks.
-3. The pages, largest first: `AskPage.qml`, `HistoryPage.qml`,
-   `SystemPage.qml`, `ReviewPage.qml`, then the rest.
+- `FrigateClient` (`App.client`): the config, live camera state, review
+  summaries, the tray and notifications, and pure helpers for bindings.
+- `FrigateRequest`: one request, declared where its answer is shown; `auto`
+  sends it whenever its `path` changes.
+- `FrigateStream` and `FrigateDownload`: a streamed answer, and a file.
+- `FrigateChat` (`App.chat`): the Ask conversation, as rows to show.
+
+What is left is mostly display: strings for people, player control in
+`HistoryPage.qml`, and the `property var`s that hold Frigate's objects.

@@ -11,25 +11,26 @@ Kirigami.ScrollablePage {
     title: qsTr("System")
 
     property string tab: "overview"
-    property var stats: App.stats
-    property var storage: ({})
+    // The event socket's stats, newer than the first answer once they come.
+    readonly property var stats: App.client.stats || (statsRequest.ok ? statsRequest.result : null)
+    readonly property var storage: storageRequest.ok ? storageRequest.result : ({})
     property string logService: "frigate"
-    property string logText: ""
+    // Frigate reads logs from files under /dev/shm; installs that log to the
+    // journal instead answer with an error message.
+    readonly property string logText: logRequest.loading ? ""
+        : logRequest.ok && logRequest.result.lines ? logRequest.result.lines.join("\n")
+        : qsTr("Frigate has no logs to show: %1").arg(logRequest.error || qsTr("unknown error"))
 
-    function loadStats() { App.get("/api/stats", (ok, data) => { if (ok && data) page.stats = data }) }
-    function loadStorage() { App.get("/api/recordings/storage", (ok, data) => { if (ok && data) page.storage = data }) }
-    function loadLogs() {
-        App.get("/api/logs/" + logService + "?start=-300", (ok, data) => {
-            // Frigate reads logs from files under /dev/shm; installs that log
-            // to the journal instead answer with an error message.
-            page.logText = ok && data && data.lines ? data.lines.join("\n")
-                         : qsTr("Frigate has no logs to show: %1").arg((data && data.message) || qsTr("unknown error"))
-        })
+    function loadStats(): void { statsRequest.send() }
+    function loadStorage(): void { storageRequest.send() }
+    function loadLogs(): void { logRequest.send() }
+    FrigateRequest { id: statsRequest; auto: true; path: "/api/stats" }
+    FrigateRequest { id: storageRequest; auto: true; path: "/api/recordings/storage" }
+    FrigateRequest { id: logRequest; auto: page.tab === "logs"; path: page.tab === "logs" ? "/api/logs/" + page.logService + "?start=-300" : "" }
+    FrigateRequest {
+        id: restart
+        onFinished: restart.ok ? App.noticeRaised(qsTr("Frigate is restarting.")) : App.errorRaised(qsTr("Could not restart Frigate."))
     }
-    Component.onCompleted: { loadStats(); loadStorage() }
-    onTabChanged: if (tab === "logs") loadLogs()
-    onLogServiceChanged: loadLogs()
-    Connections { target: App; function onStatsUpdated(s) { page.stats = s } }
 
     actions: [
         Kirigami.Action {
@@ -50,11 +51,7 @@ Kirigami.ScrollablePage {
         standardButtons: Kirigami.Dialog.Cancel
         customFooterActions: Kirigami.Action {
             text: qsTr("Restart"); icon.name: "system-reboot"
-            onTriggered: App.send("POST", "/api/restart", null, ok => {
-                restartDialog.close()
-                if (ok) App.notice(qsTr("Frigate is restarting."))
-                else App.showError(qsTr("Could not restart Frigate."))
-            })
+            onTriggered: { restartDialog.close(); restart.sendTo("POST", "/api/restart", undefined) }
         }
     }
 
@@ -151,7 +148,7 @@ Kirigami.ScrollablePage {
                     readonly property var c: page.stats.cameras[modelData]
                     Layout.fillWidth: true
                     spacing: 0
-                    FormCard.FormHeader { title: App.cameraName(modelData) }
+                    FormCard.FormHeader { title: App.client.cameraName(modelData) }
                     FormCard.FormCard {
                         FormCard.FormTextDelegate {
                             text: qsTr("Frames")
@@ -203,7 +200,7 @@ Kirigami.ScrollablePage {
                     FormCard.FormTextDelegate {
                         required property string modelData
                         readonly property var s: page.storage[modelData]
-                        text: App.cameraName(modelData)
+                        text: App.client.cameraName(modelData)
                         description: qsTr("%1 · %2 per hour · %3% of recordings")
                             .arg(App.bytes(s.usage || 0)).arg(App.bytes(s.bandwidth || 0)).arg((s.usage_percent || 0).toFixed(1))
                     }

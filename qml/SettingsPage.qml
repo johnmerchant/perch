@@ -63,9 +63,9 @@ FormCard.FormCardPage {
             model: App.cameras
             FormCard.FormCheckDelegate {
                 required property string modelData
-                text: App.cameraName(modelData)
-                checked: !App.isCameraMuted(modelData)
-                onToggled: App.setCameraMuted(modelData, !checked)
+                text: App.client.cameraName(modelData)
+                checked: !App.client.isCameraMuted(App.settings.mutedCameras, modelData)
+                onToggled: App.settings.mutedCameras = App.client.withCameraMuted(App.settings.mutedCameras, modelData, !checked)
             }
         }
     }
@@ -117,7 +117,7 @@ FormCard.FormCardPage {
             checked: App.client.autostart()
             onToggled: if (!App.client.setAutostart(checked)) {
                 checked = !checked
-                App.showError(qsTr("Could not change the login item."))
+                App.errorRaised(qsTr("Could not change the login item."))
             }
         }
     }
