@@ -55,6 +55,14 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.1.5" date="2026-12-18">
+      <description>
+        <ul>
+          <li>Talking to Frigate, Ask, the tray and notifications now run in Perch's tested Rust core instead of interface scripts.</li>
+          <li>A tracked object's page shows Frigate's copy again after each change to it.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.4" date="2026-12-18">
       <description>
         <ul>

@@ -6,7 +6,7 @@
 %global debug_package %{nil}
 
 Name:           perch
-Version:        %{!?perch_version:0.1.4}%{?perch_version}
+Version:        %{!?perch_version:0.1.5}%{?perch_version}
 Release:        1%{?dist}
 Summary:        Desktop client for the Frigate NVR
 License:        GPL-3.0-or-later
@@ -101,6 +101,10 @@ appstreamcli validate --no-net %{buildroot}%{_datadir}/metainfo/dev.johnmerchant
 %{_datadir}/icons/hicolor/*/apps/dev.johnmerchant.Perch*
 
 %changelog
+* Fri Dec 18 2026 John Merchant <john@johnmerchant.dev> - 0.1.5-1
+- Logic moves from QML to tested Rust: requests, Ask, the tray and notifications
+- Event pages reload from Frigate after each change
+
 * Fri Dec 18 2026 John Merchant <john@johnmerchant.dev> - 0.1.4-1
 - Cameras disabled in Frigate's config are left out (phoozle)
 - Flatpak: the tray applet reaches the running app (phoozle)
