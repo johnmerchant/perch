@@ -55,6 +55,15 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.1.6" date="2026-12-18">
+      <description>
+        <ul>
+          <li>A new Automatic stream setting plays each camera's sub-stream in the grid and its main stream when shown on its own.</li>
+          <li>When a camera sends video this system can't decode, its live view says what to install instead of reconnecting forever.</li>
+          <li>Live video reconnects properly after the stream drops.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.5" date="2026-12-18">
       <description>
         <ul>
