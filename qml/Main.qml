@@ -365,7 +365,7 @@ Kirigami.ApplicationWindow {
             title: qsTr("&Settings")
             Controls.MenuItem { action: menubarAction }
             Controls.MenuSeparator {}
-            Controls.MenuItem { action: settingsAction }
+            Controls.MenuItem { action: settingsAction; Component.onCompleted: checkable = false }
         }
     }
     Component {
@@ -381,7 +381,7 @@ Kirigami.ApplicationWindow {
                 onTriggered: Qt.openUrlExternally("https://github.com/johnmerchant/perch/issues")
             }
             Controls.MenuSeparator {}
-            Controls.MenuItem { action: aboutAction }
+            Controls.MenuItem { action: aboutAction; Component.onCompleted: checkable = false }
         }
     }
     readonly property var menus: [fileMenu, viewMenu, goMenu, notificationsMenu, settingsMenu, helpMenu]
