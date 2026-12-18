@@ -120,7 +120,8 @@ isn't first on `PATH`.
   place of `@PERCH@`.
 - `qml/`: the Kirigami UI. `App.qml` holds the shared state; `Main.qml` the
   window, navigation, tray and notifications. Files stay in one directory:
-  cxx-qt names compiled QML by file name.
+  cxx-qt names compiled QML by file name. Logic belongs in Rust, not here:
+  see [docs/qml.md](docs/qml.md), which CI enforces with `tools/qml-logic.sh`.
 - `data/`: desktop file, icons, and the KNotifications event file.
 
 ## Testing hooks

@@ -1,0 +1,76 @@
+# QML and Rust
+
+Perch's logic lives in Rust. QML describes the interface and binds it to
+what Rust exposes; it does not compute, fetch, parse or decide.
+
+## What may stay in QML
+
+- **Layout and appearance:** items, anchors, layouts, sizes, colours and
+  icons, and bindings between them (`width: collapsed ? implicitWidth : …`).
+- **Bindings to Rust:** properties, models and invokables from the
+  `FrigateClient` and other cxx-qt objects (`model: App.cameras`,
+  `text: App.time(start)`).
+- **One-line handlers** that forward to Rust or to navigation
+  (`onClicked: App.client.refresh()`, `onClicked: root.go("review")`).
+- **View-only state:** whether a menu is open, which tab is shown, the hover
+  position.
+- **Formatting for display** that Qt already does (`qsTr`, `.arg()`).
+
+## What goes in Rust
+
+- Talking to Frigate, and handling its answers: requests, callbacks,
+  `JSON.parse`, retries.
+- Filtering, sorting, grouping and searching lists. Expose them as models or
+  as ready-made properties.
+- Anything with a loop, any function longer than a line or two, and any rule
+  that decides what Perch does (which notifications to send, what a camera's
+  state means, what to keep in the cache).
+- Anything worth a unit test.
+
+Add these to the cxx-qt objects in `src/`, test them with `cargo test`, and
+bind QML to the result.
+
+## Types
+
+What JavaScript is left is typed, so Qt's QML compiler and `qmllint` can
+check it and compile it ahead of time:
+
+- **Functions** give every parameter and the return a type:
+  `function label(count: int): string`, `function reset(): void`.
+- **Properties** name a real type: `int`, `real`, `bool`, `string`, `date`,
+  `url`, `list<string>`, a component (`property ReviewCard card`) or a type
+  from Rust. `property var` (and `variant`) loses the type, so leave it for
+  JavaScript values that have none, such as parsed JSON, and those are on
+  their way into Rust.
+
+## How it is enforced
+
+[`tools/qml-logic.sh`](../tools/qml-logic.sh), run by CI, counts the
+JavaScript in each `qml/*.qml` file: `function`s, arrow functions, loops,
+`JSON.` calls, functions without types, and `property var`s. Each file has a
+budget in [`tools/qml-logic.budget`](../tools/qml-logic.budget), set from the
+code as it was when the rule came in.
+
+- A count above its budget fails: move that logic into Rust, or add the
+  types.
+- A count below its budget also fails, until the budget is lowered with
+  `tools/qml-logic.sh --update`. So the budget only goes down, and logic moved
+  into Rust cannot come back.
+- New QML files start with a budget of zero. JavaScript files (`.js`, `.mjs`)
+  in `qml/`, and imports of them, are not allowed at all.
+
+Raising a budget means editing the file by hand, and the review should ask
+why that logic can't be in Rust.
+
+## Moving what is there
+
+The budget started with about 120 functions (none of them typed), 100 arrow
+functions and 70 `property var`s, most in `App.qml` and `Main.qml`. They
+move in this order, since each step makes the next smaller:
+
+1. `App.qml`: the shared state every page reads. The Frigate config
+   (cameras, labels, zones), formatting helpers and the request callbacks
+   become properties and invokables on the Rust side.
+2. `Main.qml`: notifications, the tray's recent items and the test hooks.
+3. The pages, largest first: `AskPage.qml`, `HistoryPage.qml`,
+   `SystemPage.qml`, `ReviewPage.qml`, then the rest.
