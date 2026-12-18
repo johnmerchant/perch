@@ -56,8 +56,6 @@ pub mod qobject {
         #[qproperty(QVariant, recent_reviews, cxx_name = "recentReviews")]
         /// Frigate's latest stats.
         #[qproperty(QVariant, stats)]
-        /// "main" or "sub": which live stream to watch.
-        #[qproperty(QString, stream_quality, cxx_name = "streamQuality")]
         /// The notification settings: which kinds, cameras left out
         /// (comma-separated), and whether they are paused.
         #[qproperty(bool, notify_alerts, cxx_name = "notifyAlerts")]
@@ -134,10 +132,23 @@ pub mod qobject {
         #[qinvokable]
         fn image(&self, path: &QString) -> QUrl;
 
-        /// The camera's live video, in the `streamQuality` chosen.
+        /// The camera's live video at `quality` ("auto", "main" or "sub"),
+        /// shown `large` (on its own) or small (in a grid).
         #[qinvokable]
         #[cxx_name = "cameraLiveUrl"]
-        fn camera_live_url(&self, camera: &QString) -> QUrl;
+        fn camera_live_url(&self, camera: &QString, quality: &QString, large: bool) -> QUrl;
+
+        /// Which video codecs this system's media player decodes; live
+        /// streams are asked for only those.
+        #[qinvokable]
+        #[cxx_name = "setVideoCodecs"]
+        fn set_video_codecs(&self, h264: bool, h265: bool);
+
+        /// The live stream at `url` failed because it needs a codec this
+        /// system cannot decode.
+        #[qinvokable]
+        #[cxx_name = "liveUnplayable"]
+        fn live_unplayable(&self, url: &QUrl) -> bool;
 
         /// Recorded video between two times, best source first.
         #[qinvokable]
@@ -461,7 +472,6 @@ pub struct FrigateClientRust {
     unreviewed_detections: i32,
     recent_reviews: QVariant,
     stats: QVariant,
-    stream_quality: QString,
     config: frigate::Config,
     state: frigate::CameraState,
     recent: Vec<Value>,
@@ -1131,7 +1141,7 @@ impl qobject::FrigateClient {
             .iter()
             .map(|c| {
                 let c = c.to_string();
-                let live = proxy::live_url(&config.live_stream(&c, &quality));
+                let live = proxy::live_url(&config.live_stream_for(&c, &quality, false));
                 serde_json::json!({"name": c, "title": config.camera_name(&c), "live": live})
             })
             .collect();
@@ -1186,12 +1196,20 @@ impl qobject::FrigateClient {
         }
     }
 
-    pub fn camera_live_url(&self, camera: &QString) -> QUrl {
-        let stream = self
-            .rust()
-            .config
-            .live_stream(&camera.to_string(), &self.stream_quality().to_string());
+    pub fn camera_live_url(&self, camera: &QString, quality: &QString, large: bool) -> QUrl {
+        let stream =
+            self.rust()
+                .config
+                .live_stream_for(&camera.to_string(), &quality.to_string(), large);
         self.live_url(&QString::from(stream.as_str()))
+    }
+
+    pub fn set_video_codecs(&self, h264: bool, h265: bool) {
+        proxy::set_video_codecs(h264, h265);
+    }
+
+    pub fn live_unplayable(&self, url: &QUrl) -> bool {
+        proxy::unplayable(&url.to_string())
     }
 
     pub fn recording_sources(&self, camera: &QString, start: f64, end: f64) -> QStringList {

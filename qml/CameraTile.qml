@@ -41,7 +41,7 @@ Controls.ItemDelegate {
             anchors.fill: parent
             active: tile.video && tile.enabled_
             sourceComponent: VideoView {
-                sources: [App.client.cameraLiveUrl(tile.camera)]
+                sources: [App.client.cameraLiveUrl(tile.camera, App.settings.liveStream, false)]
                 live: true
                 controlsVisible: false
                 muted: true

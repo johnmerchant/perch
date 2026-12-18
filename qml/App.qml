@@ -2,6 +2,7 @@ pragma Singleton
 
 import QtQuick
 import QtCore
+import QtMultimedia
 import dev.johnmerchant.perch
 
 // What pages share: the settings and the connection to Frigate. What Perch
@@ -17,7 +18,10 @@ QtObject {
         // Live view
         property bool gridVideo: false
         property int snapshotInterval: 5
-        property string streamQuality: "main" // or "sub"
+        // "auto": the sub-stream in the grid, the main stream on its own;
+        // or "main" or "sub" everywhere. (Replaces streamQuality, which
+        // defaulted to "main".)
+        property string liveStream: "auto"
         property bool muted: true
         // Notifications
         property bool notifyAlerts: true
@@ -34,7 +38,6 @@ QtObject {
     readonly property FrigateClient client: FrigateClient {
         serverUrl: app.settings.serverUrl
         username: app.settings.username
-        streamQuality: app.settings.streamQuality
         notifyAlerts: app.settings.notifyAlerts
         notifyDetections: app.settings.notifyDetections
         mutedCameras: app.settings.mutedCameras
@@ -42,6 +45,21 @@ QtObject {
         onConnectedChanged: if (connected) app.remember()
         onErrorRaised: message => app.errorRaised(message)
     }
+
+    /// The video codecs this system's FFmpeg decodes. Fedora's and
+    /// openSUSE's own builds leave H.264 and H.265 out.
+    property mediaFormat videoFormat
+    property list<int> videoDecoders
+    Component.onCompleted: {
+        videoDecoders = videoFormat.supportedVideoCodecs(MediaFormat.Decode)
+        client.setVideoCodecs(decodesH264, decodesH265)
+    }
+    readonly property bool decodesH264: videoDecoders.includes(MediaFormat.VideoCodec.H264)
+    readonly property bool decodesH265: videoDecoders.includes(MediaFormat.VideoCodec.H265)
+    /// What to tell the user when a codec is missing, or "".
+    readonly property string codecHelp: decodesH264 && decodesH265 ? ""
+        : qsTr("This system can't play %1 video. Install the full FFmpeg (from RPM Fusion on Fedora, or Packman on openSUSE), or use Perch's Flatpak.")
+            .arg(!decodesH264 && !decodesH265 ? qsTr("H.264 or H.265") : !decodesH264 ? "H.264" : "H.265")
 
     /// Keep the server and user that connected, for next time.
     function remember(): void {

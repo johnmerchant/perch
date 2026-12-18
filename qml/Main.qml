@@ -131,7 +131,7 @@ Kirigami.ApplicationWindow {
         else if (kind === "system") go("system", { tab: arg || "overview" })
         else if (kind === "review") go("review", { severity: arg || "alert" })
         else if (kind === "export") { go("live"); exportRange(App.cameras[0], Date.now() / 1000 - 600, Date.now() / 1000 - 300) }
-        else if (kind === "fullscreen") fullscreen([App.client.cameraLiveUrl(App.cameras[0])], true, 0, 0)
+        else if (kind === "fullscreen") fullscreen([App.client.cameraLiveUrl(App.cameras[0], App.settings.liveStream, true)], true, 0, 0)
         else if (kind === "livevideo") { App.settings.gridVideo = true; go("live") }
         else if (kind === "signout") { go("settings"); App.client.logout(false); showConnect() }
         else if (kind === "ask") { go("ask"); const q = page.substring(4); if (q) pageStack.currentItem.ask(q) }
@@ -562,7 +562,7 @@ Kirigami.ApplicationWindow {
         pausedUntil: pausedUntil === Infinity ? -1 : pausedUntil,
         // Live video and clips play through the app's local proxy (for this
         // user only), which holds the login.
-        cameras: App.connected ? App.client.trayCameras(App.cameras, App.settings.streamQuality) : [],
+        cameras: App.connected ? App.client.trayCameras(App.cameras, App.settings.liveStream) : [],
         recent: App.connected ? App.client.trayRecent.map(root.withTimes) : [],
         notifications: trayNotifications
     })

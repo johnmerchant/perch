@@ -94,7 +94,13 @@ Versions as of December 2026.
   H.264 decoding goes through Cisco's openh264, which Fedora installs, and
   HEVC isn't available at all. A camera that records HEVC needs RPM Fusion's
   `ffmpeg-libs`, or the Flatpak, whose freedesktop runtime has a
-  `codecs-extra` extension. Video playback on Fedora wasn't tested.
+  `codecs-extra` extension. Fedora's Mesa also leaves H.264 and HEVC out of
+  hardware decoding; RPM Fusion's `mesa-va-drivers-freeworld` puts them
+  back. openSUSE's own FFmpeg and Mesa leave out the same codecs; Packman's
+  have them. Perch asks Qt which codecs it can decode, offers go2rtc only
+  those, and says what to install when a camera needs one that's missing
+  (in its live view and in Settings). Video playback on Fedora wasn't
+  tested.
 - Packages are built for **x86_64** only. The scripts work on aarch64, but CI
   doesn't run there.
 

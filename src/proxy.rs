@@ -9,14 +9,47 @@
 //!   fragmented MP4, bridged from go2rtc's MSE WebSocket.
 
 use crate::session;
+use std::collections::BTreeSet;
 use std::io::Read;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 use tiny_http::{Header, Response, Server, StatusCode};
 
-/// The codecs we accept from go2rtc; FFmpeg plays them all.
-const MSE_CODECS: &str =
-    "avc1.640029,avc1.64002A,avc1.640033,hvc1.1.6.L153.B0,mp4a.40.2,mp4a.40.5,flac,opus";
+/// The codecs offered to go2rtc: H.264 and H.265 video only where this
+/// system's FFmpeg decodes them (see `set_video_codecs`), and the audio
+/// codecs it always has.
+const H264: &str = "avc1.640029,avc1.64002A,avc1.640033";
+const H265: &str = "hvc1.1.6.L153.B0";
+const AUDIO: &str = "mp4a.40.2,mp4a.40.5,flac,opus";
+
+static DECODES_H264: AtomicBool = AtomicBool::new(true);
+static DECODES_H265: AtomicBool = AtomicBool::new(true);
+
+/// Streams go2rtc could not send in any codec offered: they need a codec
+/// this system cannot decode.
+static UNPLAYABLE: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+
+/// Which video codecs the media player can decode.
+pub fn set_video_codecs(h264: bool, h265: bool) {
+    DECODES_H264.store(h264, Ordering::Relaxed);
+    DECODES_H265.store(h265, Ordering::Relaxed);
+}
+
+fn mse_codecs(h264: bool, h265: bool) -> String {
+    [(h264, H264), (h265, H265), (true, AUDIO)]
+        .iter()
+        .filter(|(on, _)| *on)
+        .map(|(_, c)| *c)
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// The stream a live URL plays needs a codec this system cannot decode.
+pub fn unplayable(url: &str) -> bool {
+    url.split_once("/live/")
+        .is_some_and(|(_, stream)| UNPLAYABLE.lock().unwrap().contains(&percent_decode(stream)))
+}
 
 struct Proxy {
     port: u16,
@@ -179,12 +212,52 @@ fn live(request: tiny_http::Request, stream: &str) -> Result<(), session::BoxErr
             return Ok(());
         }
     };
+    let codecs = mse_codecs(
+        DECODES_H264.load(Ordering::Relaxed),
+        DECODES_H265.load(Ordering::Relaxed),
+    );
     ws.send(tungstenite::Message::text(
-        serde_json::json!({ "type": "mse", "value": MSE_CODECS }).to_string(),
+        serde_json::json!({ "type": "mse", "value": codecs }).to_string(),
     ))?;
+    // go2rtc answers with the codec it chose, or an error when the camera's
+    // codec is not among those offered: tell the player before any video.
+    let mut first = None;
+    loop {
+        match ws.read()? {
+            tungstenite::Message::Text(t) => {
+                let v: serde_json::Value = serde_json::from_str(&t).unwrap_or_default();
+                if v["type"] == "mse" {
+                    UNPLAYABLE.lock().unwrap().remove(stream);
+                    break;
+                }
+                log::debug!("live {stream}: {t}");
+                if v["type"] == "error" {
+                    let message = v["value"].as_str().unwrap_or("").to_owned();
+                    if message.to_lowercase().contains("codec") {
+                        UNPLAYABLE.lock().unwrap().insert(stream.to_owned());
+                    }
+                    request.respond(Response::from_string(message).with_status_code(415))?;
+                    let _ = ws.close(None);
+                    return Ok(());
+                }
+            }
+            tungstenite::Message::Binary(data) => {
+                first = Some(data.to_vec());
+                break;
+            }
+            tungstenite::Message::Close(_) => {
+                request.respond(Response::empty(502))?;
+                return Ok(());
+            }
+            _ => {}
+        }
+    }
     // A few seconds of video at most; if the player stops reading, the
     // bridge blocks rather than buffering without bound.
     let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(256);
+    if let Some(data) = first {
+        let _ = tx.send(data);
+    }
     let stream_name = stream.to_owned();
     std::thread::spawn(move || {
         loop {
@@ -255,6 +328,13 @@ fn percent_decode(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn codecs_offered() {
+        assert_eq!(mse_codecs(true, true), format!("{H264},{H265},{AUDIO}"));
+        assert_eq!(mse_codecs(true, false), format!("{H264},{AUDIO}"));
+        assert_eq!(mse_codecs(false, false), AUDIO);
+    }
 
     #[test]
     fn percent_round_trip() {

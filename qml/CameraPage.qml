@@ -39,7 +39,7 @@ Kirigami.Page {
         Kirigami.Action {
             icon.name: "view-fullscreen"
             text: qsTr("Full Screen")
-            onTriggered: applicationWindow().fullscreen([App.client.cameraLiveUrl(page.camera)], true, 0, 0)
+            onTriggered: applicationWindow().fullscreen([App.client.cameraLiveUrl(page.camera, App.settings.liveStream, true)], true, 0, 0)
         },
         Kirigami.Action {
             icon.name: "configure"
@@ -59,10 +59,10 @@ Kirigami.Page {
             id: video
             Layout.fillWidth: true
             Layout.fillHeight: true
-            sources: [App.client.cameraLiveUrl(page.camera)]
+            sources: [App.client.cameraLiveUrl(page.camera, App.settings.liveStream, true)]
             live: true
             fallbackImage: App.client.image("/api/" + page.camera + "/latest.webp?h=720")
-            onFullscreenRequested: applicationWindow().fullscreen([App.client.cameraLiveUrl(page.camera)], true, 0, 0)
+            onFullscreenRequested: applicationWindow().fullscreen([App.client.cameraLiveUrl(page.camera, App.settings.liveStream, true)], true, 0, 0)
         }
 
         Kirigami.Separator { Layout.fillHeight: true; visible: side.visible }

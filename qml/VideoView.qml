@@ -30,6 +30,7 @@ Rectangle {
 
     property int _index: 0
     property string _error: ""
+    property bool _unplayable: false // needs a codec this system lacks
 
     function reload() {
         _index = 0
@@ -38,6 +39,8 @@ Rectangle {
     }
     function _open() {
         player.stop()
+        // Through "" so that the same URL opens again (a live retry).
+        player.source = ""
         player.source = sources.length > _index ? sources[_index] : ""
         if (player.source != "" && autoPlay)
             player.play()
@@ -57,7 +60,10 @@ Rectangle {
                 view._index++
                 view._open()
             } else if (view.live) {
-                view._error = qsTr("Reconnecting…")
+                view._unplayable = App.client.liveUnplayable(player.source)
+                view._error = view._unplayable
+                    ? qsTr("This camera's video can't be played here.") + " " + App.codecHelp
+                    : qsTr("Reconnecting…")
                 retry.restart()
             } else {
                 view._error = message || qsTr("This video could not be played.")
@@ -70,7 +76,8 @@ Rectangle {
                 view._error = ""
         }
     }
-    Timer { id: retry; interval: 2000; onTriggered: view.reload() }
+    // A live stream tries again, keeping its message until video comes.
+    Timer { id: retry; interval: 2000; onTriggered: { view._index = 0; view._open() } }
 
     Image {
         anchors.fill: parent
@@ -95,11 +102,17 @@ Rectangle {
                      || (player.mediaStatus === MediaPlayer.BufferingMedia && !player.hasVideo))
     }
 
+    // Keeps the message readable over the snapshot shown meanwhile.
+    Rectangle {
+        anchors.fill: parent
+        visible: view._error !== ""
+        color: Qt.rgba(0, 0, 0, 0.6)
+    }
     Kirigami.PlaceholderMessage {
         anchors.centerIn: parent
         width: parent.width - Kirigami.Units.gridUnit * 4
         visible: view._error !== ""
-        icon.name: view.live ? "network-disconnect" : "emblem-error"
+        icon.name: view._unplayable ? "data-warning" : view.live ? "network-disconnect" : "emblem-error"
         text: view._error
         helpfulAction: view.live ? null : retryAction
         Kirigami.Theme.colorSet: Kirigami.Theme.Complementary

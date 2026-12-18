@@ -74,10 +74,17 @@ FormCard.FormCardPage {
     FormCard.FormCard {
         FormCard.FormComboBoxDelegate {
             text: qsTr("Stream")
-            description: qsTr("The sub-stream uses less bandwidth, where a camera has one")
-            model: [qsTr("Main stream"), qsTr("Sub-stream")]
-            currentIndex: App.settings.streamQuality === "sub" ? 1 : 0
-            onActivated: index => App.settings.streamQuality = index === 1 ? "sub" : "main"
+            description: qsTr("Automatic plays the sub-stream in the camera grid and the main stream when a camera is shown on its own. The sub-stream uses less bandwidth, where a camera has one.")
+            model: [qsTr("Automatic"), qsTr("Main stream"), qsTr("Sub-stream")]
+            currentIndex: ["auto", "main", "sub"].indexOf(App.settings.liveStream)
+            onActivated: index => App.settings.liveStream = ["auto", "main", "sub"][index]
+        }
+        FormCard.FormDelegateSeparator { visible: App.codecHelp !== "" }
+        FormCard.FormTextDelegate {
+            visible: App.codecHelp !== ""
+            icon.name: "data-warning"
+            text: qsTr("Video codecs missing")
+            description: App.codecHelp
         }
         FormCard.FormDelegateSeparator {}
         FormCard.FormSwitchDelegate {
