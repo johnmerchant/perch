@@ -160,10 +160,10 @@ Kirigami.Page {
                     visible: observationRepeater.count > 0
                     Repeater {
                         id: observationRepeater
-                        model: (summary.meta && Array.isArray(summary.meta.observations)) ? summary.meta.observations : []
+                        model: App.client.texts(summary.meta ? summary.meta.observations : [])
                         FormCard.FormSectionText {
-                            required property var modelData
-                            text: "• " + (typeof modelData === "string" ? modelData : (modelData.description || modelData.text || JSON.stringify(modelData)))
+                            required property string modelData
+                            text: "• " + modelData
                             wrapMode: Text.Wrap
                         }
                     }

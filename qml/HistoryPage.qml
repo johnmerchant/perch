@@ -169,7 +169,7 @@ Kirigami.Page {
                              ? App.client.recordingSources(modelData, page.playStart, Math.min(page.playStart + page.window, Date.now() / 1000))
                              : []
                     startTime: page.playStart
-                    onFullscreenRequested: page.focusCamera(modelData)
+                    onFullscreenRequested: page.focusCamera(modelData, 0)
                     Connections {
                         target: tile.player
                         function onMediaStatusChanged() {
@@ -190,7 +190,7 @@ Kirigami.Page {
                         icon.color: "white"
                         display: Controls.AbstractButton.IconOnly
                         text: qsTr("Watch %1 Alone").arg(App.client.cameraName(tile.modelData))
-                        onClicked: page.focusCamera(tile.modelData)
+                        onClicked: page.focusCamera(tile.modelData, 0)
                         Controls.ToolTip.text: text
                         Controls.ToolTip.visible: hovered
                     }
@@ -239,7 +239,7 @@ Kirigami.Page {
                         readonly property var keys: App.cameras.length > 1 ? [""].concat(App.cameras) : App.cameras
                         model: keys.map(k => k === "" ? qsTr("All Cameras") : App.client.cameraName(k))
                         currentIndex: keys.indexOf(page.camera)
-                        onActivated: index => page.focusCamera(keys[index])
+                        onActivated: index => page.focusCamera(keys[index], 0)
                     }
                     Controls.ToolButton {
                         visible: page.all
@@ -295,7 +295,7 @@ Kirigami.Page {
                                     text: App.client.cameraName(row.modelData)
                                     elide: Text.ElideRight
                                     font.bold: row.modelData === page.camera
-                                    TapHandler { onTapped: page.focusCamera(row.modelData) }
+                                    TapHandler { onTapped: page.focusCamera(row.modelData, 0) }
                                     HoverHandler { cursorShape: Qt.PointingHandCursor }
                                 }
                                 Timeline {

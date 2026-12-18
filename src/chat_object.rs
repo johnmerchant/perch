@@ -56,6 +56,7 @@ pub mod qobject {
     }
 
     impl cxx_qt::Threading for FrigateChat {}
+    impl cxx_qt::Initialize for FrigateChat {}
 }
 
 use crate::frigate;
@@ -201,6 +202,12 @@ fn finished_chain(streaming: &[Value], text: &str) -> Option<Vec<Value>> {
         Some(chain)
     } else {
         None
+    }
+}
+
+impl cxx_qt::Initialize for qobject::FrigateChat {
+    fn initialize(self: core::pin::Pin<&mut Self>) {
+        self.show();
     }
 }
 

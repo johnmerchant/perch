@@ -562,7 +562,7 @@ Kirigami.ApplicationWindow {
         pausedUntil: pausedUntil === Infinity ? -1 : pausedUntil,
         // Live video and clips play through the app's local proxy (for this
         // user only), which holds the login.
-        cameras: App.connected ? App.client.trayCameras(App.settings.streamQuality) : [],
+        cameras: App.connected ? App.client.trayCameras(App.cameras, App.settings.streamQuality) : [],
         recent: App.connected ? App.client.trayRecent.map(root.withTimes) : [],
         notifications: trayNotifications
     })

@@ -78,5 +78,9 @@ functions (33 untyped), 32 arrow functions, 52 `property var`s, 5 loops and
 - `FrigateStream` and `FrigateDownload`: a streamed answer, and a file.
 - `FrigateChat` (`App.chat`): the Ask conversation, as rows to show.
 
+Messages Rust writes itself (a failed request, a chat that was cut off)
+are in English for now; when Perch is translated they move to QML or to
+gettext on the Rust side.
+
 What is left is mostly display: strings for people, player control in
 `HistoryPage.qml`, and the `property var`s that hold Frigate's objects.

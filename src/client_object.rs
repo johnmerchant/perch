@@ -84,7 +84,7 @@ pub mod qobject {
         /// The cameras as the tray applet shows them: {name, title, live}.
         #[qinvokable]
         #[cxx_name = "trayCameras"]
-        fn tray_cameras(&self, quality: &QString) -> QVariant;
+        fn tray_cameras(&self, cameras: &QStringList, quality: &QString) -> QVariant;
 
         /// Zone names on `camera`, or on every camera when it is "".
         #[qinvokable]
@@ -207,6 +207,15 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "localMidnight"]
         fn local_midnight(&self, ts: f64) -> f64;
+
+        /// A tracked object's sub-label, or "".
+        #[qinvokable]
+        #[cxx_name = "subLabel"]
+        fn sub_label(&self, event: &QVariant) -> QString;
+
+        /// A list (of strings or objects) as text to show.
+        #[qinvokable]
+        fn texts(&self, list: &QVariant) -> QStringList;
 
         /// `list` (an array of objects) sorted by each one's `key`.
         #[qinvokable]
@@ -1115,13 +1124,13 @@ impl qobject::FrigateClient {
         to_variant(&self.tray_value(&from_variant(review), &thumb.to_string()))
     }
 
-    pub fn tray_cameras(&self, quality: &QString) -> QVariant {
+    pub fn tray_cameras(&self, cameras: &QStringList, quality: &QString) -> QVariant {
         let quality = quality.to_string();
         let config = &self.rust().config;
-        let cameras = config
-            .cameras()
-            .into_iter()
+        let cameras = cameras
+            .iter()
             .map(|c| {
+                let c = c.to_string();
                 let live = proxy::live_url(&config.live_stream(&c, &quality));
                 serde_json::json!({"name": c, "title": config.camera_name(&c), "live": live})
             })
@@ -1328,6 +1337,14 @@ impl qobject::FrigateClient {
 
     pub fn next_review_start(&self, reviews: &QVariant, position: f64, direction: i32) -> f64 {
         frigate::next_review_start(&from_variant(reviews), position, direction).unwrap_or(-1.0)
+    }
+
+    pub fn sub_label(&self, event: &QVariant) -> QString {
+        QString::from(frigate::sub_label(&from_variant(event)).as_str())
+    }
+
+    pub fn texts(&self, list: &QVariant) -> QStringList {
+        string_list(frigate::texts(&from_variant(list)))
     }
 
     pub fn local_midnight(&self, ts: f64) -> f64 {

@@ -155,7 +155,7 @@ Kirigami.ScrollablePage {
                 }
                 Controls.Label {
                     Layout.fillWidth: true
-                    text: (tile.ev.sub_label ? (Array.isArray(tile.ev.sub_label) ? tile.ev.sub_label[0] : tile.ev.sub_label) : App.client.labelName(tile.ev.label))
+                    text: (App.client.subLabel(tile.ev) || App.client.labelName(tile.ev.label))
                         + " · " + App.ago(tile.ev.start_time)
                     elide: Text.ElideRight
                     font: Kirigami.Theme.smallFont

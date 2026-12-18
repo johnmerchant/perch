@@ -504,6 +504,30 @@ pub fn worth_notifying(u: &Value, alerts: bool, detections: bool, muted: &[Strin
     fresh && (if alert { alerts } else { detections }) && !muted.iter().any(|m| m == camera)
 }
 
+/// A tracked object's sub-label: Frigate sends a name, or [name, score].
+pub fn sub_label(event: &Value) -> String {
+    match &event["sub_label"] {
+        Value::String(s) => s.clone(),
+        Value::Array(a) => a.first().and_then(Value::as_str).unwrap_or("").to_owned(),
+        _ => String::new(),
+    }
+}
+
+/// A list of things to show as text: strings as they are, objects by their
+/// description or text, anything else as JSON.
+pub fn texts(list: &Value) -> Vec<String> {
+    items(list)
+        .iter()
+        .map(|v| match v {
+            Value::String(s) => s.clone(),
+            v => v["description"]
+                .as_str()
+                .or_else(|| v["text"].as_str())
+                .map_or_else(|| v.to_string(), str::to_owned),
+        })
+        .collect()
+}
+
 /// The items of an array; none for anything else.
 pub fn items(list: &Value) -> Vec<Value> {
     list.as_array().cloned().unwrap_or_default()
@@ -686,6 +710,16 @@ mod tests {
             r#"{"type": "description", "id": "1"}"#,
         );
         assert!(matches!(d, Event::Description(_)));
+    }
+
+    #[test]
+    fn sub_labels_and_texts() {
+        assert_eq!(sub_label(&json!({"sub_label": "Bob"})), "Bob");
+        assert_eq!(sub_label(&json!({"sub_label": ["Bob", 0.9]})), "Bob");
+        assert_eq!(sub_label(&json!({"sub_label": null})), "");
+        let t = texts(&json!(["a", {"description": "b"}, {"text": "c"}, {"x": 1}]));
+        assert_eq!(t, ["a", "b", "c", "{\"x\":1}"]);
+        assert!(texts(&json!("not a list")).is_empty());
     }
 
     #[test]

@@ -15,7 +15,7 @@ Kirigami.Page {
     property bool showClip: false
     readonly property var data_: event.data || {}
     readonly property real score: data_.top_score || event.top_score || data_.score || 0
-    readonly property string subLabel: Array.isArray(event.sub_label) ? (event.sub_label[0] || "") : (event.sub_label || "")
+    readonly property string subLabel: App.client.subLabel(event)
 
     // The whole event from Frigate, again after each change: list results
     // can be abbreviated.

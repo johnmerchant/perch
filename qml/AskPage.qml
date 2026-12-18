@@ -30,6 +30,11 @@ Kirigami.Page {
     /// The current VLM watch ({active, camera, condition, ...}), or null.
     readonly property var watch: watchList.ok && watchList.result.active ? watchList.result : null
     FrigateRequest { id: watchList; path: "/api/vlm/monitor" }
+    FrigateRequest {
+        id: unwatch
+        method: "DELETE"; path: "/api/vlm/monitor"
+        onFinished: watchList.send()
+    }
     Timer {
         interval: 10000; repeat: true; triggeredOnStart: true
         running: page.visible && App.chatAvailable
@@ -83,7 +88,7 @@ Kirigami.Page {
             actions: Kirigami.Action {
                 icon.name: "process-stop"
                 text: qsTr("Stop Watching")
-                onTriggered: watchList.sendTo("DELETE", "/api/vlm/monitor", undefined)
+                onTriggered: unwatch.send()
             }
         }
 
