@@ -120,6 +120,18 @@ impl Config {
             .is_some_and(|h| !h.is_empty())
     }
 
+    /// The go2rtc stream to watch at `quality` ("auto", "main" or "sub"):
+    /// "auto" is the sub-stream where the picture is small (a grid tile,
+    /// the tray) and the main stream where it is `large`.
+    pub fn live_stream_for(&self, camera: &str, quality: &str, large: bool) -> String {
+        let quality = match quality {
+            "main" | "sub" => quality,
+            _ if large => "main",
+            _ => "sub",
+        };
+        self.live_stream(camera, quality)
+    }
+
     /// The go2rtc stream to watch: the first of the camera's live streams
     /// (the main one), or the last for "sub"; the camera's name when it
     /// lists none.
@@ -655,6 +667,11 @@ mod tests {
         assert_eq!(c.live_stream("front_door", "main"), "front_main");
         assert_eq!(c.live_stream("front_door", "sub"), "front_sub");
         assert_eq!(c.live_stream("yard", "sub"), "yard");
+        assert_eq!(c.live_stream_for("front_door", "auto", false), "front_sub");
+        assert_eq!(c.live_stream_for("front_door", "auto", true), "front_main");
+        assert_eq!(c.live_stream_for("front_door", "main", false), "front_main");
+        assert_eq!(c.live_stream_for("front_door", "sub", true), "front_sub");
+        assert_eq!(c.live_stream_for("yard", "auto", true), "yard");
     }
 
     #[test]
