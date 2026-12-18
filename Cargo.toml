@@ -38,5 +38,20 @@ unsafe_code = "deny"
 unsafe_op_in_unsafe_fn = "deny"
 
 [lints.clippy]
+# The whole pedantic group, less what cxx-qt's shapes make noise of:
+# invokables take &self even when pure, QObject structs hold many bools,
+# and bridge signatures take values.
+pedantic = { level = "warn", priority = -1 }
+unused_self = "allow"
+struct_excessive_bools = "allow"
+needless_pass_by_value = "allow"
+# No panics outside tests (clippy.toml allows them there): handle the
+# error, or recover a poisoned lock with crate::sync.
+unwrap_used = "warn"
+expect_used = "warn"
+panic = "warn"
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
 undocumented_unsafe_blocks = "deny"
 multiple_unsafe_ops_per_block = "deny"

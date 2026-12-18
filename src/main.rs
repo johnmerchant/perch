@@ -7,6 +7,7 @@ mod native;
 mod proxy;
 mod request_object;
 mod session;
+mod sync;
 mod tray;
 mod variant;
 

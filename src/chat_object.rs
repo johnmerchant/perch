@@ -105,7 +105,7 @@ fn wire(messages: &[Value]) -> Vec<Value> {
 
 const ATTACHED: &str = "[attached_event:";
 
-/// "[attached_event:ID]\n\ntext" as (text, ID).
+/// "[`attached_event:ID`]\n\ntext" as (text, ID).
 fn split_attached(text: &str) -> (&str, &str) {
     text.strip_prefix(ATTACHED)
         .and_then(|rest| rest.split_once("]\n\n"))
@@ -119,8 +119,8 @@ fn tool_name(call: &Value) -> &str {
         .unwrap_or("")
 }
 
-/// The tracked objects a tool call found: search_objects answers with a
-/// list of them, find_similar_objects with {anchor, results}.
+/// The tracked objects a tool call found: `search_objects` answers with a
+/// list of them, `find_similar_objects` with {anchor, results}.
 fn found_objects(calls: &[Value], responses: &serde_json::Map<String, Value>) -> Vec<String> {
     let mut ids = Vec::new();
     for call in calls {

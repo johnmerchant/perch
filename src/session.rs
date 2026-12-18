@@ -25,11 +25,11 @@ static CURRENT: RwLock<Option<Arc<Session>>> = RwLock::new(None);
 
 /// The session in use, if connected.
 pub fn current() -> Option<Arc<Session>> {
-    CURRENT.read().unwrap().clone()
+    crate::sync::read(&CURRENT).clone()
 }
 
 pub fn set_current(session: Option<Arc<Session>>) {
-    *CURRENT.write().unwrap() = session;
+    *crate::sync::write(&CURRENT) = session;
 }
 
 /// TLS for the WebSocket connections, through the system's OpenSSL and its
@@ -61,11 +61,11 @@ impl Session {
     }
 
     pub fn token(&self) -> Option<String> {
-        self.token.read().unwrap().clone()
+        crate::sync::read(&self.token).clone()
     }
 
     fn set_token(&self, token: Option<String>) {
-        *self.token.write().unwrap() = token;
+        *crate::sync::write(&self.token) = token;
     }
 
     pub fn url(&self, path: &str) -> String {
@@ -100,7 +100,7 @@ impl Session {
     /// After a 401 made with `stale`: log in again with the saved password,
     /// unless another thread already did. True if there is a new token.
     fn renew(&self, stale: Option<&str>) -> bool {
-        let _guard = self.login_lock.lock().unwrap();
+        let _guard = crate::sync::lock(&self.login_lock);
         if self.token().as_deref() != stale {
             return true;
         }

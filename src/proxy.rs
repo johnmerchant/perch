@@ -10,6 +10,7 @@
 
 use crate::session;
 use std::collections::BTreeSet;
+use std::fmt::Write as _;
 use std::io::Read;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
@@ -17,7 +18,7 @@ use std::sync::{Mutex, OnceLock};
 use tiny_http::{Header, Response, Server, StatusCode};
 
 /// The codecs offered to go2rtc: H.264 and H.265 video only where this
-/// system's FFmpeg decodes them (see `set_video_codecs`), and the audio
+/// system's `FFmpeg` decodes them (see `set_video_codecs`), and the audio
 /// codecs it always has.
 const H264: &str = "avc1.640029,avc1.64002A,avc1.640033";
 const H265: &str = "hvc1.1.6.L153.B0";
@@ -48,7 +49,7 @@ fn mse_codecs(h264: bool, h265: bool) -> String {
 /// The stream a live URL plays needs a codec this system cannot decode.
 pub fn unplayable(url: &str) -> bool {
     url.split_once("/live/")
-        .is_some_and(|(_, stream)| UNPLAYABLE.lock().unwrap().contains(&percent_decode(stream)))
+        .is_some_and(|(_, stream)| crate::sync::lock(&UNPLAYABLE).contains(&percent_decode(stream)))
 }
 
 struct Proxy {
@@ -56,37 +57,53 @@ struct Proxy {
     secret: String,
 }
 
-static PROXY: OnceLock<Proxy> = OnceLock::new();
+static PROXY: OnceLock<Option<Proxy>> = OnceLock::new();
 
-fn random_secret() -> String {
+fn random_secret() -> Option<String> {
     let mut bytes = [0u8; 16];
-    getrandom::fill(&mut bytes).expect("random bytes");
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+    getrandom::fill(&mut bytes).ok()?;
+    Some(bytes.iter().fold(String::new(), |mut s, b| {
+        let _ = write!(s, "{b:02x}");
+        s
+    }))
 }
 
-/// Start the server once; later calls do nothing.
+/// Start the server once; later calls do nothing. If it cannot start, live
+/// video and recordings fail to open (and say so) rather than Perch.
 pub fn start() {
     PROXY.get_or_init(|| {
-        let server = Server::http("127.0.0.1:0").expect("bind the media proxy");
-        let port = server.server_addr().to_ip().expect("an IP listener").port();
-        let secret = random_secret();
-        let prefix = format!("/{secret}/");
-        std::thread::Builder::new()
-            .name("media-proxy".into())
-            .spawn(move || {
-                for request in server.incoming_requests() {
-                    let prefix = prefix.clone();
-                    std::thread::spawn(move || handle(request, &prefix));
-                }
-            })
-            .expect("spawn the media proxy");
-        Proxy { port, secret }
+        let proxy = serve();
+        if proxy.is_none() {
+            log::error!("the media proxy could not start: video will not play");
+        }
+        proxy
     });
 }
 
+fn serve() -> Option<Proxy> {
+    let server = Server::http("127.0.0.1:0").ok()?;
+    let port = server.server_addr().to_ip()?.port();
+    // Without a secret other local users could borrow the session.
+    let secret = random_secret()?;
+    let prefix = format!("/{secret}/");
+    std::thread::Builder::new()
+        .name("media-proxy".into())
+        .spawn(move || {
+            for request in server.incoming_requests() {
+                let prefix = prefix.clone();
+                std::thread::spawn(move || handle(request, &prefix));
+            }
+        })
+        .ok()?;
+    Some(Proxy { port, secret })
+}
+
+/// Where the proxy answers; port 0 (nothing) if it is not running.
 fn base() -> String {
-    let p = PROXY.get().expect("proxy started");
-    format!("http://127.0.0.1:{}/{}", p.port, p.secret)
+    match PROXY.get() {
+        Some(Some(p)) => format!("http://127.0.0.1:{}/{}", p.port, p.secret),
+        _ => "http://127.0.0.1:0/none".to_owned(),
+    }
 }
 
 /// A URL the media player can open for a Frigate path such as
@@ -227,14 +244,14 @@ fn live(request: tiny_http::Request, stream: &str) -> Result<(), session::BoxErr
             tungstenite::Message::Text(t) => {
                 let v: serde_json::Value = serde_json::from_str(&t).unwrap_or_default();
                 if v["type"] == "mse" {
-                    UNPLAYABLE.lock().unwrap().remove(stream);
+                    crate::sync::lock(&UNPLAYABLE).remove(stream);
                     break;
                 }
                 log::debug!("live {stream}: {t}");
                 if v["type"] == "error" {
                     let message = v["value"].as_str().unwrap_or("").to_owned();
                     if message.to_lowercase().contains("codec") {
-                        UNPLAYABLE.lock().unwrap().insert(stream.to_owned());
+                        crate::sync::lock(&UNPLAYABLE).insert(stream.to_owned());
                     }
                     request.respond(Response::from_string(message).with_status_code(415))?;
                     let _ = ws.close(None);
@@ -288,10 +305,10 @@ fn live(request: tiny_http::Request, stream: &str) -> Result<(), session::BoxErr
         buf: Vec::new(),
         pos: 0,
     };
-    let headers = vec![
-        header("content-type", "video/mp4").unwrap(),
-        header("cache-control", "no-store").unwrap(),
-    ];
+    let headers: Vec<Header> = [("content-type", "video/mp4"), ("cache-control", "no-store")]
+        .into_iter()
+        .filter_map(|(k, v)| header(k, v))
+        .collect();
     request.respond(Response::new(StatusCode(200), headers, reader, None, None))?;
     Ok(())
 }

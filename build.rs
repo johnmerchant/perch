@@ -1,10 +1,13 @@
+// A build script reports failure by panicking.
+#![allow(clippy::expect_used)]
+
 use cxx_qt_build::{CxxQtBuilder, QmlFile, QmlModule};
 use std::path::{Path, PathBuf};
 
 /// Every .qml file under `dir`, sorted, so adding a page needs no edit here.
 fn qml_files(dir: &Path, out: &mut Vec<PathBuf>) {
     let mut entries: Vec<_> = std::fs::read_dir(dir)
-        .unwrap()
+        .expect("read the qml directory")
         .flatten()
         .map(|e| e.path())
         .collect();

@@ -612,7 +612,7 @@ fn prune_cache() {
     let Ok(entries) = std::fs::read_dir(cache_dir()) else {
         return;
     };
-    let day = std::time::Duration::from_secs(24 * 3600);
+    let day = std::time::Duration::from_hours(24);
     for e in entries.flatten() {
         let old = e
             .metadata()
@@ -646,12 +646,12 @@ impl cxx_qt::Initialize for qobject::FrigateClient {
                 None
             }
             instance::Request::Status { expanded } => {
-                let _ = qt_thread.queue(|this| this.tray_polled());
+                let _ = qt_thread.queue(qobject::FrigateClient::tray_polled);
                 Some(tray::status(expanded))
             }
             instance::Request::Command(name, arg) => {
                 let _ = qt_thread.queue(move |this| {
-                    this.tray_command(QString::from(name.as_str()), QString::from(arg.as_str()))
+                    this.tray_command(QString::from(name.as_str()), QString::from(arg.as_str()));
                 });
                 Some(String::new())
             }
@@ -727,7 +727,7 @@ impl qobject::FrigateClient {
             let _ = qt_thread.queue(move |mut this| match event {
                 events::Event::Connected(up) => this.as_mut().set_online(up),
                 events::Event::Message { topic, payload } => {
-                    this.as_mut().handle_event(&topic, &payload)
+                    this.as_mut().handle_event(&topic, &payload);
                 }
             });
         });
@@ -802,7 +802,7 @@ impl qobject::FrigateClient {
         std::thread::spawn(move || {
             use std::io::BufRead;
             let reply = |status: i32, text: String| {
-                CANCELLED.lock().unwrap().remove(&id);
+                crate::sync::lock(&CANCELLED).remove(&id);
                 let _ = qt_thread
                     .queue(move |this| this.replied(id, status, QString::from(text.as_str())));
             };
@@ -815,7 +815,7 @@ impl qobject::FrigateClient {
                 Ok(r) => r,
                 Err(e) => return reply(0, e.to_string()),
             };
-            let status = r.status().as_u16() as i32;
+            let status = i32::from(r.status().as_u16());
             if !r.status().is_success() {
                 let text = r.body_mut().read_to_string().unwrap_or_default();
                 return reply(status, text);
@@ -823,7 +823,7 @@ impl qobject::FrigateClient {
             let reader =
                 std::io::BufReader::new(r.body_mut().with_config().limit(u64::MAX).reader());
             for line in reader.lines() {
-                if CANCELLED.lock().unwrap().contains(&id) {
+                if crate::sync::lock(&CANCELLED).contains(&id) {
                     return reply(0, "Stopped.".to_owned());
                 }
                 let Ok(line) = line else {
@@ -843,7 +843,7 @@ impl qobject::FrigateClient {
     pub fn share_path(&self, name: &QString) -> QString {
         let dir = cache_dir().join("share");
         let _ = std::fs::create_dir_all(&dir);
-        let day = std::time::Duration::from_secs(86400);
+        let day = std::time::Duration::from_hours(24);
         for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
             let old = entry
                 .metadata()
@@ -870,7 +870,7 @@ impl qobject::FrigateClient {
     }
 
     pub fn cancel_request(&self, id: i32) {
-        CANCELLED.lock().unwrap().insert(id);
+        crate::sync::lock(&CANCELLED).insert(id);
     }
 
     pub fn download(mut self: Pin<&mut Self>, path: &QString, dest: &QString) -> i32 {
@@ -917,9 +917,10 @@ impl qobject::FrigateClient {
     }
 
     pub fn api_url(&self, path: &QString) -> QUrl {
-        let base = session::current()
-            .map(|s| s.base.clone())
-            .unwrap_or_else(|| session::normalize_base(&self.server_url().to_string()));
+        let base = session::current().map_or_else(
+            || session::normalize_base(&self.server_url().to_string()),
+            |s| s.base.clone(),
+        );
         QUrl::from(format!("{base}{path}").as_str())
     }
 
@@ -948,8 +949,9 @@ impl qobject::FrigateClient {
             return false;
         };
         let result = if enabled {
-            std::fs::create_dir_all(file.parent().unwrap())
-                .and_then(|_| std::fs::write(&file, AUTOSTART_ENTRY))
+            file.parent()
+                .map_or(Ok(()), std::fs::create_dir_all)
+                .and_then(|()| std::fs::write(&file, AUTOSTART_ENTRY))
         } else {
             match std::fs::remove_file(&file) {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -986,9 +988,10 @@ impl qobject::FrigateClient {
 /// The local midnight starting `ts`'s day, in seconds since the epoch.
 fn local_midnight(ts: f64) -> f64 {
     let now = cxx_qt_lib::QDateTime::current_date_time();
-    let then = now.add_secs(ts as i64 - cxx_qt_lib::QDateTime::current_secs_since_epoch());
+    let ts = frigate::whole_secs(ts);
+    let then = now.add_secs(ts - cxx_qt_lib::QDateTime::current_secs_since_epoch());
     let into_day = i64::from(then.time().msecs_since_start_of_day()) / 1000;
-    (ts as i64 - into_day) as f64
+    frigate::secs_f64(ts - into_day)
 }
 
 /// What Perch makes of Frigate's config and events (see `frigate`).
@@ -1035,7 +1038,7 @@ impl qobject::FrigateClient {
             frigate::Event::Stats(stats) => self.as_mut().set_stats(to_variant(&stats)),
             frigate::Event::Watch(watch) => self.as_mut().watch_triggered(to_variant(&watch)),
             frigate::Event::Description(update) => {
-                self.as_mut().description_updated(to_variant(&update))
+                self.as_mut().description_updated(to_variant(&update));
             }
             _ => {}
         }
@@ -1071,7 +1074,7 @@ impl qobject::FrigateClient {
             std::thread::sleep(std::time::Duration::from_millis(1500));
             let image = thumbnail(&item).unwrap_or_default();
             let _ = qt_thread.queue(move |this| {
-                this.notify_review(to_variant(&item), QString::from(image.as_str()))
+                this.notify_review(to_variant(&item), QString::from(image.as_str()));
             });
         });
     }
@@ -1119,7 +1122,7 @@ impl qobject::FrigateClient {
 
     fn tray_value(&self, review: &Value, thumb: &str) -> Value {
         let camera = review["camera"].as_str().unwrap_or("");
-        let now = cxx_qt_lib::QDateTime::current_secs_since_epoch() as f64;
+        let now = frigate::secs_f64(cxx_qt_lib::QDateTime::current_secs_since_epoch());
         let clip = proxy::media_url(&frigate::review_clip_path(review, now));
         frigate::tray_item(
             review,
@@ -1297,7 +1300,7 @@ impl qobject::FrigateClient {
     }
 
     pub fn mark_reviewed(self: Pin<&mut Self>, ids: &QStringList) {
-        let ids: Vec<String> = ids.iter().map(|s| s.to_string()).collect();
+        let ids: Vec<String> = ids.iter().map(std::string::ToString::to_string).collect();
         if ids.is_empty() {
             return;
         }
@@ -1397,13 +1400,14 @@ impl qobject::FrigateClient {
             &QString::from(iso.as_str()),
             cxx_qt_lib::DateFormat::ISODate,
         )
-        .filter(|d| d.is_valid())
-        .map_or(f64::NAN, |d| d.to_secs_since_epoch() as f64)
+        .filter(cxx_qt_lib::QDateTime::is_valid)
+        .map_or(f64::NAN, |d| frigate::secs_f64(d.to_secs_since_epoch()))
     }
 
     pub fn format_local_time(&self, ts: f64) -> QString {
         let now = cxx_qt_lib::QDateTime::current_date_time();
-        let then = now.add_secs(ts as i64 - cxx_qt_lib::QDateTime::current_secs_since_epoch());
+        let then = now
+            .add_secs(frigate::whole_secs(ts) - cxx_qt_lib::QDateTime::current_secs_since_epoch());
         let iso = then
             .format_enum(cxx_qt_lib::DateFormat::ISODate)
             .to_string();
@@ -1413,7 +1417,8 @@ impl qobject::FrigateClient {
 
     pub fn days_ago(&self, ts: f64) -> i64 {
         let now = cxx_qt_lib::QDateTime::current_date_time();
-        let then = now.add_secs(ts as i64 - cxx_qt_lib::QDateTime::current_secs_since_epoch());
+        let then = now
+            .add_secs(frigate::whole_secs(ts) - cxx_qt_lib::QDateTime::current_secs_since_epoch());
         then.date().days_to(now.date())
     }
 

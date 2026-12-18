@@ -19,10 +19,12 @@ pub type Outbox = mpsc::Sender<(String, String)>;
 
 pub fn spawn(session: Arc<Session>, on_event: impl Fn(Event) + Send + 'static) -> Outbox {
     let (tx, rx) = mpsc::channel::<(String, String)>();
-    std::thread::Builder::new()
+    if let Err(e) = std::thread::Builder::new()
         .name("frigate-ws".into())
         .spawn(move || run(session, rx, on_event))
-        .expect("spawn the event socket");
+    {
+        log::error!("no live updates: could not start their thread: {e}");
+    }
     tx
 }
 

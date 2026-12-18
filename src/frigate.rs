@@ -5,6 +5,7 @@
 
 use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
+use std::fmt::Write as _;
 
 /// Frigate's `/api/config`.
 #[derive(Default)]
@@ -73,7 +74,7 @@ impl Config {
         set.into_iter().collect()
     }
 
-    /// The roles Frigate's GenAI providers have: "chat", "descriptions",
+    /// The roles Frigate's `GenAI` providers have: "chat", "descriptions",
     /// "embeddings". One provider (older configs) or a map of named ones;
     /// a provider without `roles` has all three.
     pub fn genai_roles(&self) -> BTreeSet<String> {
@@ -85,7 +86,7 @@ impl Config {
         };
         let mut roles = BTreeSet::new();
         for p in providers {
-            if !p["provider"].as_str().is_some_and(|s| !s.is_empty()) {
+            if p["provider"].as_str().is_none_or(str::is_empty) {
                 continue;
             }
             match p["roles"].as_array() {
@@ -237,13 +238,28 @@ pub fn query(params: &Value) -> String {
 }
 
 /// Percent-encoding as JavaScript's encodeURIComponent.
+/// Whole seconds, for a timestamp in seconds (already floored or ceiled).
+/// `as` saturates and maps NaN to 0; real timestamps are far inside the
+/// range either way.
+#[allow(clippy::cast_possible_truncation)]
+pub fn whole_secs(secs: f64) -> i64 {
+    secs as i64
+}
+
+/// Seconds as f64, as QML takes them. Timestamps fit f64's 52-bit
+/// mantissa exactly until long after anyone needs Perch.
+#[allow(clippy::cast_precision_loss)]
+pub fn secs_f64(secs: i64) -> f64 {
+    secs as f64
+}
+
 pub fn encode(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {
         if b.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&b) {
             out.push(b as char);
         } else {
-            out.push_str(&format!("%{b:02X}"));
+            let _ = write!(out, "%{b:02X}");
         }
     }
     out
@@ -252,7 +268,7 @@ pub fn encode(s: &str) -> String {
 /// Sources for recorded video between two times, best first: HLS from the
 /// VOD module, then an MP4 Frigate cuts on demand. Paths on the server.
 pub fn recording_paths(camera: &str, start: f64, end: f64) -> [String; 2] {
-    let (s, e) = (start.floor() as i64, end.ceil() as i64);
+    let (s, e) = (whole_secs(start.floor()), whole_secs(end.ceil()));
     [
         format!("/vod/{camera}/start/{s}/end/{e}/index.m3u8"),
         format!("/api/{camera}/start/{s}/end/{e}/clip.mp4"),
@@ -360,7 +376,8 @@ impl CameraState {
         if !e.is_object() {
             *e = serde_json::json!({});
         }
-        e.as_object_mut().unwrap()
+        e.as_object_mut()
+            .unwrap_or_else(|| unreachable!("made an object just above"))
     }
 
     pub fn set_feature(&mut self, camera: &str, key: &str, on: bool) {
@@ -385,7 +402,7 @@ impl CameraState {
     /// Apply an event; true if the state changed.
     pub fn apply(&mut self, event: &Event) -> bool {
         match event {
-            Event::AllCameras(Value::Object(all)) => self.0 = all.clone(),
+            Event::AllCameras(Value::Object(all)) => self.0.clone_from(all),
             Event::Feature { camera, key, on } => self.set_feature(camera, key, *on),
             Event::Motion { camera, on } => {
                 self.entry(camera).insert("motion".into(), Value::Bool(*on));
@@ -497,8 +514,8 @@ pub fn review_clip_path(r: &Value, now: f64) -> String {
     format!(
         "/api/{}/start/{}/end/{}/clip.mp4",
         r["camera"].as_str().unwrap_or(""),
-        (start - 2.0).floor() as i64,
-        (end + 2.0).ceil() as i64
+        whole_secs((start - 2.0).floor()),
+        whole_secs((end + 2.0).ceil())
     )
 }
 
@@ -631,8 +648,14 @@ mod tests {
             config().cameras(),
             ["broken", "attic", "front_door", "yard"]
         );
-        assert!(Config::parse("not json").cameras().is_empty());
-        assert!(Config::parse(r#"{"cameras": []}"#).cameras().is_empty());
+        assert_eq!(
+            Config::parse("not json").cameras(),
+            [] as [std::string::String; 0]
+        );
+        assert_eq!(
+            Config::parse(r#"{"cameras": []}"#).cameras(),
+            [] as [std::string::String; 0]
+        );
     }
 
     #[test]
@@ -640,7 +663,7 @@ mod tests {
         assert_eq!(config().labels(), ["dog", "person"]);
         assert_eq!(config().zones(""), ["lawn", "path", "step"]);
         assert_eq!(config().zones("yard"), ["lawn", "path"]);
-        assert!(config().zones("nowhere").is_empty());
+        assert_eq!(config().zones("nowhere"), [] as [std::string::String; 0]);
     }
 
     #[test]
@@ -736,7 +759,7 @@ mod tests {
         assert_eq!(sub_label(&json!({"sub_label": null})), "");
         let t = texts(&json!(["a", {"description": "b"}, {"text": "c"}, {"x": 1}]));
         assert_eq!(t, ["a", "b", "c", "{\"x\":1}"]);
-        assert!(texts(&json!("not a list")).is_empty());
+        assert_eq!(texts(&json!("not a list")), [] as [std::string::String; 0]);
     }
 
     #[test]
