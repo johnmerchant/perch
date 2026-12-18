@@ -6,7 +6,7 @@
 %global debug_package %{nil}
 
 Name:           perch
-Version:        %{!?perch_version:0.1.3}%{?perch_version}
+Version:        %{!?perch_version:0.1.4}%{?perch_version}
 Release:        1%{?dist}
 Summary:        Desktop client for the Frigate NVR
 License:        GPL-3.0-or-later
@@ -101,6 +101,11 @@ appstreamcli validate --no-net %{buildroot}%{_datadir}/metainfo/dev.johnmerchant
 %{_datadir}/icons/hicolor/*/apps/dev.johnmerchant.Perch*
 
 %changelog
+* Fri Dec 18 2026 John Merchant <john@johnmerchant.dev> - 0.1.4-1
+- Cameras disabled in Frigate's config are left out (phoozle)
+- Flatpak: the tray applet reaches the running app (phoozle)
+- Configure Perch and About Perch are no longer checkboxes in the menus
+
 * Fri Dec 18 2026 John Merchant <john@johnmerchant.dev> - 0.1.3-1
 - The sidebar collapses to icons again
 - Builds ride out openSUSE's download servers being down
