@@ -34,12 +34,13 @@ import org.kde.kirigamiaddons.dateandtime as DateAndTime
 import org.kde.notification
 import Qt.labs.platform as Platform
 import QtMultimedia
+import QtQuick.Effects
 import QtQuick.Dialogs
 import QtCore'
     types=$(cat "$src"/qml/*.qml |
         grep -o '\b\(Kirigami\|FormCard\|DateAndTime\|Platform\)\.[A-Z][A-Za-z]*\s*{' |
         sed 's/\s*{$//' | sort -u)
-    types="$types Notification NotificationAction MediaPlayer AudioOutput VideoOutput FileDialog Settings"
+    types="$types Notification NotificationAction MediaPlayer AudioOutput VideoOutput MultiEffect FileDialog Settings"
     {
         echo "$imports"
         echo 'Item {'

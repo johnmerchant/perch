@@ -40,6 +40,7 @@ qml6-module-qtmultimedia, \
 qml6-module-qtquick, \
 qml6-module-qtquick-controls, \
 qml6-module-qtquick-dialogs, \
+qml6-module-qtquick-effects, \
 qml6-module-qtquick-layouts, \
 qml6-module-qtquick-templates, \
 qml6-module-qtquick-window, \

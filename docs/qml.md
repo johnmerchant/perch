@@ -99,6 +99,12 @@ functions (33 untyped), 32 arrow functions, 52 `property var`s, 5 loops and
   sends it whenever its `path` changes.
 - `FrigateStream` and `FrigateDownload`: a streamed answer, and a file.
 - `FrigateChat` (`App.chat`): the Ask conversation, as rows to show.
+- `LiveWall` (`App.live`): Live's camera groups, the user's arrangement
+  of each (order, wide tiles, columns) and where each tile goes, a tile
+  being dragged, and each camera's latest activity, status and picture
+  adjustments.
+- `ZoomPan`: a camera view's digital zoom and pan, from the wheel, a pinch,
+  a drag or the keyboard.
 - `GridPlayback`: History's grid of cameras; each tile reports to it, and
   it gives the grid's clock, whether it plays, and when the stretch is done.
 - `TimelineView`: History's timeline: the window shown (zoom, pan, paging

@@ -6,8 +6,8 @@ import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 import dev.johnmerchant.perch
 
-// One camera in the grid: its picture (snapshots or live video), name,
-// and what it sees right now.
+// One camera in the grid: its picture (snapshots or live video), name and
+// status, what it sees right now, and its latest activity.
 Controls.ItemDelegate {
     id: tile
     required property string camera
@@ -16,6 +16,9 @@ Controls.ItemDelegate {
     readonly property var state_: App.client.cameraState[camera] || ({})
     readonly property bool enabled_: !state_.config || state_.config.enabled !== false
     readonly property var objects: (state_.objects || []).filter(o => !o.stationary)
+    /// 0 not known, 1 online, 2 offline, 3 off: see LiveWall.status.
+    readonly property int status: App.live.status(camera, App.live.revision)
+    readonly property string activity: App.live.activity(camera, App.live.revision)
 
     signal openRequested()
     signal historyRequested()
@@ -73,6 +76,15 @@ Controls.ItemDelegate {
             RowLayout {
                 id: header
                 anchors { fill: parent; margins: Kirigami.Units.smallSpacing; leftMargin: Kirigami.Units.largeSpacing }
+                Rectangle {
+                    visible: tile.status !== 0
+                    implicitWidth: Kirigami.Units.smallSpacing * 2; implicitHeight: implicitWidth; radius: width / 2
+                    color: tile.status === 1 ? Kirigami.Theme.positiveTextColor
+                        : tile.status === 2 ? Kirigami.Theme.negativeTextColor : Kirigami.Theme.disabledTextColor
+                    Controls.ToolTip.text: tile.status === 1 ? qsTr("Online") : tile.status === 2 ? qsTr("Offline: Frigate gets no video") : qsTr("Off")
+                    Controls.ToolTip.visible: statusHover.hovered
+                    HoverHandler { id: statusHover }
+                }
                 Controls.Label {
                     Layout.fillWidth: true
                     text: App.client.cameraName(tile.camera)
@@ -100,6 +112,26 @@ Controls.ItemDelegate {
                 }
             }
         }
+
+        // The latest activity along the bottom.
+        Rectangle {
+            anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+            height: activityLabel.implicitHeight + Kirigami.Units.smallSpacing * 2
+            visible: tile.activity !== ""
+            gradient: Gradient {
+                GradientStop { position: 0; color: "transparent" }
+                GradientStop { position: 1; color: Qt.rgba(0, 0, 0, 0.65) }
+            }
+            Controls.Label {
+                id: activityLabel
+                anchors { fill: parent; margins: Kirigami.Units.smallSpacing; leftMargin: Kirigami.Units.largeSpacing }
+                text: tile.activity
+                color: "white"
+                elide: Text.ElideRight
+                font: Kirigami.Theme.smallFont
+                verticalAlignment: Text.AlignBottom
+            }
+        }
     }
 
     TapHandler {
@@ -109,7 +141,14 @@ Controls.ItemDelegate {
     Controls.Menu {
         id: menu
         Controls.MenuItem { icon.name: "camera-web"; text: qsTr("Open"); onTriggered: tile.openRequested() }
+        Controls.MenuItem { icon.name: "window-new"; text: qsTr("Open in New Window"); onTriggered: App.cameraWindow.createObject(App.client, { camera: tile.camera }) }
         Controls.MenuItem { icon.name: "view-history"; text: qsTr("History"); onTriggered: tile.historyRequested() }
+        Controls.MenuSeparator {}
+        Controls.MenuItem {
+            icon.name: "view-split-left-right"
+            text: qsTr("Wide"); checkable: true; checked: App.live.isWide(tile.camera, App.live.revision)
+            onTriggered: App.live.setWide(tile.camera, checked)
+        }
         Controls.MenuSeparator {}
         Controls.MenuItem {
             text: qsTr("Detect"); checkable: true; checked: App.client.cameraFeature(App.client.cameraState, tile.camera, "detect")

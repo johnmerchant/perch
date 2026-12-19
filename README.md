@@ -19,10 +19,17 @@ The screenshots show test patterns from Perch's mock Frigate
 
 ## What it does
 
-- **Live**: every camera in a grid (snapshots or live video), and a camera
-  view with low-latency live video from go2rtc, the camera's switches
-  (detection, recording, snapshots, audio, alerts, detections), PTZ controls
-  where the camera has them, and its recent activity.
+- **Live**: every camera in a grid (snapshots or live video), or one of
+  Frigate's camera groups; each tile shows whether the camera is streaming
+  and its latest activity ("Person · 2 min ago"), kept current from
+  Frigate's event socket. Drag tiles to arrange each group, make a
+  panoramic camera wide (two columns), and pick the number of columns.
+  A camera view with low-latency live video from go2rtc, digital zoom and
+  pan (Ctrl and the wheel or a pinch, up to 8×; +, − and 0 on the
+  keyboard), brightness, contrast and saturation kept per camera, the
+  camera's switches (detection, recording, snapshots, audio, alerts,
+  detections), PTZ controls where the camera has them, and its recent
+  activity. Open any camera in a window of its own, as many as you like.
 - **Review**: alerts and detections by day, filtered by camera, with
   unreviewed counts; play an item, mark it reviewed (or not), save its clip,
   export it, or delete it.
@@ -154,6 +161,9 @@ isn't first on `PATH`.
   recordings and go2rtc's live MSE video to Qt Multimedia.
 - `src/client_object.rs`: the `FrigateClient` QML element, which runs all of
   the above off the Qt thread.
+- `src/live.rs` and `src/live_object.rs`: the Live grid (camera groups,
+  the user's arrangement, each camera's latest activity and status) and a
+  camera view's zoom, pan and picture adjustments.
 - `src/instance.rs`: one instance per user; launching again raises it. The
   same socket answers the tray applet, for this user only.
 - `src/tray.rs`: what the applet shows (`perch --tray-status`) and its
@@ -195,13 +205,15 @@ For screenshots and headless checks (for example under
 
 - `PERCH_PAGE` opens a page once connected: a section (`review[:detection]`,
   `explore`, `history`, `exports`, `system[:cameras|storage|logs]`,
-  `settings`, `about`), `camera[:name]`, `history[:name]`,
+  `settings`, `about`), `camera[:name]`, `zoom[:steps]` (the first camera,
+  zoomed in), `popout[:name]` (a camera's own window), `group:<name>` (a
+  camera group in Live), `history[:name]`,
   `timeline[:small|medium|large]` (History an hour wide, previewing a
   frame), `playback`,
   `event`, `popup` (the tray popup), `datepicker`, `export`, `fullscreen`,
   `livevideo`, `signout`, `servers` (the server menu), `addserver`, or
   `notify` (sends the latest alert as a notification). `livevideo`,
-  `signout` and `timeline` change saved settings, so run
+  `signout`, `group` and `timeline` change saved settings, so run
   them with a scratch `XDG_CONFIG_HOME`.
 - `PERCH_INSTANCE` names a separate copy, so a test can run beside the
   user's own Perch (one copy runs per user otherwise).

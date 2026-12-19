@@ -6,6 +6,8 @@ mod frigate;
 mod fuzz;
 mod grid_object;
 mod instance;
+mod live;
+mod live_object;
 mod model;
 mod native;
 mod proxy;

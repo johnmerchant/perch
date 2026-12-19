@@ -21,7 +21,7 @@ pages=("$@")
 [ ${#pages[@]} -gt 0 ] || pages=(live review review:detection camera history history:all
     timeline timeline:small playback event explore exports system system:storage system:logs ask askabout
     share summary settings datepicker export notify collapsed:live
-    servers addserver)
+    servers addserver zoom popout group:outside)
 shots=${SHOTS:-target/page-check}
 port=${PORT:-5055}
 delay=${DELAY_MS:-8000}
