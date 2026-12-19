@@ -264,3 +264,15 @@ jobs:
             --title "Perch ${GITHUB_REF_NAME#v}" \
             --generate-notes \
             --verify-tag
+
+  repos:
+    name: Package repositories
+    needs: release
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    uses: ./.github/workflows/repos.yml  # zizmor: ignore[self-repository] (actionlint does not know $/ yet)
+    secrets:
+      PERCH_SIGNING_KEY: ${{ secrets.PERCH_SIGNING_KEY }}
+      PERCH_SIGNING_PASSPHRASE: ${{ secrets.PERCH_SIGNING_PASSPHRASE }}
