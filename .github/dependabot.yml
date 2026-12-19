@@ -6,7 +6,7 @@
 version: 2
 updates:
   - package-ecosystem: cargo
-    directory: /
+    directories: [/, /tools/mock-frigate]
     schedule:
       interval: weekly
     groups:

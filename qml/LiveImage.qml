@@ -15,7 +15,7 @@ Item {
     property int _tick: 0
     property bool _aFront: true
 
-    function _url() {
+    function _url(): url {
         return App.client.image("/api/" + camera + "/latest.webp?h=" + frameHeight + "&t=" + _tick)
     }
 

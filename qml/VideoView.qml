@@ -32,12 +32,12 @@ Rectangle {
     property string _error: ""
     property bool _unplayable: false // needs a codec this system lacks
 
-    function reload() {
+    function reload(): void {
         _index = 0
         _error = ""
         _open()
     }
-    function _open() {
+    function _open(): void {
         media.stop()
         // Through "" so that the same URL opens again (a live retry).
         media.source = ""
@@ -45,8 +45,8 @@ Rectangle {
         if (media.source.toString() !== "" && autoPlay)
             media.play()
     }
-    function seekTo(seconds) { media.position = Math.max(0, seconds * 1000) }
-    function seekBy(seconds) { media.position = Math.max(0, Math.min(media.duration, media.position + seconds * 1000)) }
+    function seekTo(seconds: real): void { media.position = Math.max(0, seconds * 1000) }
+    function seekBy(seconds: real): void { media.position = Math.max(0, Math.min(media.duration, media.position + seconds * 1000)) }
 
     onSourcesChanged: reload()
     Component.onDestruction: media.stop()

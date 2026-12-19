@@ -33,7 +33,10 @@ pub const COMMANDS: &[&str] = &[
 ];
 
 fn address() -> std::io::Result<SocketAddr> {
-    SocketAddr::from_abstract_name(format!("dev.johnmerchant.Perch-{}", uid()))
+    // PERCH_INSTANCE (a test hook) names a separate copy, so a test can run
+    // beside the user's own Perch.
+    let instance = std::env::var("PERCH_INSTANCE").unwrap_or_default();
+    SocketAddr::from_abstract_name(format!("dev.johnmerchant.Perch-{}{instance}", uid()))
 }
 
 fn uid() -> u32 {

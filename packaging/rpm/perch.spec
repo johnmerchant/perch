@@ -6,7 +6,7 @@
 %global debug_package %{nil}
 
 Name:           perch
-Version:        %{!?perch_version:0.1.7}%{?perch_version}
+Version:        %{!?perch_version:0.1.8}%{?perch_version}
 Release:        1%{?dist}
 Summary:        Desktop client for the Frigate NVR
 License:        GPL-3.0-or-later
@@ -101,6 +101,10 @@ appstreamcli validate --no-net %{buildroot}%{_datadir}/metainfo/dev.johnmerchant
 %{_datadir}/icons/hicolor/*/apps/dev.johnmerchant.Perch*
 
 %changelog
+* Sun Dec 20 2026 John Merchant <john@johnmerchant.dev> - 0.1.8-1
+- History's grid keeps its cameras together in Rust
+- Every page tested against a mock Frigate; screenshots in the metadata
+
 * Sun Dec 20 2026 John Merchant <john@johnmerchant.dev> - 0.1.7-1
 - Main live stream really is the first in the camera's config
 - A "%" before a non-ASCII character in a URL no longer crashes Perch

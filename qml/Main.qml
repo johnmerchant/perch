@@ -47,39 +47,39 @@ Kirigami.ApplicationWindow {
         settings: "SettingsPage.qml", about: "AboutPage.qml"
     })
 
-    function go(name, props) {
+    function go(name: string, props: var): void {
         if (!App.connected)
             return
         section = name
         pageStack.clear()
         pageStack.push(Qt.resolvedUrl(sections[name]), props || {})
     }
-    function showConnect() {
+    function showConnect(): void {
         section = ""
         pageStack.clear()
         pageStack.push(Qt.resolvedUrl("ConnectPage.qml"))
     }
-    function openCamera(camera) {
+    function openCamera(camera: string): void {
         if (section !== "live") go("live")
         pageStack.push(Qt.resolvedUrl("CameraPage.qml"), { camera: camera })
         showMain()
     }
-    function openHistory(camera, time) {
+    function openHistory(camera: string, time: real): void {
         go("history", { camera: camera, initialTime: time || 0 })
         showMain()
     }
-    function openReview(item) {
+    function openReview(item: var): void {
         if (section !== "review") go("review", { severity: item.severity })
         pageStack.push(Qt.resolvedUrl("PlaybackPage.qml"), { review: item })
         showMain()
     }
     /// Ask Frigate's AI about a tracked object.
-    function askAbout(eventId) {
+    function askAbout(eventId: string): void {
         App.chat.attachment = eventId
         go("ask")
     }
-    function openReviewList(camera) { go("review", { camera: camera }) }
-    function openEvent(ev) {
+    function openReviewList(camera: string): void { go("review", { camera: camera }) }
+    function openEvent(ev: var): void {
         pageStack.push(Qt.resolvedUrl("EventPage.qml"), { event: ev })
     }
     function openEventId(id: string): void { eventFetch.sendTo("GET", "/api/events/" + id, undefined) }
@@ -121,7 +121,7 @@ Kirigami.ApplicationWindow {
     // "askabout" attaches the latest tracked object, "summary" summarises the
     // last day, "share" opens the Share menu for the latest snapshot and
     // "collapsed:<section>" collapses the sidebar.
-    function _testPage() {
+    function _testPage(): void {
         const page = Array.from(App.client.testPage())
         if (page.length === 0) return
         const kind = page[0], arg = page[1]
@@ -145,25 +145,25 @@ Kirigami.ApplicationWindow {
         else go(kind)
     }
 
-    function exportRange(camera, start, end) {
+    function exportRange(camera: string, start: real, end: real): void {
         exportDialog.camera = camera
         exportDialog.start = start
         exportDialog.end = end
         exportDialog.open()
     }
-    function fullscreen(sources, live, startTime, position) {
+    function fullscreen(sources: var, live: bool, startTime: real, position: real): void {
         // Parented to the window, or the garbage collector may take it.
         const view = fullscreenComponent.createObject(root, { sources: sources, live: live, startTime: startTime, position: position }) as FullscreenVideo
         view.show()
     }
 
     // Share a file from Frigate through KDE's Share menu (Purpose).
-    function share(path, name, mimeType) { shareDialog.share(path, name, mimeType) }
+    function share(path: string, name: string, mimeType: string): void { shareDialog.share(path, name, mimeType) }
     ShareDialog { id: shareDialog }
 
     // Save a file from Frigate where the user chooses.
     property string _savePath: ""
-    function saveFile(path, suggestedName) {
+    function saveFile(path: string, suggestedName: string): void {
         _savePath = path
         saveDialog.selectedFile = saveDialog.currentFolder + "/" + suggestedName
         saveDialog.open()
@@ -191,7 +191,7 @@ Kirigami.ApplicationWindow {
 
     // ---- Window -------------------------------------------------------------
 
-    function showMain() {
+    function showMain(): void {
         if (!visible) show()
         if (visibility === Window.Minimized) showNormal()
         raise()
@@ -235,7 +235,7 @@ Kirigami.ApplicationWindow {
 
     Connections {
         target: App.client
-        function onConnectedChanged() {
+        function onConnectedChanged(): void {
             if (App.client.connected) {
                 if (root.section === "") root.go("live")
                 root._testPage()
@@ -438,7 +438,7 @@ Kirigami.ApplicationWindow {
         Component.onCompleted: { for (const m of root.menus) addMenu(m.createObject(hamburger)) }
     }
 
-    function pauseFor(minutes) {
+    function pauseFor(minutes: int): void {
         now = Date.now()
         pausedUntil = minutes > 0 ? now + minutes * 60000 : Infinity
     }
@@ -582,15 +582,15 @@ Kirigami.ApplicationWindow {
     })
     /// What Perch has notified, newest first, for the applet.
     property var trayNotifications: []
-    function rememberNotification(entry) {
+    function rememberNotification(entry: var): void {
         trayNotifications = [Object.assign({ at: Date.now() }, entry)].concat(trayNotifications).slice(0, 20)
     }
     onTrayStateChanged: App.client.setTrayState(trayState)
 
     Connections {
         target: App.client
-        function onTrayPolled() { root.appletSeen = root.now = Date.now() }
-        function onTrayCommand(name, arg) {
+        function onTrayPolled(): void { root.appletSeen = root.now = Date.now() }
+        function onTrayCommand(name: string, arg: string): void {
             if (name === "open") root.showMain()
             else if (name === "section") { if (root.sections[arg]) { root.go(arg); root.showMain() } }
             else if (name === "camera") { if (App.cameras.indexOf(arg) >= 0) root.openCamera(arg) }
@@ -623,7 +623,7 @@ Kirigami.ApplicationWindow {
     // AI summary can replace their text when it is written, a few seconds
     // after the alert.
     property var _shown: ({})
-    function summarizeNotification(item) {
+    function summarizeNotification(item: var): void {
         const meta = item.data && item.data.metadata
         const n = _shown[item.id]
         if (!meta || !meta.title || !n)
@@ -717,7 +717,7 @@ Kirigami.ApplicationWindow {
     }
     Connections {
         target: App.client
-        function onOnlineChanged() {
+        function onOnlineChanged(): void {
             if (App.client.online && root._lostNotified) {
                 root._lostNotified = false
                 const note = connectionNotification.createObject(root, {
