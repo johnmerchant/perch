@@ -259,7 +259,14 @@ Kirigami.ScrollablePage {
             height: grid.cellHeight
             padding: Kirigami.Units.smallSpacing
             onClicked: App.window.openEvent(ev)
-            onPressAndHold: menuArea.tapped(null, null)
+            onPressAndHold: {
+                page.menuId = tile.ev.id
+                page.menuCamera = tile.ev.camera
+                page.menuTime = tile.ev.start_time
+                page.menuKept = !!tile.ev.retain_indefinitely
+                page.menuIndex = tile.index
+                tileMenu.popup()
+            }
             Controls.ToolTip.text: App.client.labelName(ev.label) + (name ? " · " + name : "") + (plate ? " · " + plate : "")
                 + " · " + App.client.cameraName(ev.camera) + "\n" + App.dateTime(ev.start_time)
             Controls.ToolTip.visible: hovered

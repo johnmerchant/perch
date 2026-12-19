@@ -3,10 +3,11 @@
 //! show test patterns. Nothing here is anyone's real data.
 //!
 //!   cargo run --manifest-path tools/mock-frigate/Cargo.toml -- [--port 5055] [--media DIR]
-//!       [--require-header 'Name: value']
+//!       [--require-header 'Name: value'] [--viewer]
 //!
 //! `--require-header` refuses (403) any request without that header, as a
-//! proxy in front of Frigate that wants an access token would.
+//! proxy in front of Frigate that wants an access token would. `--viewer`
+//! answers as Frigate does an account that is not an admin.
 //!
 //! The media (colour-bar video, HLS recordings, snapshots) is made with
 //! ffmpeg into DIR on first run (`tools/mock-frigate-media.sh`). Times are
@@ -111,6 +112,8 @@ struct State {
     /// The face library: a folder of images per person, and "train" for
     /// faces not yet named, as Frigate keeps it.
     faces: BTreeMap<String, Vec<String>>,
+    /// Answer as Frigate does an account that is not an admin (--viewer).
+    viewer: bool,
     media: PathBuf,
 }
 
@@ -118,7 +121,7 @@ struct State {
 const PEOPLE: &[&str] = &["Alex", "Sam"];
 const PLATES: &[&str] = &["ABC123", "XYZ789"];
 
-fn build(started: f64, media: PathBuf) -> State {
+fn build(started: f64, media: PathBuf, viewer: bool) -> State {
     let mut rng = Rng(0x00C0_10FB_A125);
     let mut reviews = Vec::new();
     let mut events = Vec::new();
@@ -258,6 +261,7 @@ fn build(started: f64, media: PathBuf) -> State {
         searches: BTreeMap::new(),
         serial: 0,
         faces,
+        viewer,
         media,
     }
 }
@@ -678,7 +682,16 @@ fn handle(state: &Mutex<State>, method: &str, url: &str, body: &str, range: Opti
                 .collect();
             json_reply(&json!(plates))
         }
-        ("GET", ["api", "profile"]) => json_reply(&json!({"username": "admin", "role": "admin", "allowed_cameras": []})),
+        ("GET", ["api", "profile"]) => {
+            let role = if s.viewer { "viewer" } else { "admin" };
+            json_reply(&json!({"username": role, "role": role, "allowed_cameras": []}))
+        }
+        // The face library is for admins only.
+        (_, ["api", "faces", ..]) if s.viewer => reply(
+            403,
+            "application/json",
+            br#"{"success": false, "message": "Access denied"}"#.to_vec(),
+        ),
         ("GET", ["api", "faces"]) => json_reply(&json!(s.faces)),
         (_, ["api", "faces", ..]) => faces(&mut s, method, &parts[2..], body),
         ("GET", ["api", "exports"]) => {
@@ -1102,6 +1115,7 @@ fn main() {
     let mut args = std::env::args().skip(1);
     let mut port = 5055u16;
     let mut required: Option<(String, String)> = None;
+    let mut viewer = false;
     let mut media = PathBuf::from(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../target/mock-frigate"
@@ -1115,9 +1129,10 @@ fn main() {
                 let (n, v) = h.split_once(':').expect("--require-header 'Name: value'");
                 required = Some((n.trim().to_owned(), v.trim().to_owned()));
             }
+            "--viewer" => viewer = true,
             _ => {
                 eprintln!(
-                    "usage: mock_frigate [--port N] [--media DIR] [--require-header 'Name: value']"
+                    "usage: mock_frigate [--port N] [--media DIR] [--require-header 'Name: value'] [--viewer]"
                 );
                 std::process::exit(2);
             }
@@ -1131,7 +1146,7 @@ fn main() {
             .expect("run ffmpeg");
         assert!(status.success(), "making the mock's media failed");
     }
-    let state = Arc::new(Mutex::new(build(now(), media.clone())));
+    let state = Arc::new(Mutex::new(build(now(), media.clone(), viewer)));
     let server = tiny_http::Server::http(("127.0.0.1", port)).expect("listen");
     eprintln!("mock Frigate on http://127.0.0.1:{port}");
     for mut request in server.incoming_requests() {

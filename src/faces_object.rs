@@ -287,6 +287,13 @@ pub fn at_least(version: &str, major: u64, minor: u64) -> bool {
     }
 }
 
+/// A name as Frigate takes it: trimmed, and not empty or a path.
+pub fn clean_name(name: &str) -> Option<String> {
+    let name = name.trim();
+    (!name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\']))
+        .then(|| name.to_owned())
+}
+
 /// What to say when a change failed.
 pub fn failure(status: i32, text: &str) -> String {
     match status {
@@ -508,14 +515,27 @@ impl qobject::FaceLibrary {
         });
     }
 
+    /// Say a change was refused before it was sent.
+    fn refuse(mut self: Pin<&mut Self>, message: &str) {
+        self.as_mut().set_succeeded(false);
+        self.as_mut().set_message(QString::from(message));
+        self.as_mut().done();
+    }
+
     pub fn assign(self: Pin<&mut Self>, file: &QString, name: &QString) {
-        let path = format!("/api/faces/train/{}/classify", encode(&name.to_string()));
+        let Some(name) = clean_name(&name.to_string()) else {
+            return self.refuse("Give the person a name.");
+        };
+        let path = format!("/api/faces/train/{}/classify", encode(&name));
         let body = json!({"training_file": file.to_string()});
         self.change("Face named.", move || http_json("POST", &path, &body));
     }
 
     pub fn create(self: Pin<&mut Self>, name: &QString) {
-        let path = format!("/api/faces/{}/create", encode(name.to_string().trim()));
+        let Some(name) = clean_name(&name.to_string()) else {
+            return self.refuse("Give the person a name.");
+        };
+        let path = format!("/api/faces/{}/create", encode(&name));
         self.change("Person added.", move || http("POST", &path, None));
     }
 
@@ -540,14 +560,20 @@ impl qobject::FaceLibrary {
     }
 
     pub fn rename(self: Pin<&mut Self>, name: &QString, new_name: &QString) {
+        let Some(new_name) = clean_name(&new_name.to_string()) else {
+            return self.refuse("Give the person a name.");
+        };
         let path = format!("/api/faces/{}/rename", encode(&name.to_string()));
-        let body = json!({"new_name": new_name.to_string().trim()});
+        let body = json!({ "new_name": new_name });
         self.change("Renamed.", move || http_json("PUT", &path, &body));
     }
 
     pub fn move_image(self: Pin<&mut Self>, name: &QString, file: &QString, new_name: &QString) {
+        let Some(new_name) = clean_name(&new_name.to_string()) else {
+            return self.refuse("Give the person a name.");
+        };
         let path = format!("/api/faces/{}/reclassify", encode(&name.to_string()));
-        let body = json!({"id": file.to_string(), "new_name": new_name.to_string()});
+        let body = json!({"id": file.to_string(), "new_name": new_name});
         self.change("Image moved.", move || http_json("POST", &path, &body));
     }
 }
@@ -637,6 +663,15 @@ mod tests {
         );
         assert_eq!(failure(500, ""), "Frigate answered HTTP 500.");
         assert_eq!(failure(0, "Not connected."), "Not connected.");
+    }
+
+    #[test]
+    fn names_are_cleaned() {
+        assert_eq!(clean_name("  Anne Marie "), Some("Anne Marie".into()));
+        assert_eq!(clean_name("   "), None);
+        assert_eq!(clean_name(""), None);
+        assert_eq!(clean_name(".."), None);
+        assert_eq!(clean_name("a/b"), None);
     }
 
     #[test]
