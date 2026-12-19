@@ -68,12 +68,12 @@ Kirigami.ScrollablePage {
 
     readonly property var service: stats && stats.service ? stats.service : ({})
 
-    function uptime(s) {
+    function uptime(s: real): string {
         if (!s) return "—"
         const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60)
         return d > 0 ? qsTr("%1 d %2 h").arg(d).arg(h) : qsTr("%1 h %2 min").arg(h).arg(m)
     }
-    function usageFor(pid) {
+    function usageFor(pid: int): string {
         const u = stats && stats.cpu_usages && pid ? stats.cpu_usages[String(pid)] : null
         return u ? qsTr("CPU %1% · memory %2%").arg(u.cpu).arg(u.mem) : ""
     }

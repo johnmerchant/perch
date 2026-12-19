@@ -3,7 +3,7 @@
 # For the AUR. The release workflow publishes this file, with pkgver and the
 # source checksum filled in, and its .SRCINFO as release assets.
 pkgname=perch
-pkgver=0.1.7
+pkgver=0.1.8
 pkgrel=1
 pkgdesc="Desktop client for the Frigate NVR"
 arch=(x86_64 aarch64)

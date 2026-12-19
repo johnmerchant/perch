@@ -35,6 +35,32 @@
   <url type="homepage">https://github.com/johnmerchant/perch</url>
   <url type="bugtracker">https://github.com/johnmerchant/perch/issues</url>
   <url type="vcs-browser">https://github.com/johnmerchant/perch</url>
+  <screenshots>
+    <screenshot type="default">
+      <caption>The live grid, with every camera playing</caption>
+      <image type="source" width="1152" height="720">https://raw.githubusercontent.com/johnmerchant/perch/main/docs/screenshots/live.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Review: alerts and detections, with generative AI summaries</caption>
+      <image type="source" width="1152" height="720">https://raw.githubusercontent.com/johnmerchant/perch/main/docs/screenshots/review.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>A camera, with its switches and pan, tilt and zoom</caption>
+      <image type="source" width="1152" height="720">https://raw.githubusercontent.com/johnmerchant/perch/main/docs/screenshots/camera.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>History: every camera on one timeline</caption>
+      <image type="source" width="1152" height="720">https://raw.githubusercontent.com/johnmerchant/perch/main/docs/screenshots/history.png</image>
+    </screenshot>
+    <screenshot>
+      <caption>Ask: questions answered by Frigate's AI</caption>
+      <image type="source" width="1152" height="720">https://raw.githubusercontent.com/johnmerchant/perch/main/docs/screenshots/ask.png</image>
+    </screenshot>
+  </screenshots>
+  <branding>
+    <color type="primary" scheme_preference="light">#a8d8fb</color>
+    <color type="primary" scheme_preference="dark">#0b4f80</color>
+  </branding>
   <categories>
     <category>AudioVideo</category>
     <category>Video</category>
@@ -55,6 +81,14 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.1.8" date="2026-12-20">
+      <description>
+        <ul>
+          <li>Screenshots in software centres.</li>
+          <li>History's grid of cameras plays, pauses and moves on together more reliably.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.7" date="2026-12-20">
       <description>
         <ul>

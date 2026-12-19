@@ -9,7 +9,7 @@ FormCard.FormCardPage {
     id: page
     title: qsTr("Connect")
 
-    function submit() {
+    function submit(): void {
         App.client.serverUrl = address.text.trim()
         App.client.username = user.text.trim()
         if (password.text !== "")
@@ -89,7 +89,7 @@ FormCard.FormCardPage {
 
     Connections {
         target: App.client
-        function onNeedsLoginChanged() {
+        function onNeedsLoginChanged(): void {
             if (App.client.needsLogin)
                 (user.text === "" ? user : password).forceActiveFocus()
         }

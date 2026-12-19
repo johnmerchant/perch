@@ -36,6 +36,8 @@ jobs:
           persist-credentials: false
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
       - run: nix shell nixpkgs#cargo-deny --command cargo deny check licenses bans sources
+      - name: The mock Frigate (tools/mock-frigate)
+        run: nix shell nixpkgs#cargo-deny --command cargo deny --manifest-path tools/mock-frigate/Cargo.toml check licenses bans sources
 
   codeql:
     name: CodeQL (${{ matrix.language }})
