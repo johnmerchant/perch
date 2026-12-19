@@ -124,6 +124,8 @@ Kirigami.ScrollablePage {
                     id: area
                     anchors.fill: parent
                     cursorShape: Qt.CrossCursor
+                    // A drag draws; it does not scroll the page.
+                    preventStealing: true
                     onPressed: search.beginRegion(area.mouseX / area.width, area.mouseY / area.height)
                     onPositionChanged: search.dragRegion(area.mouseX / area.width, area.mouseY / area.height)
                 }
@@ -253,7 +255,8 @@ Kirigami.ScrollablePage {
                     required property string thumb
                     width: found.cardWidth
                     padding: Kirigami.Units.smallSpacing
-                    onClicked: App.window.openHistory(page.camera, moment.time - 3)
+                    // On top of this page, so the moments stay to come back to.
+                    onClicked: App.window.pageStack.push(Qt.resolvedUrl("HistoryPage.qml"), { camera: page.camera, initialTime: moment.time })
                     Controls.ToolTip.text: qsTr("Play from here")
                     Controls.ToolTip.visible: hovered
                     contentItem: ColumnLayout {

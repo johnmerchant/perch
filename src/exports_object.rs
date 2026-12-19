@@ -266,6 +266,9 @@ impl qobject::ExportLibrary {
         self.as_mut()
             .set_choices(to_variant(&Value::Array(choices)));
         self.as_mut().set_filter_index(i32_of(index));
+        // A new model resets the combo box's index: set it again even when
+        // it is the same.
+        self.as_mut().filter_index_changed();
         self.as_mut().set_case_name(QString::from(name.as_str()));
         self.as_mut().set_any_in_progress(busy);
     }
