@@ -81,6 +81,14 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.1.8" date="2026-12-20">
+      <description>
+        <ul>
+          <li>Screenshots in software centres.</li>
+          <li>History's grid of cameras plays, pauses and moves on together more reliably.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.7" date="2026-12-20">
       <description>
         <ul>
