@@ -49,6 +49,7 @@ parts:
       export PATH="$CARGO_HOME/bin:$PATH"
       # Qt from the KDE neon SDK snap the extension mounts.
       export QMAKE="$(command -v qmake6 || command -v qmake)"
+      "$QMAKE" -query || { ldd "$QMAKE" | grep "not found"; ls /snap/kde-qt6-core24-sdk/current/usr/bin | head -30; }
       cargo build --release --locked
       sh packaging/install.sh "$CRAFT_PART_INSTALL" /usr target/release/perch
       # The desktop file's icon, as snapd wants it: a path inside the snap.
