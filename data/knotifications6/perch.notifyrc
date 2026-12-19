@@ -18,3 +18,8 @@ Action=Popup
 Name=Connection
 Comment=The connection to Frigate was lost or restored
 Action=Popup
+
+[Event/health]
+Name=Server Health
+Comment=A camera went offline or came back, or storage for recordings ran low
+Action=Popup

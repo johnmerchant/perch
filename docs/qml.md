@@ -121,6 +121,10 @@ functions (33 untyped), 32 arrow functions, 52 `property var`s, 5 loops and
   or a search) they make.
 - `FaceLibrary`: Frigate's face library for the People page: the people,
   when each was last seen, the faces not yet named, and the changes.
+- `FrigateHealth` (`App.window.health`): the server's health, read while
+  Perch runs: the System page's figures, rows and charts (as `data:` SVG
+  images for an `Image`, so no drawing code in QML), and health
+  notifications.
 
 A second pass typed every function that was left (32 of them) and moved
 the History grid's three loops over its tiles into `GridPlayback`.

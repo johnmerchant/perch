@@ -67,6 +67,27 @@ FormCard.FormCardPage {
             onToggled: App.settings.notifyConnection = checked
         }
         FormCard.FormDelegateSeparator {}
+        FormCard.FormSwitchDelegate {
+            text: qsTr("Camera offline")
+            description: qsTr("When a camera sends Frigate no frames for a minute, and when it is back")
+            checked: App.settings.notifyCameraOffline
+            onToggled: App.settings.notifyCameraOffline = checked
+        }
+        FormCard.FormDelegateSeparator {}
+        FormCard.FormSwitchDelegate {
+            text: qsTr("Low storage")
+            description: qsTr("When the space left for recordings falls below a limit")
+            checked: App.settings.notifyLowStorage
+            onToggled: App.settings.notifyLowStorage = checked
+        }
+        FormCard.FormSpinBoxDelegate {
+            visible: App.settings.notifyLowStorage
+            label: qsTr("Notify below (GB free)")
+            from: 1; to: 100000
+            value: App.settings.lowStorageGb
+            onValueChanged: App.settings.lowStorageGb = value
+        }
+        FormCard.FormDelegateSeparator {}
         FormCard.FormButtonDelegate {
             icon.name: "preferences-desktop-notification"
             text: qsTr("Sounds and Popups…")

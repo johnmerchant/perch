@@ -80,8 +80,14 @@ The screenshots show test patterns from Perch's mock Frigate
 - **Share**: send a clip, snapshot or export through KDE's Share menu
   (KDE Connect, email, Bluetooth, Nextcloud, Imgur, the clipboard and the
   rest) when KDE's Purpose framework is installed.
-- **System**: version and updates, detectors, GPUs, per-camera rates,
-  storage, service logs, and restarting Frigate.
+- **System**: an overview of the server at a glance (CPU and memory,
+  detector inference speed, GPU use and temperature, free space, how many
+  cameras are online) with charts of the last hours, which Perch records
+  while it runs; each camera's health (online or offline, camera,
+  detection and skipped frame rates, process CPU); recordings by camera;
+  disks; version and updates, service logs, and restarting Frigate.
+  Optional notifications when a camera has been offline for a minute (and
+  when it is back) and when space for recordings runs low.
 - **Tray and notifications**: on Plasma, a system tray applet with a
   symbolic icon that marks waiting alerts, and a popup of every camera's
   latest picture and the day's alerts (open one, or mark it reviewed).
@@ -186,6 +192,9 @@ isn't first on `PATH`.
   camera view's zoom, pan and picture adjustments.
 - `src/instance.rs`: one instance per user; launching again raises it. The
   same socket answers the tray applet, for this user only.
+- `src/health.rs`, `src/health_object.rs`: the server's health (load,
+  cameras online, storage), its history for the System page's charts, and
+  when to notify about it.
 - `src/tray.rs`: what the applet shows (`perch --tray-status`) and its
   actions (`perch --tray <command>`).
 - `cpp/`: the application setup. It stays C++ because cxx-qt-lib has no

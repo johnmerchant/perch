@@ -49,6 +49,7 @@ fn main() {
             "src/motion_object.rs",
             "src/explore_object.rs",
             "src/faces_object.rs",
+            "src/health_object.rs",
             "src/native.rs",
         ])
         .cpp_files(["cpp/app.cpp"])
