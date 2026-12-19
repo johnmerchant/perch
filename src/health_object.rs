@@ -250,6 +250,11 @@ impl qobject::FrigateHealth {
     fn cameras_changed_by_user(mut self: Pin<&mut Self>) {
         let state = from_variant(&self.rust().camera_state);
         let known = Cameras::new(&self.rust().config, &state);
+        // The state changes with every motion and object count; only names
+        // and cameras turned on or off matter here.
+        if known == self.rust().known {
+            return;
+        }
         self.as_mut().rust_mut().known = known;
         self.publish();
     }

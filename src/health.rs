@@ -177,7 +177,7 @@ pub fn recordings_space(stats: &Value) -> Option<(f64, f64)> {
 
 /// What Perch knows of the cameras besides stats: their names, and which
 /// are turned off. From `/api/config` and the event socket's state.
-#[derive(Default, Debug, Clone)]
+#[derive(Default, Debug, Clone, PartialEq)]
 pub struct Cameras {
     names: BTreeMap<String, String>,
     off: BTreeSet<String>,

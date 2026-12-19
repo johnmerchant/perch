@@ -140,7 +140,9 @@ Kirigami.ScrollablePage {
                     title: qsTr("Storage")
                     iconName: "drive-harddisk"
                     value: page.o.free >= 0 ? qsTr("%1 free").arg(App.bytes(page.o.free)) : "—"
-                    detail: page.o.total >= 0 ? qsTr("Recordings disk of %1").arg(App.bytes(page.o.total)) : ""
+                    id: storageCard
+                    detail: storageCard.warning ? qsTr("Below your limit of %1 GB").arg(App.settings.lowStorageGb)
+                        : page.o.total >= 0 ? qsTr("Recordings disk of %1").arg(App.bytes(page.o.total)) : ""
                     warning: App.settings.notifyLowStorage && page.o.free >= 0 && page.o.free < App.settings.lowStorageGb * 1024
                     fraction: page.o.total >= 0 ? page.o.usedFraction : -1
                     showClickFeedback: true
