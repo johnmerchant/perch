@@ -1,0 +1,76 @@
+# Perch's package repositories (APT, dnf/zypper, pacman, Flatpak), built from
+# the newest releases and published on GitHub Pages. Runs after each release
+# (from ci.yml), or by hand to rebuild them.
+name: Package repositories
+
+on:
+  workflow_dispatch:
+  workflow_call:
+    secrets:
+      PERCH_SIGNING_KEY:
+        required: true
+      PERCH_SIGNING_PASSPHRASE:
+        required: false
+
+permissions: {}
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build the repositories
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - name: Download the newest releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The last five releases; the Flatpak repository has the newest only.
+          mkdir releases
+          for tag in $(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases \
+                         --limit 5 --json tagName --jq '.[].tagName'); do
+            gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir "releases/$tag" \
+              --pattern '*.deb' --pattern '*.x86_64.rpm' --pattern '*.pkg.tar.zst' \
+              --pattern '*.pkg.tar.zst.sig' --pattern '*.flatpak' \
+              --pattern SHA256SUMS --pattern SHA256SUMS.asc --pattern perch-release-key.asc
+            (cd "releases/$tag" && sha256sum --check --ignore-missing SHA256SUMS)
+            echo "releases/$tag" >> order
+          done
+      - name: Build and sign
+        env:
+          PERCH_SIGNING_KEY: ${{ secrets.PERCH_SIGNING_KEY }}
+          PERCH_SIGNING_PASSPHRASE: ${{ secrets.PERCH_SIGNING_PASSPHRASE }}
+          OWNER: ${{ github.repository_owner }}
+          REPO: ${{ github.event.repository.name }}
+        run: |
+          mapfile -t dirs < order
+          nix shell --inputs-from . nixpkgs#apt nixpkgs#createrepo_c nixpkgs#pacman \
+            nixpkgs#flatpak nixpkgs#ostree nixpkgs#gnupg --command \
+            packaging/repos.sh site "https://${OWNER,,}.github.io/$REPO" "${dirs[@]}"
+          rm -rf site/flatpak/repo/.lock site/flatpak/repo/tmp
+          du -sh site
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: site
+
+  deploy:
+    name: Publish on GitHub Pages
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

@@ -336,6 +336,35 @@ Each package also gets a provenance attestation on GitHub; see
 If a build fails, fix it, delete the tag (`git push --delete origin v0.2.0`),
 and tag again.
 
+## Package repositories
+
+After the release, the `repos` job (`.github/workflows/repos.yml`) rebuilds
+Perch's package repositories and publishes them on GitHub Pages, at
+<https://johnmerchant.github.io/perch/>. [`packaging/repos.sh`](../packaging/repos.sh)
+builds them from the last five releases' packages:
+
+- `apt/`: a suite per distribution (`debian13`, `ubuntu26.04`, ...), with a
+  signed `InRelease`.
+- `rpm/<os>/`: a dnf or zypper repository per distribution, with signed
+  `repomd.xml`, and `rpm/perch-<os>.repo` to add it. The RPMs keep their own
+  signatures.
+- `arch/x86_64/`: the pacman repository `perch`, database signed.
+- `flatpak/`: an OSTree repository with the newest release only, signed,
+  with `perch.flatpakrepo` and `dev.johnmerchant.Perch.flatpakref`. Its
+  runtime comes from Flathub.
+- `index.html`, which says how to add each.
+
+Everything is signed with the release key. To rebuild them without a
+release, run the workflow by hand (`gh workflow run repos.yml`). To try the
+script locally, sign with a throwaway key:
+
+```sh
+PERCH_SIGNING_KEY="$(cat test-key.asc)" PERCH_SIGNING_PASSPHRASE=... \
+  nix shell nixpkgs#apt nixpkgs#createrepo_c nixpkgs#pacman nixpkgs#flatpak \
+    nixpkgs#ostree nixpkgs#gnupg --command \
+  packaging/repos.sh site http://127.0.0.1:8099 release-dir/
+```
+
 ## Submitting to Flathub and the AUR
 
 **Flathub** ([requirements](https://docs.flathub.org/docs/for-app-authors/requirements)):

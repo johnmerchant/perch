@@ -84,6 +84,13 @@ file is signed with the release key `perch-release-key.asc`, fingerprint
 and carries GitHub build provenance (`gh attestation verify FILE --repo
 johnmerchant/perch`). See [docs/packaging.md](docs/packaging.md#signing).
 
+To get updates with the rest of the system, add Perch's package
+repository instead: [johnmerchant.github.io/perch](https://johnmerchant.github.io/perch/)
+says how for each (APT, dnf, zypper, pacman, and a Flatpak remote:
+`flatpak install https://johnmerchant.github.io/perch/flatpak/dev.johnmerchant.Perch.flatpakref`).
+They are rebuilt from the newest releases after each one, signed with the
+same key, by `packaging/repos.sh`.
+
 ## Building
 
 The Nix flake provides everything:
