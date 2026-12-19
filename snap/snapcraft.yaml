@@ -39,6 +39,13 @@ parts:
       - curl
       - libdbus-1-dev
       - libssl-dev
+      # What the SDK's Qt tools (moc, rcc, qmlcachegen) load from the base.
+      - libpcre2-16-0
+      - libdouble-conversion3
+      - libb2-1
+      - libicu74
+      - libzstd1
+      - libglib2.0-0t64
     override-pull: |
       craftctl default
       craftctl set version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)"
@@ -56,7 +63,11 @@ parts:
         > "$CRAFT_PART_BUILD/qmake"
       chmod +x "$CRAFT_PART_BUILD/qmake"
       export QMAKE="$CRAFT_PART_BUILD/qmake"
-      env -i "$QMAKE" -query
+      env -i "$QMAKE" -query >/dev/null
+      sdk=$(env -i "$QMAKE" -query QT_INSTALL_PREFIX)
+      for tool in "$sdk"/usr/lib/qt6/libexec/*; do
+        ldd "$tool" 2>/dev/null | grep "not found" | sed "s|^|$(basename "$tool"): |" || true
+      done
       cargo build --release --locked
       sh packaging/install.sh "$CRAFT_PART_INSTALL" /usr target/release/perch
       # The desktop file's icon, as snapd wants it: a path inside the snap.
