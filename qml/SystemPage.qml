@@ -20,8 +20,9 @@ Kirigami.ScrollablePage {
     readonly property var o: health.overview
     /// See health::storage.
     readonly property var storage: health.storage
-    readonly property string chartSpan: health.history.minutes > 0
-        ? qsTr("Last %1").arg(App.duration(health.history.minutes * 60)) : qsTr("Collecting…")
+    readonly property string chartSpan: health.history.minutes >= 60
+        ? qsTr("Last %1 h %2 min").arg(Math.floor(health.history.minutes / 60)).arg(health.history.minutes % 60)
+        : health.history.minutes > 0 ? qsTr("Last %1 min").arg(health.history.minutes) : qsTr("Collecting…")
     property string logService: "frigate"
     // Frigate reads logs from files under /dev/shm; installs that log to the
     // journal instead answer with an error message.

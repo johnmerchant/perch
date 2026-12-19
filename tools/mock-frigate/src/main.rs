@@ -347,6 +347,7 @@ fn stats_at(state: &State, t: f64) -> Value {
                    "connection_quality": if down { "unusable" } else { "excellent" },
                    "expected_fps": 5, "reconnects_last_hour": i64::from(down), "stalls_last_hour": 0}),
         );
+        cpu.insert(pid.to_string(), json!({"cpu": "3.5", "mem": "1.1"}));
         cpu.insert((pid + 1).to_string(), json!({"cpu": "1.2", "mem": "0.4"}));
         cpu.insert((pid + 2).to_string(), json!({"cpu": "4.8", "mem": "0.9"}));
     }

@@ -175,7 +175,14 @@ impl cxx_qt::Initialize for qobject::FrigateHealth {
                 let mut session_seen: Option<Arc<session::Session>> = None;
                 let mut tick: u32 = 0;
                 loop {
-                    if let Some(s) = session::current() {
+                    let connected = session::current();
+                    // Until connected, look again soon.
+                    let every = if connected.is_some() {
+                        STATS_EVERY
+                    } else {
+                        Duration::from_secs(1)
+                    };
+                    if let Some(s) = connected {
                         let mut readings = Vec::new();
                         let fresh = !session_seen.as_ref().is_some_and(|o| Arc::ptr_eq(o, &s));
                         if fresh {
@@ -207,11 +214,11 @@ impl cxx_qt::Initialize for qobject::FrigateHealth {
                     }
                     // Sleep, waking early when asked to read now.
                     let mut waited = Duration::ZERO;
-                    while waited < STATS_EVERY && !wake.swap(false, Ordering::Relaxed) {
+                    while waited < every && !wake.swap(false, Ordering::Relaxed) {
                         std::thread::sleep(Duration::from_millis(250));
                         waited += Duration::from_millis(250);
                     }
-                    if waited < STATS_EVERY {
+                    if waited < every {
                         tick = 0; // a refresh reads storage too
                     }
                 }
