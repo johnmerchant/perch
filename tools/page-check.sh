@@ -10,6 +10,13 @@
 # QT_QPA_PLATFORM (default offscreen). Runs beside a user's own Perch.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+
+# Without a session bus (CI), run in a private one, with D-Bus's own config:
+# the one in /etc may not exist.
+if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
+    daemon=$(readlink -f "$(command -v dbus-daemon)")
+    exec dbus-run-session --config-file="$(dirname "$daemon")/../share/dbus-1/session.conf" -- "$0" "$@"
+fi
 pages=("$@")
 [ ${#pages[@]} -gt 0 ] || pages=(live review review:detection camera history history:all
     playback event explore exports system system:storage system:logs ask askabout

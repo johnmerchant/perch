@@ -146,7 +146,7 @@ fails on any QML warning, keeping a screenshot of each in
 `target/page-check`:
 
 ```sh
-nix develop -c bash -c 'cargo build && dbus-run-session tools/page-check.sh'
+nix develop -c bash -c 'cargo build && tools/page-check.sh'
 ```
 
 It runs offscreen and beside your own Perch. Under `kwin_wayland --virtual`
