@@ -97,6 +97,8 @@ Item {
 
     HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }
     TapHandler {
+        // Exclusive: the lane under the card mustn't take the click too.
+        gesturePolicy: TapHandler.ReleaseWithinBounds
         onTapped: card.activated()
         onDoubleTapped: App.window.openReview(card.timeline.review(card.review))
     }

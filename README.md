@@ -200,7 +200,8 @@ For screenshots and headless checks (for example under
   frame), `playback`,
   `event`, `popup` (the tray popup), `datepicker`, `export`, `fullscreen`,
   `livevideo`, `signout`, `servers` (the server menu), `addserver`, or
-  `notify` (sends the latest alert as a notification). `livevideo` and `signout` change saved settings, so run
+  `notify` (sends the latest alert as a notification). `livevideo`,
+  `signout` and `timeline` change saved settings, so run
   them with a scratch `XDG_CONFIG_HOME`.
 - `PERCH_INSTANCE` names a separate copy, so a test can run beside the
   user's own Perch (one copy runs per user otherwise).

@@ -1221,7 +1221,8 @@ impl qobject::TimelineView {
             .map(|i| (i.start, i.end))
             .collect();
         let latest = now() - 30.0;
-        let mut known_end = latest;
+        // Review items are known to the end of the days fetched.
+        let mut known_end = latest.min(r.range_end);
         if r.show_motion {
             let fetched: Vec<&Motion> = r
                 .motion
@@ -1292,6 +1293,10 @@ impl qobject::TimelineView {
             self.as_mut().preview_shown_changed();
         }
         if next.is_some() {
+            // Through an empty URL: a frame Qt has cached loads without its
+            // status changing, and the change is what says it is in.
+            self.as_mut().rust_mut().preview_loading = QUrl::default();
+            self.as_mut().preview_loading_changed();
             let loading = url(next.as_ref());
             self.as_mut().rust_mut().preview_loading = loading;
             self.as_mut().preview_loading_changed();
@@ -1551,6 +1556,9 @@ mod tests {
         assert_eq!(quiet_skip(3000.0, &activity, 5000.0, 4000.0), Some(4000.0));
         assert_eq!(quiet_skip(3000.0, &activity, 3005.0, 9000.0), None);
         assert_eq!(quiet_skip(f64::NAN, &activity, 3005.0, 9000.0), None);
+        // Nothing known ahead (a past day's last item played): to the end
+        // of what was fetched, not on to the present.
+        assert_eq!(quiet_skip(2100.0, &activity, 4000.0, 1e12), Some(4000.0));
     }
 
     #[test]

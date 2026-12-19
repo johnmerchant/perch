@@ -33,7 +33,7 @@ Kirigami.Page {
         cardWidth: page.laneSize === "small" ? 4 : (page.laneHeight - Kirigami.Units.smallSpacing) * 1.6
         version: App.client.version
         onSpanChanged: App.settings.historyZoom = tl.span
-        onSkipToChanged: if (tl.skipTo > 0) page.playFrom(tl.skipTo)
+        onSkipToChanged: if (tl.skipTo > 0) page.playFrom(tl.skipTo, false)
     }
 
     // Every camera's review items over the days the window touches.
@@ -82,7 +82,7 @@ Kirigami.Page {
     function focusCamera(cam: string, time: real): void {
         const t = time || (playStart > 0 ? clock : 0)
         camera = cam
-        if (t > 0) playFrom(t)
+        if (t > 0) playFrom(t, true)
     }
     function togglePlay(): void {
         if (!all) { video.playing ? video.player.pause() : video.player.play(); return }
@@ -92,17 +92,18 @@ Kirigami.Page {
     // with this one (one with no recordings ends at once).
     function tileEnded(): void {
         if (playStart === 0 || playStart + window >= Date.now() / 1000 - 30 || !gridPlayback.done) return
-        playFrom(playStart + window)
+        playFrom(playStart + window, false)
     }
-    /// Play from `t` (no later than just recorded), with the timeline
-    /// showing it.
-    function playFrom(t: real): void {
-        playStart = tl.reveal(t)
+    /// Play from `t` (no later than just recorded), moving the timeline
+    /// to `show` it; otherwise it pages along only if the playhead was in
+    /// view.
+    function playFrom(t: real, show: bool): void {
+        playStart = show ? tl.reveal(t) : Math.min(t, Date.now() / 1000 - 30)
     }
     /// Play the next (1) or previous (-1) review item shown.
     function jump(direction: int): void {
         const start = tl.nextEvent(playStart > 0 ? clock : tl.start, direction, all ? "" : camera)
-        if (start >= 0) playFrom(start - 5)
+        if (start >= 0) playFrom(start - 5, true)
     }
 
     function pickDate(): void {
@@ -114,7 +115,7 @@ Kirigami.Page {
     function reload(): void { reviewList.send() }
     Component.onCompleted: {
         tl.open(initialTime > 0 ? initialTime : Date.now() / 1000, App.settings.historyZoom)
-        if (initialTime > 0) playFrom(initialTime - 5)
+        if (initialTime > 0) playFrom(initialTime - 5, true)
     }
 
     // Keys, while this page is in front.
@@ -256,7 +257,7 @@ Kirigami.Page {
                     // Carry on into the next stretch of recording.
                     if (video.player.mediaStatus === 6 /* EndOfMedia */ && page.playStart > 0
                             && page.playStart + page.window < Date.now() / 1000 - 30)
-                        page.playFrom(page.playStart + page.window)
+                        page.playFrom(page.playStart + page.window, false)
                 }
             }
             Kirigami.PlaceholderMessage {
@@ -462,7 +463,7 @@ Kirigami.Page {
                                         camera: row.modelData
                                         size: page.laneSize
                                         highlighted: !page.all && row.modelData === page.camera && App.cameras.length > 1
-                                        onPicked: time => page.all ? page.playFrom(time) : page.focusCamera(row.modelData, time)
+                                        onPicked: time => page.all ? page.playFrom(time, true) : page.focusCamera(row.modelData, time)
                                     }
                                 }
                             }

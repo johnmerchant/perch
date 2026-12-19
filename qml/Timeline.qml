@@ -33,7 +33,7 @@ Item {
         id: motionList
         auto: true
         path: "/api/review/activity/motion" + line.timeline.motionQuery + "&cameras=" + line.camera
-        onFinished: line.timeline.setMotion(line.camera, motionList.path, motionList.ok ? motionList.result : [])
+        onFinished: if (motionList.ok) line.timeline.setMotion(line.camera, motionList.path, motionList.result)
     }
     Repeater {
         model: line.timeline.showMotion && motionList.ok ? motionList.result : []
@@ -66,6 +66,7 @@ Item {
     }
     WheelHandler {
         id: scroll
+        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
         onWheel: event => line.timeline.wheel(event.angleDelta.y, event.angleDelta.x, event.modifiers, scroll.point.position.x / line.width)
     }
 
