@@ -2,7 +2,9 @@ mod cases;
 mod chat_object;
 mod client_object;
 mod events;
+mod explore_object;
 mod exports_object;
+mod faces_object;
 mod frigate;
 #[cfg(test)]
 mod fuzz;

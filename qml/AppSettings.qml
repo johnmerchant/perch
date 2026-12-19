@@ -23,6 +23,8 @@ Settings {
     property string liveGroup: ""
     property int liveColumns: 0
     property string liveLayout: ""
+    // Explore's thumbnail size, in grid units
+    property int exploreTileSize: 11
     // Notifications
     property bool notifyAlerts: true
     property bool notifyDetections: false

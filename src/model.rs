@@ -69,6 +69,10 @@ pub struct Config {
     pub genai: Value,
     #[serde(default, deserialize_with = "lenient")]
     pub semantic_search: Enabled,
+    #[serde(default, deserialize_with = "lenient")]
+    pub face_recognition: Enabled,
+    #[serde(default, deserialize_with = "lenient")]
+    pub lpr: Enabled,
 }
 
 #[derive(Deserialize, Default, Debug)]

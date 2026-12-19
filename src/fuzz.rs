@@ -5,7 +5,8 @@
 
 #![allow(clippy::many_single_char_names)]
 use crate::{
-    cases, chat_object, events, frigate, instance, live, model, motion, period, proxy, timeline,
+    cases, chat_object, events, explore_object, faces_object, frigate, instance, live, model,
+    motion, period, proxy, timeline,
 };
 use serde_json::{json, Map, Value};
 
@@ -634,5 +635,52 @@ fn exports_cases_and_motion_never_panic() {
 
         let _ = period::period(&r.text(), &r.text(), &r.text());
         let _ = cases::version_at_least(&r.text(), 0, 18);
+    }
+}
+
+#[test]
+fn explore_and_faces_never_panic() {
+    let mut r = rng();
+    for _ in 0..ROUNDS {
+        let v = r.value(3);
+        let _ = frigate::plate(&v);
+        let s = frigate::event_score(&v);
+        assert!(s.is_finite() && s >= 0.0);
+        let _ = frigate::event_duration(&v);
+        let _ = faces_object::last_seen(&v);
+        if let Value::Object(m) = &v {
+            for n in faces_object::names(m) {
+                let _ = faces_object::person(m, &n, &(0.0, String::new()));
+            }
+            let _ = faces_object::unknown_faces(m);
+        }
+        let name = r.text();
+        let u = faces_object::unknown_face(&name);
+        assert!(u["time"].as_f64().is_some_and(f64::is_finite));
+        assert!(u["score"].as_f64().is_some_and(f64::is_finite));
+        let _ = faces_object::at_least(&name, 0, 18);
+        let _ = faces_object::failure(i32::try_from(r.below(600)).unwrap(), &name);
+        // Every filter comes back as it went in.
+        let f = explore_object::Filters {
+            camera: r.text(),
+            plate: r.text(),
+            ..explore_object::Filters::default()
+        };
+        let p = explore_object::path(&f, explore_object::span(0.0, 1, 1e9), r.below(500));
+        let query = p.split_once('?').map_or("", |(_, q)| q);
+        for (k, want) in [
+            ("cameras", &f.camera),
+            ("recognized_license_plate", &f.plate),
+        ] {
+            let got = query
+                .split('&')
+                .find_map(|kv| kv.strip_prefix(&format!("{k}=")))
+                .map(proxy::percent_decode);
+            if want.is_empty() || want == "all" {
+                assert_eq!(got, None);
+            } else {
+                assert_eq!(got.as_deref(), Some(want.as_str()));
+            }
+        }
     }
 }

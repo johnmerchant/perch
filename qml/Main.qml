@@ -43,7 +43,7 @@ Kirigami.ApplicationWindow {
     readonly property var sections: ({
         live: "LivePage.qml", review: "ReviewPage.qml", explore: "ExplorePage.qml",
         history: "HistoryPage.qml", exports: "ExportsPage.qml", system: "SystemPage.qml",
-        ask: "AskPage.qml",
+        ask: "AskPage.qml", people: "PeoplePage.qml",
         settings: "SettingsPage.qml", about: "AboutPage.qml"
     })
 
@@ -102,6 +102,7 @@ Kirigami.ApplicationWindow {
             if (latest.kind === "playback") root.openReview(d[0])
             else if (latest.kind === "event") root.openEvent(d[0])
             else if (latest.kind === "askabout") root.askAbout(d[0].id)
+            else if (latest.kind === "similar") root.go("explore", { similarTo: d[0].id, range: 4 })
             else if (latest.kind === "share") root.share("/api/events/" + d[0].id + "/snapshot.jpg", d[0].camera + "-" + d[0].label + ".jpg", "image/jpeg")
             else if (latest.kind === "notify") root.sendReviewNotification(d[0], "")
         }
@@ -112,9 +113,10 @@ Kirigami.ApplicationWindow {
     }
     // Test hook: PERCH_PAGE opens a section ("review"), a camera
     // ("camera:front"), its history ("history:front"), the latest review
-    // item ("playback") or tracked object ("event"), History's timeline an
-    // hour wide with "large" (or "medium", "small") lanes and the preview
-    // of a frame ("timeline:<size>"), the date picker, a System tab ("system:logs"), Review's
+    // item ("playback") or tracked object ("event", or "event:car" for a
+    // label), History's timeline an hour wide with "large" (or "medium",
+    // "small") lanes and the preview of a frame ("timeline:<size>"), the
+    // date picker, a System tab ("system:logs"), Review's
     // detections ("review:detection"), the export dialog, full screen, the
     // live video grid ("livevideo", which saves that setting: run with a
     // scratch XDG_CONFIG_HOME) or the connect page after signing out
@@ -128,7 +130,9 @@ Kirigami.ApplicationWindow {
     // camera's own window, and "group:<name>" a camera group in Live (which
     // saves that setting). "motionsearch" opens motion search on the first
     // camera ("motionsearch:run" searches at once) and "exports:<case id>"
-    // (or "exports:unfiled") one case.
+    // (or "exports:unfiled") one case. "similar" finds objects like the
+    // latest one; "people:first" opens the first person, and
+    // "people:unknown" the unrecognised faces.
     function _testPage(): void {
         const page = Array.from(App.client.testPage())
         if (page.length === 0) return
@@ -146,7 +150,7 @@ Kirigami.ApplicationWindow {
             history.timelineView.hover(App.cameras[0], Date.now() / 1000 - 1500)
         }
         else if (kind === "playback") testLatest(kind, "/api/review?limit=1")
-        else if (kind === "event") testLatest(kind, "/api/events?limit=1")
+        else if (kind === "event") testLatest(kind, "/api/events?limit=1" + (arg ? "&labels=" + arg : ""))
         else if (kind === "datepicker") { go("history"); (pageStack.currentItem as HistoryPage).pickDate() }
         else if (kind === "system") go("system", { tab: arg || "overview" })
         else if (kind === "review") go("review", { severity: arg || "alert" })
@@ -156,6 +160,8 @@ Kirigami.ApplicationWindow {
         else if (kind === "signout") { go("settings"); App.client.logout(false); showConnect() }
         else if (kind === "ask") { go("ask"); if (arg) (pageStack.currentItem as AskPage).ask(arg) }
         else if (kind === "askabout") testLatest(kind, "/api/events?limit=1")
+        else if (kind === "similar") testLatest(kind, "/api/events?limit=1")
+        else if (kind === "people") go("people", { show: arg || "" })
         else if (kind === "share") testLatest(kind, "/api/events?limit=1&has_snapshot=1")
         else if (kind === "summary") { go("review"); (pageStack.currentItem as ReviewPage).summarize() }
         else if (kind === "collapsed") { go(arg || "live"); drawer.collapsed = true }
@@ -305,6 +311,11 @@ Kirigami.ApplicationWindow {
         id: askAction; name: "ask"; text: qsTr("Ask"); icon.name: "dialog-messages"; shortcut: "Ctrl+7"
         visible: App.chatAvailable
     }
+    // Only when Frigate recognises faces.
+    Section {
+        id: peopleAction; name: "people"; text: qsTr("People"); icon.name: "user-identity"
+        visible: App.client.faceRecognition
+    }
     Kirigami.Action { id: separatorAction; separator: true }
     Section { id: settingsAction; name: "settings"; text: qsTr("Configure Perch…"); icon.name: "configure"; shortcut: StandardKey.Preferences }
     Section { id: aboutAction; name: "about"; text: qsTr("About Perch"); icon.name: "help-about" }
@@ -384,6 +395,7 @@ Kirigami.ApplicationWindow {
             Controls.MenuItem { action: exportsAction }
             Controls.MenuItem { action: systemAction }
             Controls.MenuItem { action: askAction; visible: App.chatAvailable; height: visible ? implicitHeight : 0 }
+            Controls.MenuItem { action: peopleAction; visible: App.client.faceRecognition; height: visible ? implicitHeight : 0 }
             Controls.MenuSeparator {}
             Controls.Menu {
                 title: qsTr("Cameras")
@@ -503,7 +515,7 @@ Kirigami.ApplicationWindow {
 
         actions: [
             liveAction, reviewAction, exploreAction, historyAction, exportsAction, systemAction,
-            askAction, separatorAction, settingsAction, aboutAction
+            askAction, peopleAction, separatorAction, settingsAction, aboutAction
         ]
     }
 
