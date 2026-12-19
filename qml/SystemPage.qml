@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls as Controls
 import QtQuick.Layouts
@@ -144,25 +146,26 @@ Kirigami.ScrollablePage {
             Repeater {
                 model: page.stats && page.stats.cameras ? Object.keys(page.stats.cameras) : []
                 ColumnLayout {
+                    id: cam
                     required property string modelData
                     readonly property var c: page.stats.cameras[modelData]
                     Layout.fillWidth: true
                     spacing: 0
-                    FormCard.FormHeader { title: App.client.cameraName(modelData) }
+                    FormCard.FormHeader { title: App.client.cameraName(cam.modelData) }
                     FormCard.FormCard {
                         FormCard.FormTextDelegate {
                             text: qsTr("Frames")
                             description: qsTr("Camera %1 fps · processed %2 fps · detections %3 fps · skipped %4 fps")
-                                .arg(c.camera_fps).arg(c.process_fps).arg(c.detection_fps).arg(c.skipped_fps)
+                                .arg(cam.c.camera_fps).arg(cam.c.process_fps).arg(cam.c.detection_fps).arg(cam.c.skipped_fps)
                         }
                         FormCard.FormDelegateSeparator {}
-                        FormCard.FormTextDelegate { text: qsTr("Capture"); description: page.usageFor(c.capture_pid) || "—" }
+                        FormCard.FormTextDelegate { text: qsTr("Capture"); description: page.usageFor(cam.c.capture_pid) || "—" }
                         FormCard.FormDelegateSeparator {}
-                        FormCard.FormTextDelegate { text: qsTr("FFmpeg"); description: page.usageFor(c.ffmpeg_pid) || "—" }
-                        FormCard.FormDelegateSeparator { visible: c.audio_dBFS !== undefined && c.audio_dBFS !== 0 }
+                        FormCard.FormTextDelegate { text: qsTr("FFmpeg"); description: page.usageFor(cam.c.ffmpeg_pid) || "—" }
+                        FormCard.FormDelegateSeparator { visible: cam.c.audio_dBFS !== undefined && cam.c.audio_dBFS !== 0 }
                         FormCard.FormTextDelegate {
-                            visible: c.audio_dBFS !== undefined && c.audio_dBFS !== 0
-                            text: qsTr("Audio level"); description: qsTr("%1 dBFS").arg(c.audio_dBFS)
+                            visible: cam.c.audio_dBFS !== undefined && cam.c.audio_dBFS !== 0
+                            text: qsTr("Audio level"); description: qsTr("%1 dBFS").arg(cam.c.audio_dBFS)
                         }
                     }
                 }
@@ -179,14 +182,15 @@ Kirigami.ScrollablePage {
                 Repeater {
                     model: page.service.storage ? Object.keys(page.service.storage) : []
                     FormCard.AbstractFormDelegate {
+                        id: disk
                         required property string modelData
                         readonly property var s: page.service.storage[modelData]
                         background: null
                         contentItem: ColumnLayout {
-                            Controls.Label { text: modelData; font.bold: true }
-                            Controls.ProgressBar { Layout.fillWidth: true; from: 0; to: s.total || 1; value: s.used || 0 }
+                            Controls.Label { text: disk.modelData; font.bold: true }
+                            Controls.ProgressBar { Layout.fillWidth: true; from: 0; to: disk.s.total || 1; value: disk.s.used || 0 }
                             Controls.Label {
-                                text: qsTr("%1 used of %2 · %3 free").arg(App.bytes(s.used)).arg(App.bytes(s.total)).arg(App.bytes(s.free))
+                                text: qsTr("%1 used of %2 · %3 free").arg(App.bytes(disk.s.used)).arg(App.bytes(disk.s.total)).arg(App.bytes(disk.s.free))
                                 opacity: 0.7; font: Kirigami.Theme.smallFont
                             }
                         }

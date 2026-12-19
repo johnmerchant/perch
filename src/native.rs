@@ -1,5 +1,5 @@
 //! The C++ side: the application's start-up (cpp/app.cpp). It stays C++
-//! because cxx-qt-lib has no QApplication, which the desktop style and the
+//! because cxx-qt-lib has no `QApplication`, which the desktop style and the
 //! tray menu need.
 
 // cxx-qt's bridge needs `unsafe extern "C++"` and generates unsafe FFI glue,

@@ -16,7 +16,7 @@ static STATE: Mutex<String> = Mutex::new(String::new());
 static FETCHED: Mutex<Option<HashMap<String, Instant>>> = Mutex::new(None);
 
 pub fn set_state(json: String) {
-    *STATE.lock().unwrap() = json;
+    *crate::sync::lock(&STATE) = json;
 }
 
 fn snapshot_path(camera: &str) -> PathBuf {
@@ -26,7 +26,7 @@ fn snapshot_path(camera: &str) -> PathBuf {
 /// The status JSON. While the popup is open snapshots are fetched every few
 /// seconds; otherwise once a minute, so they're there when it opens.
 pub fn status(expanded: bool) -> String {
-    let mut state: Value = serde_json::from_str(&STATE.lock().unwrap()).unwrap_or(json!({}));
+    let mut state: Value = serde_json::from_str(&crate::sync::lock(&STATE)).unwrap_or(json!({}));
     state["running"] = json!(true);
     let every = if expanded {
         Duration::from_secs(3)
@@ -47,7 +47,7 @@ pub fn status(expanded: bool) -> String {
                     .duration_since(SystemTime::UNIX_EPOCH)
                     .unwrap_or_default();
                 cam["snapshot"] = json!(format!("file://{}", path.display()));
-                cam["snapshotTime"] = json!(secs.as_millis() as u64);
+                cam["snapshotTime"] = json!(u64::try_from(secs.as_millis()).unwrap_or(u64::MAX));
             }
             refresh(&name, every);
         }
@@ -59,7 +59,7 @@ pub fn status(expanded: bool) -> String {
 /// within `every`.
 fn refresh(camera: &str, every: Duration) {
     {
-        let mut fetched = FETCHED.lock().unwrap();
+        let mut fetched = crate::sync::lock(&FETCHED);
         let fetched = fetched.get_or_insert_with(HashMap::new);
         if fetched.get(camera).is_some_and(|t| t.elapsed() < every) {
             return;
@@ -97,19 +97,15 @@ pub fn cli(args: &[String]) -> Option<i32> {
             Some(0)
         }
         Some("--tray") => {
-            let name = args.get(1).map(String::as_str).unwrap_or("");
-            let arg = args.get(2).map(String::as_str).unwrap_or("");
+            let name = args.get(1).map_or("", String::as_str);
+            let arg = args.get(2).map_or("", String::as_str);
             if !instance::COMMANDS.contains(&name) || !instance::valid_argument(arg) {
                 eprintln!("perch: unknown tray command");
                 return Some(2);
             }
-            Some(
-                if instance::ask(&format!("command {name} {arg}")).is_some() {
-                    0
-                } else {
-                    1
-                },
-            )
+            Some(i32::from(
+                instance::ask(&format!("command {name} {arg}")).is_none(),
+            ))
         }
         _ => None,
     }

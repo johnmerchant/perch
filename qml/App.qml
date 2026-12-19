@@ -1,7 +1,6 @@
 pragma Singleton
 
 import QtQuick
-import QtCore
 import QtMultimedia
 import dev.johnmerchant.perch
 
@@ -12,28 +11,11 @@ import dev.johnmerchant.perch
 QtObject {
     id: app
 
-    readonly property Settings settings: Settings {
-        property string serverUrl: ""
-        property string username: ""
-        // Live view
-        property bool gridVideo: false
-        property int snapshotInterval: 5
-        // "auto": the sub-stream in the grid, the main stream on its own;
-        // or "main" or "sub" everywhere. (Replaces streamQuality, which
-        // defaulted to "main".)
-        property string liveStream: "auto"
-        property bool muted: true
-        // Notifications
-        property bool notifyAlerts: true
-        property bool notifyDetections: false
-        property bool notifyConnection: true
-        property string mutedCameras: "" // comma-separated
-        // Tray and window
-        property bool showTray: true
-        property bool closeToTray: true
-        property bool startHidden: false
-        property bool showMenubar: true
-    }
+    readonly property AppSettings settings: AppSettings {}
+
+    /// The main window, for pages to navigate with (openCamera, share,
+    /// saveFile and the like): typed, unlike Kirigami's App.window.
+    property Main window
 
     readonly property FrigateClient client: FrigateClient {
         serverUrl: app.settings.serverUrl
@@ -72,8 +54,9 @@ QtObject {
     signal noticeRaised(string message)
 
     readonly property bool connected: client.connected
-    readonly property list<string> cameras: client.cameras
-    readonly property list<string> labels: client.labels
+    // As JS arrays: tools see a QStringList as opaque.
+    readonly property list<string> cameras: Array.from(client.cameras)
+    readonly property list<string> labels: Array.from(client.labels)
     readonly property bool chatAvailable: client.chatAvailable
     readonly property bool descriptionsAvailable: client.descriptionsAvailable
     readonly property bool semanticSearch: client.semanticSearch

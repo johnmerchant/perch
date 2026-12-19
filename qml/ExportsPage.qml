@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls as Controls
 import QtQuick.Layouts
@@ -31,7 +33,7 @@ Kirigami.ScrollablePage {
         Kirigami.Action { icon.name: "view-refresh"; text: qsTr("Refresh"); onTriggered: page.reload() },
         Kirigami.Action {
             icon.name: "list-add"; text: qsTr("New Export…")
-            onTriggered: applicationWindow().exportRange(App.cameras[0], Date.now() / 1000 - 3600, Date.now() / 1000 - 3000)
+            onTriggered: App.window.exportRange(App.cameras[0], Date.now() / 1000 - 3600, Date.now() / 1000 - 3000)
         }
     ]
 
@@ -76,7 +78,7 @@ Kirigami.ScrollablePage {
             height: grid.cellHeight
             padding: Kirigami.Units.smallSpacing
             enabled: !modelData.in_progress
-            onClicked: applicationWindow().fullscreen([App.client.mediaUrl(App.client.filePath(modelData.video_path))], false, 0, 0)
+            onClicked: App.window.fullscreen([App.client.mediaUrl(App.client.filePath(modelData.video_path))], false, 0, 0)
 
             contentItem: ColumnLayout {
                 spacing: Kirigami.Units.smallSpacing
@@ -114,14 +116,14 @@ Kirigami.ScrollablePage {
                     }
                     Controls.ToolButton {
                         icon.name: "document-save"; display: Controls.AbstractButton.IconOnly; text: qsTr("Save…")
-                        onClicked: applicationWindow().saveFile(App.client.filePath(card.modelData.video_path), card.modelData.name + ".mp4")
+                        onClicked: App.window.saveFile(App.client.filePath(card.modelData.video_path), card.modelData.name + ".mp4")
                         Controls.ToolTip.text: text; Controls.ToolTip.visible: hovered
                     }
                     Controls.ToolButton {
                         visible: App.shareAvailable
                         icon.name: "emblem-shared-symbolic"; display: Controls.AbstractButton.IconOnly; text: qsTr("Share…")
                         enabled: !card.modelData.in_progress
-                        onClicked: applicationWindow().share(App.client.filePath(card.modelData.video_path), card.modelData.name + ".mp4", "video/mp4")
+                        onClicked: App.window.share(App.client.filePath(card.modelData.video_path), card.modelData.name + ".mp4", "video/mp4")
                         Controls.ToolTip.text: text; Controls.ToolTip.visible: hovered
                     }
                     Controls.ToolButton {

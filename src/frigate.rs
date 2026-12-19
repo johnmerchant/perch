@@ -1,34 +1,28 @@
 //! What Perch makes of Frigate's config and event socket: the cameras to
 //! show, labels, zones, generative AI roles, stream and file paths, live
-//! camera state. Plain Rust over `serde_json::Value`, lenient about missing
-//! or oddly shaped fields, since they vary between Frigate versions.
+//! camera state. Frigate's data is typed in `model`, leniently, since its
+//! fields vary between versions; lists QML passes in stay JSON.
 
+use crate::model::{self, Review, ReviewUpdate, Severity, UpdateKind};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
+use std::fmt::Write as _;
 
-/// Frigate's `/api/config`.
+/// Frigate's `/api/config`, typed (see `model::Config`).
 #[derive(Default)]
-pub struct Config(Value);
-
-fn obj(v: &Value) -> Option<&Map<String, Value>> {
-    v.as_object()
-}
-
-fn strings(v: &Value) -> impl Iterator<Item = &str> {
-    v.as_array().into_iter().flatten().filter_map(Value::as_str)
-}
+pub struct Config(model::Config);
 
 impl Config {
     pub fn parse(text: &str) -> Config {
-        Config(serde_json::from_str(text).unwrap_or(Value::Null))
+        Config(
+            serde_json::from_str::<Value>(text)
+                .map(|v| model::from_value(&v))
+                .unwrap_or_default(),
+        )
     }
 
-    fn cameras_map(&self) -> Option<&Map<String, Value>> {
-        obj(&self.0["cameras"])
-    }
-
-    pub fn camera(&self, name: &str) -> Option<&Value> {
-        self.cameras_map()?.get(name)
+    fn camera(&self, name: &str) -> Option<&model::Camera> {
+        self.0.cameras.get(name)
     }
 
     pub fn has_camera(&self, name: &str) -> bool {
@@ -40,14 +34,13 @@ impl Config {
     /// the dashboard, by `ui.order`, then by name. A camera turned off at
     /// runtime keeps `enabled_in_config` and stays.
     pub fn cameras(&self) -> Vec<String> {
-        let Some(cams) = self.cameras_map() else {
-            return Vec::new();
-        };
-        let mut names: Vec<(&String, i64)> = cams
+        let mut names: Vec<(&String, i64)> = self
+            .0
+            .cameras
             .iter()
-            .filter(|(_, c)| c["enabled_in_config"] != Value::Bool(false))
-            .filter(|(_, c)| c["ui"]["dashboard"] != Value::Bool(false))
-            .map(|(n, c)| (n, c["ui"]["order"].as_i64().unwrap_or(0)))
+            .filter(|(_, c)| c.enabled_in_config != Some(false))
+            .filter(|(_, c)| c.ui.dashboard != Some(false))
+            .map(|(n, c)| (n, c.ui.order))
             .collect();
         names.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| a.0.cmp(b.0)));
         names.into_iter().map(|(n, _)| n.clone()).collect()
@@ -55,41 +48,34 @@ impl Config {
 
     /// Labels any camera tracks, sorted.
     pub fn labels(&self) -> Vec<String> {
-        let mut set: BTreeSet<&str> = strings(&self.0["objects"]["track"]).collect();
-        for c in self.cameras_map().into_iter().flat_map(|m| m.values()) {
-            set.extend(strings(&c["objects"]["track"]));
+        let mut set: BTreeSet<&String> = self.0.objects.track.iter().collect();
+        for c in self.0.cameras.values() {
+            set.extend(&c.objects.track);
         }
-        set.into_iter().map(str::to_owned).collect()
+        set.into_iter().cloned().collect()
     }
 
     /// Zone names on `camera`, or on every camera when it is "".
     pub fn zones(&self, camera: &str) -> Vec<String> {
         let mut set = BTreeSet::new();
-        for (name, c) in self.cameras_map().into_iter().flatten() {
+        for (name, c) in &self.0.cameras {
             if camera.is_empty() || name == camera {
-                set.extend(obj(&c["zones"]).into_iter().flat_map(|z| z.keys().cloned()));
+                set.extend(c.zones.keys().cloned());
             }
         }
         set.into_iter().collect()
     }
 
-    /// The roles Frigate's GenAI providers have: "chat", "descriptions",
-    /// "embeddings". One provider (older configs) or a map of named ones;
-    /// a provider without `roles` has all three.
+    /// The roles Frigate's `GenAI` providers have: "chat", "descriptions",
+    /// "embeddings". A provider without `roles` has all three.
     pub fn genai_roles(&self) -> BTreeSet<String> {
-        let g = &self.0["genai"];
-        let providers: Vec<&Value> = if g.get("provider").is_some() {
-            vec![g]
-        } else {
-            obj(g).map(|m| m.values().collect()).unwrap_or_default()
-        };
         let mut roles = BTreeSet::new();
-        for p in providers {
-            if !p["provider"].as_str().is_some_and(|s| !s.is_empty()) {
+        for p in self.0.genai_providers() {
+            if p.provider.is_empty() {
                 continue;
             }
-            match p["roles"].as_array() {
-                Some(_) => roles.extend(strings(&p["roles"]).map(str::to_owned)),
+            match p.roles {
+                Some(r) => roles.extend(r),
                 None => roles.extend(["descriptions", "chat", "embeddings"].map(str::to_owned)),
             }
         }
@@ -97,18 +83,13 @@ impl Config {
     }
 
     pub fn semantic_search(&self) -> bool {
-        self.0["semantic_search"]["enabled"]
-            .as_bool()
-            .unwrap_or(false)
+        self.0.semantic_search.enabled
     }
 
     /// The camera's friendly name, or its name with `_` and `-` as spaces
     /// and each word capitalised.
     pub fn camera_name(&self, camera: &str) -> String {
-        match self
-            .camera(camera)
-            .and_then(|c| c["friendly_name"].as_str())
-        {
+        match self.camera(camera).and_then(|c| c.friendly_name.as_deref()) {
             Some(n) if !n.is_empty() => n.to_owned(),
             _ => title_words(camera),
         }
@@ -116,8 +97,7 @@ impl Config {
 
     pub fn has_ptz(&self, camera: &str) -> bool {
         self.camera(camera)
-            .and_then(|c| c["onvif"]["host"].as_str())
-            .is_some_and(|h| !h.is_empty())
+            .is_some_and(|c| !c.onvif.host.is_empty())
     }
 
     /// The go2rtc stream to watch at `quality` ("auto", "main" or "sub"):
@@ -133,13 +113,12 @@ impl Config {
     }
 
     /// The go2rtc stream to watch: the first of the camera's live streams
-    /// (the main one), or the last for "sub"; the camera's name when it
-    /// lists none.
+    /// in the config (the main one), or the last for "sub"; the camera's
+    /// name when it lists none.
     pub fn live_stream(&self, camera: &str, quality: &str) -> String {
         let streams: Vec<&str> = self
             .camera(camera)
-            .and_then(|c| obj(&c["live"]["streams"]))
-            .map(|m| m.values().filter_map(Value::as_str).collect())
+            .map(|c| c.live.streams.values().filter_map(Value::as_str).collect())
             .unwrap_or_default();
         let pick = if quality == "sub" {
             streams.last()
@@ -178,9 +157,9 @@ pub fn label_name(label: &str) -> String {
 
 /// The objects and sounds in a review item, as shown, without repeats;
 /// "" when there are none (motion only).
-pub fn labels_text(item: &Value) -> String {
+pub fn labels_text(item: &Review) -> String {
     let mut seen = Vec::<String>::new();
-    for l in strings(&item["data"]["objects"]).chain(strings(&item["data"]["audio"])) {
+    for l in item.data.objects.iter().chain(&item.data.audio) {
         let name = label_name(&l.replace("-verified", ""));
         if !seen.contains(&name) {
             seen.push(name);
@@ -216,7 +195,8 @@ pub fn file_path(disk: &str) -> String {
 
 /// A query string from `params`, without empty values and "all".
 pub fn query(params: &Value) -> String {
-    let parts: Vec<String> = obj(params)
+    let parts: Vec<String> = params
+        .as_object()
         .into_iter()
         .flatten()
         .filter_map(|(k, v)| {
@@ -237,13 +217,28 @@ pub fn query(params: &Value) -> String {
 }
 
 /// Percent-encoding as JavaScript's encodeURIComponent.
+/// Whole seconds, for a timestamp in seconds (already floored or ceiled).
+/// `as` saturates and maps NaN to 0; real timestamps are far inside the
+/// range either way.
+#[allow(clippy::cast_possible_truncation)]
+pub fn whole_secs(secs: f64) -> i64 {
+    secs as i64
+}
+
+/// Seconds as f64, as QML takes them. Timestamps fit f64's 52-bit
+/// mantissa exactly until long after anyone needs Perch.
+#[allow(clippy::cast_precision_loss)]
+pub fn secs_f64(secs: i64) -> f64 {
+    secs as f64
+}
+
 pub fn encode(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {
         if b.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&b) {
             out.push(b as char);
         } else {
-            out.push_str(&format!("%{b:02X}"));
+            let _ = write!(out, "%{b:02X}");
         }
     }
     out
@@ -252,7 +247,7 @@ pub fn encode(s: &str) -> String {
 /// Sources for recorded video between two times, best first: HLS from the
 /// VOD module, then an MP4 Frigate cuts on demand. Paths on the server.
 pub fn recording_paths(camera: &str, start: f64, end: f64) -> [String; 2] {
-    let (s, e) = (start.floor() as i64, end.ceil() as i64);
+    let (s, e) = (whole_secs(start.floor()), whole_secs(end.ceil()));
     [
         format!("/vod/{camera}/start/{s}/end/{e}/index.m3u8"),
         format!("/api/{camera}/start/{s}/end/{e}/clip.mp4"),
@@ -360,7 +355,8 @@ impl CameraState {
         if !e.is_object() {
             *e = serde_json::json!({});
         }
-        e.as_object_mut().unwrap()
+        e.as_object_mut()
+            .unwrap_or_else(|| unreachable!("made an object just above"))
     }
 
     pub fn set_feature(&mut self, camera: &str, key: &str, on: bool) {
@@ -385,7 +381,7 @@ impl CameraState {
     /// Apply an event; true if the state changed.
     pub fn apply(&mut self, event: &Event) -> bool {
         match event {
-            Event::AllCameras(Value::Object(all)) => self.0 = all.clone(),
+            Event::AllCameras(Value::Object(all)) => self.0.clone_from(all),
             Event::Feature { camera, key, on } => self.set_feature(camera, key, *on),
             Event::Motion { camera, on } => {
                 self.entry(camera).insert("motion".into(), Value::Bool(*on));
@@ -403,11 +399,10 @@ impl CameraState {
 /// Unreviewed alerts and detections in the last 24 hours, from
 /// `/api/review/summary`.
 pub fn unreviewed(summary: &Value) -> Option<(i64, i64)> {
-    let d = summary.get("last24Hours")?;
-    let n = |k: &str| d[k].as_i64().unwrap_or(0);
+    let d = model::from_value::<model::ReviewSummary>(summary).last_24_hours?;
     Some((
-        (n("total_alert") - n("reviewed_alert")).max(0),
-        (n("total_detection") - n("reviewed_detection")).max(0),
+        (d.total_alert - d.reviewed_alert).max(0),
+        (d.total_detection - d.reviewed_detection).max(0),
     ))
 }
 
@@ -422,30 +417,34 @@ pub fn track_review(recent: &mut Vec<Value>, update: &Value) {
 
 /// A review item is in a list filtered by severity, camera, label and zone
 /// ("" for any).
-pub fn review_matches(item: &Value, severity: &str, camera: &str, label: &str, zone: &str) -> bool {
-    let has = |list: &Value, want: &str| want.is_empty() || strings(list).any(|s| s == want);
-    item["severity"] == severity
-        && (camera.is_empty() || item["camera"] == camera)
-        && has(&item["data"]["objects"], label)
-        && has(&item["data"]["zones"], zone)
+pub fn review_matches(
+    item: &Review,
+    severity: Severity,
+    camera: &str,
+    label: &str,
+    zone: &str,
+) -> bool {
+    let has = |list: &[String], want: &str| want.is_empty() || list.iter().any(|s| s == want);
+    item.severity == severity
+        && (camera.is_empty() || item.camera == camera)
+        && has(&item.data.objects, label)
+        && has(&item.data.zones, zone)
 }
 
 /// The ids of the review items not yet reviewed.
-pub fn unreviewed_ids(items: &Value) -> Vec<String> {
+pub fn unreviewed_ids(items: &[Review]) -> Vec<String> {
     items
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|i| !truthy(&i["has_been_reviewed"]))
-        .filter_map(|i| i["id"].as_str().map(str::to_owned))
+        .iter()
+        .filter(|i| !i.has_been_reviewed && !i.id.is_empty())
+        .map(|i| i.id.clone())
         .collect()
 }
 
 /// The start of the next review item after `position` (direction > 0), or
 /// of the one before it, leaving a few seconds' grace either way so the
 /// item playing now is not picked again.
-pub fn next_review_start(reviews: &Value, position: f64, direction: i32) -> Option<f64> {
-    let starts = strings_or_numbers(reviews, "start_time");
+pub fn next_review_start(reviews: &[Review], position: f64, direction: i32) -> Option<f64> {
+    let starts = reviews.iter().map(|r| r.start_time);
     if direction > 0 {
         starts
             .filter(|s| *s > position + 1.0)
@@ -457,33 +456,32 @@ pub fn next_review_start(reviews: &Value, position: f64, direction: i32) -> Opti
     }
 }
 
-fn strings_or_numbers<'a>(list: &'a Value, key: &'a str) -> impl Iterator<Item = f64> + 'a {
-    list.as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(move |i| i[key].as_f64())
-}
-
 /// A review item as the tray applet shows it (its times are added in
 /// QML, in the user's locale): `title` is the camera's name, `motion` what
 /// to call an item with no objects, `thumb` a local file URL, `clip` a URL
 /// for the item's span of recording.
-pub fn tray_item(r: &Value, title: &str, motion: &str, thumb: &str, clip: &str) -> Value {
-    let meta = &r["data"]["metadata"];
-    let labels = match meta["title"].as_str() {
-        Some(t) if !t.is_empty() => t.to_owned(),
-        _ => match labels_text(r) {
+pub fn tray_item(r: &Review, title: &str, motion: &str, thumb: &str, clip: &str) -> Value {
+    let meta = r.data.metadata.clone().unwrap_or_default();
+    let labels = if meta.title.is_empty() {
+        match labels_text(r) {
             l if l.is_empty() => motion.to_owned(),
             l => l,
-        },
+        }
+    } else {
+        meta.title
+    };
+    let severity = match r.severity {
+        Severity::Alert => "alert",
+        Severity::Detection => "detection",
+        Severity::Other => "",
     };
     json!({
-        "id": r["id"], "camera": r["camera"], "cameraTitle": title,
+        "id": r.id, "camera": r.camera, "cameraTitle": title,
         "labels": labels,
-        "summary": meta["shortSummary"].as_str().unwrap_or(""),
-        "threat": meta["potential_threat_level"].as_f64().unwrap_or(0.0),
-        "start": r["start_time"], "end": r["end_time"].as_f64().unwrap_or(0.0),
-        "severity": r["severity"], "reviewed": truthy(&r["has_been_reviewed"]),
+        "summary": meta.short_summary,
+        "threat": meta.potential_threat_level,
+        "start": r.start_time, "end": r.end_time.unwrap_or(0.0),
+        "severity": severity, "reviewed": r.has_been_reviewed,
         "thumb": thumb, "clip": clip,
     })
 }
@@ -491,29 +489,26 @@ pub fn tray_item(r: &Value, title: &str, motion: &str, thumb: &str, clip: &str) 
 /// The path of a review item's span of recording, a couple of seconds
 /// either side: that endpoint supports range requests, which the player
 /// needs to seek; /api/review/<id>/clip.mp4 does not.
-pub fn review_clip_path(r: &Value, now: f64) -> String {
-    let start = r["start_time"].as_f64().unwrap_or(0.0);
-    let end = r["end_time"].as_f64().unwrap_or(now);
+pub fn review_clip_path(r: &Review, now: f64) -> String {
     format!(
         "/api/{}/start/{}/end/{}/clip.mp4",
-        r["camera"].as_str().unwrap_or(""),
-        (start - 2.0).floor() as i64,
-        (end + 2.0).ceil() as i64
+        r.camera,
+        whole_secs((r.start_time - 2.0).floor()),
+        whole_secs((r.end_time.unwrap_or(now) + 2.0).ceil())
     )
 }
 
 /// A review update deserves a notification: a new segment, or a detection
 /// that became an alert, of a kind the user wants, from a camera not muted.
-pub fn worth_notifying(u: &Value, alerts: bool, detections: bool, muted: &[String]) -> bool {
-    let item = &u["after"];
-    let alert = item["severity"] == "alert";
-    let fresh = u["type"] == "new"
+pub fn worth_notifying(u: &ReviewUpdate, alerts: bool, detections: bool, muted: &[String]) -> bool {
+    let item = &u.after;
+    let alert = item.severity == Severity::Alert;
+    let fresh = u.kind == UpdateKind::New
         || (alert
-            && u["before"]["severity"]
-                .as_str()
-                .is_some_and(|s| s != "alert"));
-    let camera = item["camera"].as_str().unwrap_or("");
-    fresh && (if alert { alerts } else { detections }) && !muted.iter().any(|m| m == camera)
+            && u.before
+                .as_ref()
+                .is_some_and(|b| b.severity != Severity::Alert));
+    fresh && (if alert { alerts } else { detections }) && !muted.contains(&item.camera)
 }
 
 /// A tracked object's sub-label: Frigate sends a name, or [name, score].
@@ -605,8 +600,18 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    fn cfg(v: Value) -> Config {
+        Config(model::from_value(&v))
+    }
+    fn rv(v: &Value) -> Review {
+        model::from_value(v)
+    }
+    fn upd(v: &Value) -> ReviewUpdate {
+        model::from_value(v)
+    }
+
     fn config() -> Config {
-        Config(json!({
+        cfg(json!({
             "objects": {"track": ["person"]},
             "genai": {"ollama": {"provider": "ollama", "roles": ["descriptions"]},
                       "off": {"provider": ""}},
@@ -631,8 +636,14 @@ mod tests {
             config().cameras(),
             ["broken", "attic", "front_door", "yard"]
         );
-        assert!(Config::parse("not json").cameras().is_empty());
-        assert!(Config::parse(r#"{"cameras": []}"#).cameras().is_empty());
+        assert_eq!(
+            Config::parse("not json").cameras(),
+            [] as [std::string::String; 0]
+        );
+        assert_eq!(
+            Config::parse(r#"{"cameras": []}"#).cameras(),
+            [] as [std::string::String; 0]
+        );
     }
 
     #[test]
@@ -640,16 +651,16 @@ mod tests {
         assert_eq!(config().labels(), ["dog", "person"]);
         assert_eq!(config().zones(""), ["lawn", "path", "step"]);
         assert_eq!(config().zones("yard"), ["lawn", "path"]);
-        assert!(config().zones("nowhere").is_empty());
+        assert_eq!(config().zones("nowhere"), [] as [std::string::String; 0]);
     }
 
     #[test]
     fn genai_roles_from_one_provider_or_many() {
         let roles = config().genai_roles();
         assert_eq!(roles.into_iter().collect::<Vec<_>>(), ["descriptions"]);
-        let one = Config(json!({"genai": {"provider": "openai"}}));
+        let one = cfg(json!({"genai": {"provider": "openai"}}));
         assert_eq!(one.genai_roles().len(), 3);
-        assert!(Config(json!({"genai": {"provider": ""}}))
+        assert!(cfg(json!({"genai": {"provider": ""}}))
             .genai_roles()
             .is_empty());
         assert!(Config::default().genai_roles().is_empty());
@@ -678,8 +689,8 @@ mod tests {
     fn review_labels() {
         let item = json!({"data": {"objects": ["person", "person-verified", "car"],
                                    "audio": ["dog_bark"]}});
-        assert_eq!(labels_text(&item), "Person, Car, Dog bark");
-        assert_eq!(labels_text(&json!({})), "");
+        assert_eq!(labels_text(&rv(&item)), "Person, Car, Dog bark");
+        assert_eq!(labels_text(&rv(&json!({}))), "");
     }
 
     #[test]
@@ -736,33 +747,38 @@ mod tests {
         assert_eq!(sub_label(&json!({"sub_label": null})), "");
         let t = texts(&json!(["a", {"description": "b"}, {"text": "c"}, {"x": 1}]));
         assert_eq!(t, ["a", "b", "c", "{\"x\":1}"]);
-        assert!(texts(&json!("not a list")).is_empty());
+        assert_eq!(texts(&json!("not a list")), [] as [std::string::String; 0]);
     }
 
     #[test]
     fn tray_items_and_notifications() {
         let r = json!({"id": "1", "camera": "yard", "start_time": 10.2, "severity": "alert",
                        "data": {"objects": ["dog"], "metadata": {"title": "", "shortSummary": "A dog"}}});
-        let t = tray_item(&r, "Yard", "Motion", "file:///t.jpg", "http://c");
+        let t = tray_item(&rv(&r), "Yard", "Motion", "file:///t.jpg", "http://c");
         assert_eq!(t["labels"], "Dog");
         assert_eq!(t["summary"], "A dog");
         assert_eq!(t["reviewed"], false);
         assert_eq!(
-            tray_item(&json!({}), "", "Motion", "", "")["labels"],
+            tray_item(&rv(&json!({})), "", "Motion", "", "")["labels"],
             "Motion"
         );
         assert_eq!(
-            review_clip_path(&r, 20.0),
+            review_clip_path(&rv(&r), 20.0),
             "/api/yard/start/8/end/22/clip.mp4"
         );
         let new = json!({"type": "new", "after": r});
-        assert!(worth_notifying(&new, true, false, &[]));
-        assert!(!worth_notifying(&new, false, true, &[]));
-        assert!(!worth_notifying(&new, true, true, &["yard".to_owned()]));
+        assert!(worth_notifying(&upd(&new), true, false, &[]));
+        assert!(!worth_notifying(&upd(&new), false, true, &[]));
+        assert!(!worth_notifying(
+            &upd(&new),
+            true,
+            true,
+            &["yard".to_owned()]
+        ));
         let promoted = json!({"type": "update", "before": {"severity": "detection"}, "after": r});
-        assert!(worth_notifying(&promoted, true, false, &[]));
+        assert!(worth_notifying(&upd(&promoted), true, false, &[]));
         let update = json!({"type": "update", "before": {"severity": "alert"}, "after": r});
-        assert!(!worth_notifying(&update, true, true, &[]));
+        assert!(!worth_notifying(&upd(&update), true, true, &[]));
     }
 
     #[test]
@@ -785,16 +801,31 @@ mod tests {
         assert!(truthy(&json!(1)) && !truthy(&json!("")) && !truthy(&json!(null)));
         let r = json!({"id": "1", "severity": "alert", "camera": "yard",
                        "data": {"objects": ["dog"], "zones": ["lawn"]}});
-        assert!(review_matches(&r, "alert", "", "", ""));
-        assert!(review_matches(&r, "alert", "yard", "dog", "lawn"));
-        assert!(!review_matches(&r, "detection", "", "", ""));
-        assert!(!review_matches(&r, "alert", "", "cat", ""));
+        assert!(review_matches(&rv(&r), Severity::Alert, "", "", ""));
+        assert!(review_matches(
+            &rv(&r),
+            Severity::Alert,
+            "yard",
+            "dog",
+            "lawn"
+        ));
+        assert!(!review_matches(&rv(&r), Severity::Detection, "", "", ""));
+        assert!(!review_matches(&rv(&r), Severity::Alert, "", "cat", ""));
         let list = json!([r, {"id": "2", "has_been_reviewed": true}, {"id": "3"}]);
-        assert_eq!(unreviewed_ids(&list), ["1", "3"]);
+        assert_eq!(unreviewed_ids(&model::reviews(&list)), ["1", "3"]);
         let rs = json!([{"start_time": 100.0}, {"start_time": 50.0}, {"start_time": 200.0}]);
-        assert_eq!(next_review_start(&rs, 100.0, 1), Some(200.0));
-        assert_eq!(next_review_start(&rs, 100.0, -1), Some(50.0));
-        assert_eq!(next_review_start(&rs, 104.0, -1), Some(50.0));
-        assert_eq!(next_review_start(&rs, 250.0, 1), None);
+        assert_eq!(
+            next_review_start(&model::reviews(&rs), 100.0, 1),
+            Some(200.0)
+        );
+        assert_eq!(
+            next_review_start(&model::reviews(&rs), 100.0, -1),
+            Some(50.0)
+        );
+        assert_eq!(
+            next_review_start(&model::reviews(&rs), 104.0, -1),
+            Some(50.0)
+        );
+        assert_eq!(next_review_start(&model::reviews(&rs), 250.0, 1), None);
     }
 }

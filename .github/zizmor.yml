@@ -1,0 +1,6 @@
+# zizmor's workflow audit. The rolling distributions (Tumbleweed, Arch) are
+# meant to float: CI builds against whatever they ship today.
+rules:
+  unpinned-images:
+    ignore:
+      - ci.yml

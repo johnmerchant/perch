@@ -55,6 +55,15 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.1.7" date="2026-12-20">
+      <description>
+        <ul>
+          <li>The main live stream is now the first one in the camera's configuration, as in Frigate.</li>
+          <li>A URL with a percent sign before a non-ASCII character no longer crashes Perch.</li>
+          <li>Frigate's answers are read more carefully: one unexpected field no longer affects the rest.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.6" date="2026-12-18">
       <description>
         <ul>

@@ -1,7 +1,8 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls as Controls
 import QtQuick.Layouts
-import org.kde.kirigami as Kirigami
 import org.kde.kirigamiaddons.dateandtime as DateAndTime
 
 // Pick one day, or any: for filters. `day` is that day's local midnight in
@@ -14,7 +15,7 @@ RowLayout {
     Controls.ToolButton {
         icon.name: "view-calendar-day"
         text: button.day > 0 ? Qt.formatDate(new Date(button.day * 1000), Locale.ShortFormat) : qsTr("Any day")
-        onClicked: { picker.active = true; picker.item.open() }
+        onClicked: { picker.active = true; (picker.item as DateAndTime.DatePopup).open() }
         Controls.ToolTip.text: qsTr("Show one day only")
         Controls.ToolTip.visible: hovered
     }

@@ -87,17 +87,14 @@ pub fn parse(line: &str) -> Option<Request> {
 /// to show itself.
 pub fn claim() -> bool {
     let Ok(addr) = address() else { return true };
-    match UnixListener::bind_addr(&addr) {
-        Ok(l) => {
-            *LISTENER.lock().unwrap() = Some(l);
-            true
-        }
+    if let Ok(l) = UnixListener::bind_addr(&addr) {
+        *crate::sync::lock(&LISTENER) = Some(l);
+        true
+    } else {
         // Pass on the launcher's activation token, so the running copy may
         // raise its window on Wayland. No answer: a stale name; carry on.
-        Err(_) => {
-            let token = std::env::var("XDG_ACTIVATION_TOKEN").unwrap_or_default();
-            ask(&format!("activate {token}")).is_none()
-        }
+        let token = std::env::var("XDG_ACTIVATION_TOKEN").unwrap_or_default();
+        ask(&format!("activate {token}")).is_none()
     }
 }
 
@@ -116,10 +113,10 @@ pub fn ask(line: &str) -> Option<String> {
 /// Answer requests from other processes (on a background thread): `handle`
 /// returns the reply, if the request has one.
 pub fn listen(handle: impl Fn(Request) -> Option<String> + Send + 'static) {
-    let Some(listener) = LISTENER.lock().unwrap().take() else {
+    let Some(listener) = crate::sync::lock(&LISTENER).take() else {
         return;
     };
-    std::thread::Builder::new()
+    let started = std::thread::Builder::new()
         .name("instance".into())
         .spawn(move || {
             for mut conn in listener.incoming().flatten() {
@@ -133,8 +130,10 @@ pub fn listen(handle: impl Fn(Request) -> Option<String> + Send + 'static) {
                     let _ = conn.write_all(format!("{reply}\n").as_bytes());
                 }
             }
-        })
-        .expect("spawn the instance listener");
+        });
+    if let Err(e) = started {
+        log::error!("a second copy of Perch cannot reach this one: {e}");
+    }
 }
 
 #[cfg(test)]
@@ -147,7 +146,7 @@ mod tests {
             parse("activate tok\n"),
             Some(Request::Activate("tok".into()))
         );
-        assert_eq!(parse("activate \n"), Some(Request::Activate("".into())));
+        assert_eq!(parse("activate \n"), Some(Request::Activate(String::new())));
         assert_eq!(parse("status\n"), Some(Request::Status { expanded: false }));
         assert_eq!(
             parse("status expanded\n"),
@@ -166,7 +165,7 @@ mod tests {
         );
         assert_eq!(
             parse("command open"),
-            Some(Request::Command("open".into(), "".into()))
+            Some(Request::Command("open".into(), String::new()))
         );
     }
 

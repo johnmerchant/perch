@@ -57,6 +57,9 @@ Kirigami.Dialog {
             Layout.preferredHeight: Kirigami.Units.gridUnit * 14
             active: dialog.fileUrl !== ""
             source: "ShareView.qml"
+            // The item is a ShareView, left untyped: naming its type here
+            // would load Purpose, which Perch runs without.
+            // qmllint disable missing-property
             onLoaded: {
                 item.inputData = { urls: [dialog.fileUrl], mimeType: dialog.mimeType }
                 item.finished.connect((output, error, message) => {

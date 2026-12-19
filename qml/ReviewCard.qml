@@ -82,7 +82,7 @@ Controls.ItemDelegate {
                 Layout.fillWidth: true
                 text: App.client.cameraName(card.item.camera)
                     + ((card.item.data && card.item.data.zones && card.item.data.zones.length)
-                       ? " · " + App.client.labelNames(card.item.data.zones).join(", ") : "")
+                       ? " · " + App.client.labelNamesText(card.item.data.zones) : "")
                 elide: Text.ElideRight
                 opacity: 0.8
             }

@@ -60,12 +60,15 @@ pub mod qobject {
 }
 
 use crate::frigate;
+use crate::model;
 use crate::session;
 use crate::variant::to_variant;
 use core::pin::Pin;
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{QString, QVariant};
+use serde::Serialize;
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -105,43 +108,59 @@ fn wire(messages: &[Value]) -> Vec<Value> {
 
 const ATTACHED: &str = "[attached_event:";
 
-/// "[attached_event:ID]\n\ntext" as (text, ID).
-fn split_attached(text: &str) -> (&str, &str) {
+/// "[`attached_event:ID`]\n\ntext" as (text, ID).
+pub(crate) fn split_attached(text: &str) -> (&str, &str) {
     text.strip_prefix(ATTACHED)
         .and_then(|rest| rest.split_once("]\n\n"))
         .map_or((text, ""), |(id, text)| (text, id))
 }
 
-fn tool_name(call: &Value) -> &str {
-    call["function"]["name"]
-        .as_str()
-        .or_else(|| call["name"].as_str())
-        .unwrap_or("")
+/// A row of the conversation as QML shows it (`kind` says which).
+#[derive(Serialize, Debug, PartialEq)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum Row {
+    /// A question, and the tracked object attached to it (an id, or "").
+    User {
+        text: String,
+        attached: String,
+    },
+    /// The tools Frigate used, and the tracked objects they found.
+    Tools {
+        names: Vec<String>,
+        found: Vec<String>,
+    },
+    Answer {
+        text: String,
+    },
+    /// Frigate's reasoning, while it has no answer yet.
+    Thinking {
+        text: String,
+    },
+    Waiting {
+        text: String,
+    },
 }
 
-/// The tracked objects a tool call found: search_objects answers with a
-/// list of them, find_similar_objects with {anchor, results}.
-fn found_objects(calls: &[Value], responses: &serde_json::Map<String, Value>) -> Vec<String> {
-    let mut ids = Vec::new();
+/// The tracked objects a tool call found: `search_objects` answers with a
+/// list of them, `find_similar_objects` with {anchor, results}.
+fn found_objects(calls: &[model::ToolCall], responses: &BTreeMap<&str, &Value>) -> Vec<String> {
+    let mut ids: Vec<String> = Vec::new();
     for call in calls {
-        let Some(response) = call["id"].as_str().and_then(|id| responses.get(id)) else {
+        let Some(response) = responses.get(call.id.as_str()) else {
             continue;
         };
         let parsed = match response {
             Value::String(s) => serde_json::from_str(s).unwrap_or(Value::Null),
-            v => v.clone(),
+            v => (*v).clone(),
         };
-        let items = match tool_name(call) {
-            "search_objects" => parsed,
-            "find_similar_objects" => parsed["results"].clone(),
-            _ => Value::Null,
+        let found: Vec<model::Found> = match call.tool() {
+            "search_objects" => model::list(&parsed),
+            "find_similar_objects" => model::from_value::<model::Similar>(&parsed).results,
+            _ => Vec::new(),
         };
-        for id in frigate::items(&items)
-            .iter()
-            .filter_map(|i| i["id"].as_str())
-        {
-            if !ids.iter().any(|known| known == id) {
-                ids.push(id.to_owned());
+        for f in found {
+            if !f.id.is_empty() && !ids.contains(&f.id) {
+                ids.push(f.id);
             }
         }
     }
@@ -150,32 +169,39 @@ fn found_objects(calls: &[Value], responses: &serde_json::Map<String, Value>) ->
 
 /// The conversation as rows: what was asked, the tools Frigate used and
 /// what they found, and the answers. System and tool messages stay out.
-pub fn rows(chain: &[Value], busy: bool, text: &str, reasoning: &str) -> Vec<Value> {
-    let responses: serde_json::Map<String, Value> = chain
+pub fn rows(chain: &[Value], busy: bool, text: &str, reasoning: &str) -> Vec<Row> {
+    let chain: Vec<model::ChatMessage> = chain.iter().map(model::from_value).collect();
+    let responses: BTreeMap<&str, &Value> = chain
         .iter()
-        .filter(|m| m["role"] == "tool")
-        .filter_map(|m| Some((m["tool_call_id"].as_str()?.to_owned(), m["content"].clone())))
+        .filter(|m| m.role == model::Role::Tool)
+        .filter_map(|m| Some((m.tool_call_id.as_deref()?, &m.content)))
         .collect();
     let mut out = Vec::new();
-    for m in chain {
-        match m["role"].as_str() {
-            Some("user") => {
-                let (text, attached) = split_attached(m["content"].as_str().unwrap_or(""));
-                out.push(json!({"kind": "user", "text": text, "attached": attached}));
+    for m in &chain {
+        match m.role {
+            model::Role::User => {
+                let (text, attached) = split_attached(m.text());
+                out.push(Row::User {
+                    text: text.to_owned(),
+                    attached: attached.to_owned(),
+                });
             }
-            Some("assistant") => {
-                let calls = frigate::items(&m["tool_calls"]);
-                if !calls.is_empty() {
-                    let names: Vec<&str> = calls
+            model::Role::Assistant => {
+                if !m.tool_calls.is_empty() {
+                    let names = m
+                        .tool_calls
                         .iter()
-                        .map(tool_name)
+                        .map(model::ToolCall::tool)
                         .filter(|n| !n.is_empty())
+                        .map(str::to_owned)
                         .collect();
-                    let found = found_objects(&calls, &responses);
-                    out.push(json!({"kind": "tools", "names": names, "found": found}));
+                    let found = found_objects(&m.tool_calls, &responses);
+                    out.push(Row::Tools { names, found });
                 }
-                if let Some(answer) = m["content"].as_str().filter(|s| !s.trim().is_empty()) {
-                    out.push(json!({"kind": "answer", "text": answer}));
+                if !m.text().trim().is_empty() {
+                    out.push(Row::Answer {
+                        text: m.text().to_owned(),
+                    });
                 }
             }
             _ => {}
@@ -183,10 +209,16 @@ pub fn rows(chain: &[Value], busy: bool, text: &str, reasoning: &str) -> Vec<Val
     }
     if busy {
         if !reasoning.is_empty() && text.is_empty() {
-            out.push(json!({"kind": "thinking", "text": reasoning}));
+            out.push(Row::Thinking {
+                text: reasoning.to_owned(),
+            });
         }
-        let kind = if text.is_empty() { "waiting" } else { "answer" };
-        out.push(json!({"kind": kind, "text": text}));
+        let text = text.to_owned();
+        out.push(if text.is_empty() {
+            Row::Waiting { text }
+        } else {
+            Row::Answer { text }
+        });
     }
     out
 }
@@ -217,7 +249,8 @@ impl qobject::FrigateChat {
         let chain = if r.busy { &r.streaming } else { &r.chain };
         let rows = rows(chain, r.busy, &r.text, &r.reasoning);
         let empty = r.chain.is_empty() && !r.busy;
-        self.as_mut().set_rows(to_variant(&Value::Array(rows)));
+        let rows = serde_json::to_value(rows).unwrap_or_default();
+        self.as_mut().set_rows(to_variant(&rows));
         self.as_mut().set_empty(empty);
     }
 
@@ -368,23 +401,24 @@ mod tests {
             json!({"role": "tool", "tool_call_id": "c2", "content": {"results": [{"id": "b"}, {"id": "c"}]}}),
             json!({"role": "assistant", "content": "A visitor."}),
         ];
-        let r = rows(&chain, false, "", "");
+        // What QML receives.
+        let shown = |r: Vec<Row>| serde_json::to_value(r).unwrap();
         assert_eq!(
-            r,
-            [
-                json!({"kind": "user", "text": "who is this?", "attached": "ev1"}),
-                json!({"kind": "tools", "names": ["search_objects", "find_similar_objects"],
-                   "found": ["a", "b", "c"]}),
-                json!({"kind": "answer", "text": "A visitor."}),
-            ]
+            shown(rows(&chain, false, "", "")),
+            json!([
+                {"kind": "user", "text": "who is this?", "attached": "ev1"},
+                {"kind": "tools", "names": ["search_objects", "find_similar_objects"],
+                 "found": ["a", "b", "c"]},
+                {"kind": "answer", "text": "A visitor."},
+            ])
         );
         let waiting = rows(&chain[..2], true, "", "hmm");
         assert_eq!(
-            waiting[1..],
-            [
-                json!({"kind": "thinking", "text": "hmm"}),
-                json!({"kind": "waiting", "text": ""})
-            ]
+            shown(waiting.into_iter().skip(1).collect()),
+            json!([
+                {"kind": "thinking", "text": "hmm"},
+                {"kind": "waiting", "text": ""}
+            ])
         );
     }
 

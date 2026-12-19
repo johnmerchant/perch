@@ -47,6 +47,6 @@ Item {
         cache: false
         asynchronous: true
         visible: !root._aFront
-        onStatusChanged: if (status === Image.Ready && root._aFront && source != "") root._aFront = false
+        onStatusChanged: if (status === Image.Ready && root._aFront && source.toString() !== "") root._aFront = false
     }
 }

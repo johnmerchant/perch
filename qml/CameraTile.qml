@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls as Controls
 import QtQuick.Layouts
@@ -90,7 +92,7 @@ Controls.ItemDelegate {
                 }
                 Rectangle {
                     visible: !!tile.state_.motion
-                    width: Kirigami.Units.smallSpacing * 2; height: width; radius: width / 2
+                    implicitWidth: Kirigami.Units.smallSpacing * 2; implicitHeight: implicitWidth; radius: width / 2
                     color: Kirigami.Theme.negativeTextColor
                     Controls.ToolTip.text: qsTr("Motion")
                     Controls.ToolTip.visible: motionHover.hovered

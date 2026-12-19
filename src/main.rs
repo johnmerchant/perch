@@ -2,11 +2,15 @@ mod chat_object;
 mod client_object;
 mod events;
 mod frigate;
+#[cfg(test)]
+mod fuzz;
 mod instance;
+mod model;
 mod native;
 mod proxy;
 mod request_object;
 mod session;
+mod sync;
 mod tray;
 mod variant;
 

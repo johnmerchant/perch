@@ -19,10 +19,12 @@ pub type Outbox = mpsc::Sender<(String, String)>;
 
 pub fn spawn(session: Arc<Session>, on_event: impl Fn(Event) + Send + 'static) -> Outbox {
     let (tx, rx) = mpsc::channel::<(String, String)>();
-    std::thread::Builder::new()
+    if let Err(e) = std::thread::Builder::new()
         .name("frigate-ws".into())
         .spawn(move || run(session, rx, on_event))
-        .expect("spawn the event socket");
+    {
+        log::error!("no live updates: could not start their thread: {e}");
+    }
     tx
 }
 
@@ -103,7 +105,7 @@ fn envelope(topic: &str, payload: &str) -> String {
 
 /// Split a message into its topic and payload; a payload that is not a
 /// string (it usually is: JSON within JSON) is passed on as JSON text.
-fn parse(text: &str) -> Option<(String, String)> {
+pub(crate) fn parse(text: &str) -> Option<(String, String)> {
     let v: serde_json::Value = serde_json::from_str(text).ok()?;
     let topic = v.get("topic")?.as_str()?.to_owned();
     let payload = match v.get("payload") {

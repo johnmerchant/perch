@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls as Controls
 import org.kde.kirigami as Kirigami
@@ -64,20 +66,21 @@ Item {
     Repeater {
         model: 25
         Item {
+            id: tick
             required property int index
             x: line.width * index / 24
             height: line.height
             Rectangle {
                 width: 1
-                height: line.axis ? (index % 6 === 0 ? Kirigami.Units.gridUnit * 0.6 : Kirigami.Units.gridUnit * 0.3) : line.height
+                height: line.axis ? (tick.index % 6 === 0 ? Kirigami.Units.gridUnit * 0.6 : Kirigami.Units.gridUnit * 0.3) : line.height
                 anchors.bottom: parent.bottom
                 anchors.bottomMargin: line.axis ? line._axis - height : 0
                 color: Kirigami.Theme.textColor
-                opacity: line.axis ? 0.4 : (index % 6 === 0 ? 0.35 : 0.12)
+                opacity: line.axis ? 0.4 : (tick.index % 6 === 0 ? 0.35 : 0.12)
             }
             Controls.Label {
-                visible: line.axis && index % 3 === 0 && index < 24
-                text: (index < 10 ? "0" : "") + index + ":00"
+                visible: line.axis && tick.index % 3 === 0 && tick.index < 24
+                text: (tick.index < 10 ? "0" : "") + tick.index + ":00"
                 font: Kirigami.Theme.smallFont
                 opacity: 0.7
                 anchors.bottom: parent.bottom

@@ -1,7 +1,6 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
-import QtQuick.Controls as Controls
-import QtQuick.Layouts
-import org.kde.kirigami as Kirigami
 import org.kde.kirigamiaddons.formcard as FormCard
 import dev.johnmerchant.perch
 
@@ -22,7 +21,7 @@ FormCard.FormCardPage {
             icon.name: "system-log-out"
             text: qsTr("Sign Out")
             description: qsTr("Also forgets the password saved in KWallet")
-            onClicked: { App.client.logout(true); applicationWindow().showConnect() }
+            onClicked: { App.client.logout(true); App.window.showConnect() }
         }
     }
 

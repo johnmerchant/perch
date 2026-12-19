@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls as Controls
 import QtQuick.Layouts
@@ -11,6 +13,12 @@ import dev.johnmerchant.perch
 // with each turn and is sent again with the next, as Frigate's web UI does.
 Kirigami.Page {
     id: page
+
+    /// A conversation row's loader: the row (a `Row` from Rust) for the
+    /// component it loads.
+    component RowLoader: Loader {
+        property var row
+    }
     title: qsTr("Ask")
     padding: 0
 
@@ -107,7 +115,7 @@ Kirigami.Page {
             onContentHeightChanged: if (following) Qt.callLater(positionViewAtEnd)
             Controls.ScrollBar.vertical: Controls.ScrollBar {}
 
-            delegate: Loader {
+            delegate: RowLoader {
                 required property var modelData
                 width: ListView.view.width
                 sourceComponent: modelData.kind === "user" ? userRow
@@ -115,7 +123,7 @@ Kirigami.Page {
                                : modelData.kind === "thinking" ? thinkingRow
                                : modelData.kind === "waiting" ? waitingRow
                                : answerRow
-                property var row: modelData
+                row: modelData
             }
 
             Kirigami.PlaceholderMessage {
@@ -238,7 +246,7 @@ Kirigami.Page {
         id: userRow
         Item {
             id: u
-            readonly property var row: parent.row
+            readonly property var row: (parent as RowLoader).row
             implicitHeight: bubble.implicitHeight
             Rectangle {
                 id: bubble
@@ -256,7 +264,7 @@ Kirigami.Page {
                     width: Kirigami.Units.gridUnit * 2.5; height: width
                     fillMode: Image.PreserveAspectCrop
                     source: visible ? App.client.image("/api/events/" + u.row.attached + "/thumbnail.webp") : ""
-                    MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: applicationWindow().openEventId(u.row.attached) }
+                    MouseArea { anchors.fill: parent; cursorShape: Qt.PointingHandCursor; onClicked: App.window.openEventId(u.row.attached) }
                 }
                 Kirigami.SelectableLabel {
                     id: userText
@@ -276,7 +284,7 @@ Kirigami.Page {
         Kirigami.SelectableLabel {
             leftPadding: Kirigami.Units.largeSpacing
             rightPadding: Kirigami.Units.largeSpacing * 3
-            text: parent.row.text
+            text: (parent as RowLoader).row.text
             textFormat: Text.MarkdownText
             wrapMode: Text.Wrap
             onLinkActivated: link => Qt.openUrlExternally(link)
@@ -288,7 +296,7 @@ Kirigami.Page {
         Controls.Label {
             leftPadding: Kirigami.Units.largeSpacing
             rightPadding: Kirigami.Units.largeSpacing * 3
-            text: qsTr("Thinking…") + "\n" + parent.row.text.slice(-400)
+            text: qsTr("Thinking…") + "\n" + (parent as RowLoader).row.text.slice(-400)
             wrapMode: Text.Wrap
             opacity: 0.6
             font: Kirigami.Theme.smallFont
@@ -308,7 +316,7 @@ Kirigami.Page {
         id: toolsRow
         ColumnLayout {
             id: tools
-            readonly property var row: parent.row
+            readonly property var row: (parent as RowLoader).row
             spacing: Kirigami.Units.smallSpacing
             Controls.Label {
                 Layout.leftMargin: Kirigami.Units.largeSpacing
@@ -325,11 +333,12 @@ Kirigami.Page {
                 Repeater {
                     model: tools.row.found.slice(0, 12)
                     Controls.ItemDelegate {
+                        id: found
                         required property string modelData
                         padding: 0
                         width: Kirigami.Units.gridUnit * 6
                         height: width * 9 / 16
-                        onClicked: applicationWindow().openEventId(modelData)
+                        onClicked: App.window.openEventId(modelData)
                         Controls.ToolTip.text: qsTr("Open this tracked object")
                         Controls.ToolTip.visible: hovered
                         contentItem: Rectangle {
@@ -340,7 +349,7 @@ Kirigami.Page {
                                 anchors.fill: parent
                                 fillMode: Image.PreserveAspectCrop
                                 asynchronous: true
-                                source: App.client.image("/api/events/" + modelData + "/thumbnail.webp")
+                                source: App.client.image("/api/events/" + found.modelData + "/thumbnail.webp")
                             }
                         }
                     }

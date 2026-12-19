@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Controls as Controls
 import QtQuick.Layouts
@@ -126,7 +128,7 @@ Kirigami.ScrollablePage {
             width: grid.cellWidth
             height: grid.cellHeight
             padding: Kirigami.Units.smallSpacing
-            onClicked: applicationWindow().openEvent(ev)
+            onClicked: App.window.openEvent(ev)
             Controls.ToolTip.text: App.client.labelName(ev.label) + " · " + App.client.cameraName(ev.camera) + "\n" + App.dateTime(ev.start_time)
             Controls.ToolTip.visible: hovered
             Controls.ToolTip.delay: Kirigami.Units.toolTipDelay

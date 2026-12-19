@@ -64,7 +64,7 @@
           default = pkgs.mkShell {
             # Debug C++ builds trip glibc's _FORTIFY_SOURCE warning on every file.
             hardeningDisable = [ "fortify" ];
-            packages = (with pkgs; [ cargo rustc clippy rustfmt rust-analyzer pkg-config dbus openssl ]) ++ qtDeps pkgs;
+            packages = (with pkgs; [ cargo rustc clippy rustfmt rust-analyzer pkg-config dbus openssl jq ]) ++ qtDeps pkgs;
             # Ours first, then the session's own (Plasma's platform theme).
             shellHook = ''
               export QMAKE=${qtEnv pkgs}/bin/qmake
