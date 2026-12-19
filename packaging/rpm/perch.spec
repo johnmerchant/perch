@@ -6,7 +6,7 @@
 %global debug_package %{nil}
 
 Name:           perch
-Version:        %{!?perch_version:0.1.6}%{?perch_version}
+Version:        %{!?perch_version:0.1.7}%{?perch_version}
 Release:        1%{?dist}
 Summary:        Desktop client for the Frigate NVR
 License:        GPL-3.0-or-later
@@ -101,6 +101,11 @@ appstreamcli validate --no-net %{buildroot}%{_datadir}/metainfo/dev.johnmerchant
 %{_datadir}/icons/hicolor/*/apps/dev.johnmerchant.Perch*
 
 %changelog
+* Sun Dec 20 2026 John Merchant <john@johnmerchant.dev> - 0.1.7-1
+- Main live stream really is the first in the camera's config
+- A "%" before a non-ASCII character in a URL no longer crashes Perch
+- Frigate's data read leniently and typed; QML typed and linted
+
 * Fri Dec 18 2026 John Merchant <john@johnmerchant.dev> - 0.1.6-1
 - Live video: Automatic stream choice, sub-stream in the grid, main on its own
 - Live video says what to install when a camera needs a missing codec
