@@ -1,0 +1,56 @@
+# The Snap Store package. CI builds it (the snap job); see docs/packaging.md.
+name: perch
+title: Perch
+summary: Desktop client for the Frigate NVR
+description: |
+  Perch is a native desktop client for the Frigate network video recorder,
+  built with Qt, Kirigami and Rust: live cameras, review items, tracked
+  objects, recordings, exports and system status, with a tray icon and
+  desktop notifications for alerts.
+adopt-info: perch
+license: GPL-3.0-or-later
+base: core24
+grade: stable
+confinement: strict
+platforms:
+  amd64:
+
+apps:
+  perch:
+    command: usr/bin/perch
+    desktop: usr/share/applications/dev.johnmerchant.Perch.desktop
+    common-id: dev.johnmerchant.Perch
+    extensions: [kde-neon-6]
+    plugs:
+      - network
+      - home
+      # The login is kept in the desktop's secret store (KWallet, GNOME Keyring).
+      - password-manager-service
+
+parts:
+  perch:
+    plugin: nil
+    source: .
+    parse-info: [usr/share/metainfo/dev.johnmerchant.Perch.metainfo.xml]
+    build-packages:
+      - build-essential
+      - lld
+      - pkg-config
+      - curl
+      - libdbus-1-dev
+      - libssl-dev
+    override-pull: |
+      craftctl default
+      craftctl set version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)"
+    override-build: |
+      # Rust from rustup: the archive's is older than the crates need.
+      export RUSTUP_HOME="$CRAFT_PART_BUILD/.rustup" CARGO_HOME="$CRAFT_PART_BUILD/.cargo"
+      curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+      export PATH="$CARGO_HOME/bin:$PATH"
+      # Qt from the KDE neon SDK snap the extension mounts.
+      export QMAKE="$(command -v qmake6 || command -v qmake)"
+      cargo build --release --locked
+      sh packaging/install.sh "$CRAFT_PART_INSTALL" /usr target/release/perch
+      # The desktop file's icon, as snapd wants it: a path inside the snap.
+      sed -i 's|^Icon=.*|Icon=${SNAP}/usr/share/icons/hicolor/scalable/apps/dev.johnmerchant.Perch.svg|' \
+        "$CRAFT_PART_INSTALL/usr/share/applications/dev.johnmerchant.Perch.desktop"

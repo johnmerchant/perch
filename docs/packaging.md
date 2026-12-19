@@ -69,6 +69,7 @@ Versions as of December 2026.
 | Ubuntu 26.10 | 6.11.2 | 6.29 | 1.13.1 | `.deb` |
 | Ubuntu 26.04 LTS | 6.10.2 | 6.24 | 1.11.0 | `.deb` |
 | Ubuntu 24.04 LTS | 6.4.2 | — | — | **Flatpak only** |
+| Debian testing | newest | newest | newest | `.deb` (`debiantesting`) |
 | Debian 13 (trixie, stable) | 6.8.2 | 6.13 | 1.7.0 | `.deb` |
 | Debian 12 (bookworm, LTS) | 6.4.2 | — | — | **Flatpak only** |
 | Fedora 45 | 6.12.1 | 6.33 | 1.16.1 | `.rpm` |
@@ -76,7 +77,9 @@ Versions as of December 2026.
 | openSUSE Tumbleweed | 6.12.1 | 6.33 | 1.16.2 | `.rpm` |
 | openSUSE Leap 16.1 | 6.11.0 | 6.25 | 1.12.0 | `.rpm` |
 | openSUSE Leap 16.0 | 6.9.1 | 6.16 | 1.9.0 | `.rpm` |
+| AlmaLinux, Rocky, RHEL 10 (with EPEL) | 6.10.1 | 6.30 | 1.13.1 | `.rpm` (`.el10`) |
 | Arch Linux | 6.12.1 | 6.33 | 1.16.2 | `.pkg.tar.zst`, AUR `PKGBUILD` |
+| Any distribution with snapd | KDE neon SDK | | | Snap (`core24`, `kde-neon-6`) |
 | Any distribution with Flatpak | 6.11.3 | 6.32 | 1.16.2 | Flatpak (KDE runtime 6.11) |
 
 **Gaps:**
@@ -101,6 +104,16 @@ Versions as of December 2026.
   those, and says what to install when a camera needs one that's missing
   (in its live view and in Settings). Video playback on Fedora wasn't
   tested.
+- **Enterprise Linux 10** gets KDE Frameworks from EPEL and Qt's private
+  headers from CRB; the build script turns both on, and users need EPEL
+  enabled to install.
+- **Debian testing** moves under the package, so its `.deb` is rebuilt with
+  each release and may need a new release when testing changes a library.
+- **The Snap** is built in CI and attached to releases; publishing it on the
+  Snap Store waits on a store account (see Cutting a release).
+- **No AppImage.** Built from Nix, it has to carry Mesa and LLVM (over
+  800 MB); built the usual way, it needs an old distribution with KDE
+  Frameworks 6, which doesn't exist. The Flatpak covers the same ground.
 - Packages are built for **x86_64** only. The scripts work on aarch64, but CI
   doesn't run there.
 
@@ -332,6 +345,10 @@ release assets are:
 
 Each package also gets a provenance attestation on GitHub; see
 [Signing](#signing).
+
+The Snap goes on the release but not yet on the Snap Store: that needs a
+Snapcraft account that has registered the name, and its credentials
+(`snapcraft export-login`) as a repository secret for a publishing step.
 
 If a build fails, fix it, delete the tag (`git push --delete origin v0.2.0`),
 and tag again.
