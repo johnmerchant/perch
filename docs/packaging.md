@@ -340,7 +340,7 @@ and tag again.
 
 After the release, the `repos` job (`.github/workflows/repos.yml`) rebuilds
 Perch's package repositories and publishes them on GitHub Pages, at
-<https://johnmerchant.github.io/perch/>. [`packaging/repos.sh`](../packaging/repos.sh)
+<https://www.johnmerchant.dev/perch/>. [`packaging/repos.sh`](../packaging/repos.sh)
 builds them from the last five releases' packages:
 
 - `apt/`: a suite per distribution (`debian13`, `ubuntu26.04`, ...), with a

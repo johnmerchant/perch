@@ -48,13 +48,13 @@ jobs:
         env:
           PERCH_SIGNING_KEY: ${{ secrets.PERCH_SIGNING_KEY }}
           PERCH_SIGNING_PASSPHRASE: ${{ secrets.PERCH_SIGNING_PASSPHRASE }}
-          OWNER: ${{ github.repository_owner }}
-          REPO: ${{ github.event.repository.name }}
+          # Where Pages serves this repository (the owner's custom domain).
+          URL: https://www.johnmerchant.dev/perch
         run: |
           mapfile -t dirs < order
           nix shell --inputs-from . nixpkgs#apt nixpkgs#createrepo_c nixpkgs#pacman \
             nixpkgs#flatpak nixpkgs#ostree nixpkgs#gnupg --command \
-            packaging/repos.sh site "https://${OWNER,,}.github.io/$REPO" "${dirs[@]}"
+            packaging/repos.sh site "$URL" "${dirs[@]}"
           rm -rf site/flatpak/repo/.lock site/flatpak/repo/tmp
           du -sh site
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
