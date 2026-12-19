@@ -55,14 +55,26 @@ The screenshots show test patterns from Perch's mock Frigate
   open the item or mark it reviewed; they can be paused from the tray or
   the menu. Closing the window keeps Perch running, and it can start with
   the session.
+- **Servers**: several Frigate servers, switched from the sidebar; each
+  with a home and an away address, chosen by which answers, and optional
+  HTTP headers for a proxy in front of it.
 - **Main menu**: File, View, Go, Notifications, Settings and Help, as KDE
   apps have; Ctrl+M hides it behind a button in the sidebar. Live video in
   the camera grid is a lasting toggle (View, the Live page, or Settings).
 
 Logging in works against Frigate's authenticated port (8971) or a proxy in
-front of it. The address and username are remembered; the password can be
-kept in KWallet (or any Secret Service store), and Perch logs in again with
-it when the session expires.
+front of it. Perch keeps a list of servers, each with its address and
+username, and switches between them from the foot of the sidebar or the
+File menu; the cameras, notifications and tray follow the server in use.
+A server can have a second address for when you're away from home (a VPN
+or a reverse proxy): Perch uses the home address when it answers within a
+few seconds and the away one otherwise, checks again when the network
+changes or the connection drops, and shows which it is using. A server can
+also have custom HTTP headers, such as a Cloudflare Access service token,
+sent with every request, live video included. Passwords and header values
+are kept in KWallet (or any Secret Service store), never in Perch's
+settings, and Perch logs in again with the password when the session
+expires.
 
 Not done: Frigate's configuration editor, face and license plate libraries,
 user management, and two-way audio.
@@ -127,6 +139,8 @@ isn't first on `PATH`.
 
 - `src/session.rs`: the logged-in session: HTTP, downloads and websockets to
   Frigate, logging in again when the token expires.
+- `src/servers.rs`: the saved servers (`servers.json` beside the
+  settings), which address to use, and custom headers.
 - `src/events.rs`: Frigate's event websocket (reviews, camera state, stats).
 - `src/proxy.rs`: a local HTTP server, private to the app, that streams
   recordings and go2rtc's live MSE video to Qt Multimedia.
@@ -175,8 +189,8 @@ For screenshots and headless checks (for example under
   `explore`, `history`, `exports`, `system[:cameras|storage|logs]`,
   `settings`, `about`), `camera[:name]`, `history[:name]`, `playback`,
   `event`, `popup` (the tray popup), `datepicker`, `export`, `fullscreen`,
-  `livevideo`, `signout`, or `notify` (sends the latest alert as a
-  notification). `livevideo` and `signout` change saved settings, so run
+  `livevideo`, `signout`, `servers` (the server menu), `addserver`, or
+  `notify` (sends the latest alert as a notification). `livevideo` and `signout` change saved settings, so run
   them with a scratch `XDG_CONFIG_HOME`.
 - `PERCH_INSTANCE` names a separate copy, so a test can run beside the
   user's own Perch (one copy runs per user otherwise).

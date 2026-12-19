@@ -3,6 +3,10 @@
 //! show test patterns. Nothing here is anyone's real data.
 //!
 //!   cargo run --manifest-path tools/mock-frigate/Cargo.toml -- [--port 5055] [--media DIR]
+//!       [--require-header 'Name: value']
+//!
+//! `--require-header` refuses (403) any request without that header, as a
+//! proxy in front of Frigate that wants an access token would.
 //!
 //! The media (colour-bar video, HLS recordings, snapshots) is made with
 //! ffmpeg into DIR on first run (`tools/mock-frigate-media.sh`). Times are
@@ -720,6 +724,7 @@ fn live_socket(request: tiny_http::Request, media: &Path, src: &str) {
 fn main() {
     let mut args = std::env::args().skip(1);
     let mut port = 5055u16;
+    let mut required: Option<(String, String)> = None;
     let mut media = PathBuf::from(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../target/mock-frigate"
@@ -728,8 +733,15 @@ fn main() {
         match a.as_str() {
             "--port" => port = args.next().and_then(|p| p.parse().ok()).expect("--port N"),
             "--media" => media = PathBuf::from(args.next().expect("--media DIR")),
+            "--require-header" => {
+                let h = args.next().expect("--require-header 'Name: value'");
+                let (n, v) = h.split_once(':').expect("--require-header 'Name: value'");
+                required = Some((n.trim().to_owned(), v.trim().to_owned()));
+            }
             _ => {
-                eprintln!("usage: mock_frigate [--port N] [--media DIR]");
+                eprintln!(
+                    "usage: mock_frigate [--port N] [--media DIR] [--require-header 'Name: value']"
+                );
                 std::process::exit(2);
             }
         }
@@ -748,7 +760,18 @@ fn main() {
     for mut request in server.incoming_requests() {
         let state = Arc::clone(&state);
         let media = media.clone();
+        let required = required.clone();
         std::thread::spawn(move || {
+            if let Some((name, value)) = &required {
+                let present = request.headers().iter().any(|h| {
+                    h.field.as_str().as_str().eq_ignore_ascii_case(name)
+                        && h.value.as_str() == value
+                });
+                if !present {
+                    let _ = request.respond(tiny_http::Response::empty(403));
+                    return;
+                }
+            }
             let url = request.url().to_owned();
             let method = request.method().as_str().to_owned();
             let (path, q) = split_url(&url);

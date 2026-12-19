@@ -12,9 +12,16 @@ pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
 const KEYRING_SERVICE: &str = "perch";
 
 pub struct Session {
-    /// e.g. `https://frigate.example`, without a trailing slash.
+    /// e.g. `https://frigate.example`, without a trailing slash: the
+    /// address in use, home or away.
     pub base: String,
     pub user: String,
+    /// The address the saved password is filed under: the server's home
+    /// address, whichever is in use.
+    pub key: String,
+    /// The server's custom headers (a proxy's access token, say), sent with
+    /// every request. Secret: never logged.
+    headers: Vec<(String, String)>,
     token: RwLock<Option<String>>,
     /// Held while logging in, so concurrent 401s cause one login.
     login_lock: Mutex<()>,
@@ -38,26 +45,49 @@ fn tls_connector() -> Result<native_tls::TlsConnector, native_tls::Error> {
     native_tls::TlsConnector::new()
 }
 
+fn agent(connect: Duration, recv: Duration) -> ureq::Agent {
+    let tls = ureq::tls::TlsConfig::builder()
+        .provider(ureq::tls::TlsProvider::NativeTls)
+        .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+        .build();
+    ureq::Agent::config_builder()
+        .tls_config(tls)
+        .http_status_as_error(false)
+        .timeout_connect(Some(connect))
+        .timeout_recv_response(Some(recv))
+        .build()
+        .into()
+}
+
+/// Whether a Frigate (or a proxy in front of one) answers at `base` within
+/// `wait`: any HTTP answer to `/api/version` counts, a refusal too.
+pub fn answers(base: &str, headers: &[(String, String)], wait: Duration) -> bool {
+    let agent = agent(wait, wait);
+    let mut req = agent.get(format!("{}/api/version", normalize_base(base)));
+    for (k, v) in headers {
+        req = req.header(k, v);
+    }
+    req.call().is_ok()
+}
+
 impl Session {
-    pub fn new(base: &str, user: &str) -> Arc<Self> {
-        let tls = ureq::tls::TlsConfig::builder()
-            .provider(ureq::tls::TlsProvider::NativeTls)
-            .root_certs(ureq::tls::RootCerts::PlatformVerifier)
-            .build();
-        let agent = ureq::Agent::config_builder()
-            .tls_config(tls)
-            .http_status_as_error(false)
-            .timeout_connect(Some(Duration::from_secs(10)))
-            .timeout_recv_response(Some(Duration::from_secs(30)))
-            .build()
-            .into();
+    pub fn new(base: &str, user: &str, key: &str, headers: Vec<(String, String)>) -> Arc<Self> {
         Arc::new(Self {
             base: normalize_base(base),
             user: user.to_owned(),
+            key: normalize_base(key),
+            headers,
             token: RwLock::new(None),
             login_lock: Mutex::new(()),
-            agent,
+            agent: agent(Duration::from_secs(10), Duration::from_secs(30)),
         })
+    }
+
+    /// The same login at another of the server's addresses.
+    pub fn moved(&self, base: &str) -> Arc<Self> {
+        let s = Self::new(base, &self.user, &self.key, self.headers.clone());
+        s.set_token(self.token());
+        s
     }
 
     pub fn token(&self) -> Option<String> {
@@ -74,10 +104,11 @@ impl Session {
 
     /// Log in with a password; on success the session holds the new token.
     pub fn login(&self, password: &str) -> Result<(), BoxError> {
-        let resp = self
-            .agent
-            .post(&self.url("/api/login"))
-            .send_json(serde_json::json!({ "user": self.user, "password": password }))?;
+        let mut req = self.agent.post(&self.url("/api/login"));
+        for (k, v) in &self.headers {
+            req = req.header(k, v);
+        }
+        let resp = req.send_json(serde_json::json!({ "user": self.user, "password": password }))?;
         match resp.status().as_u16() {
             200 => {}
             401 | 400 => return Err(Unauthorized.into()),
@@ -104,7 +135,7 @@ impl Session {
         if self.token().as_deref() != stale {
             return true;
         }
-        match saved_password(&self.base, &self.user) {
+        match saved_password(&self.key, &self.user) {
             Some(pw) => self.login(&pw).is_ok(),
             None => false,
         }
@@ -150,6 +181,9 @@ impl Session {
             let mut req = http::Request::builder().method(method).uri(self.url(path));
             if let Some(t) = &token {
                 req = req.header("authorization", format!("Bearer {t}"));
+            }
+            for (k, v) in &self.headers {
+                req = req.header(k, v);
             }
             for (k, v) in headers {
                 req = req.header(*k, *v);
@@ -209,6 +243,12 @@ impl Session {
                     .headers_mut()
                     .insert("authorization", format!("Bearer {t}").parse()?);
             }
+            for (k, v) in &self.headers {
+                request.headers_mut().insert(
+                    http::HeaderName::from_bytes(k.as_bytes())?,
+                    http::HeaderValue::from_str(v)?,
+                );
+            }
             let addr = std::net::ToSocketAddrs::to_socket_addrs(&(host.as_str(), port))?
                 .next()
                 .ok_or("could not resolve the server")?;
@@ -262,6 +302,31 @@ pub fn save_password(base: &str, user: &str, password: &str) -> Result<(), BoxEr
 pub fn forget_password(base: &str, user: &str) {
     if let Some(e) = keyring_entry(base, user) {
         let _ = e.delete_credential();
+    }
+}
+
+/// A server's custom headers live in the secret store as one entry,
+/// `Name: value` a line, under the server's id.
+fn headers_entry(id: &str) -> Option<keyring::Entry> {
+    keyring::Entry::new(KEYRING_SERVICE, &format!("headers@{id}")).ok()
+}
+
+pub fn saved_headers(id: &str) -> String {
+    headers_entry(id)
+        .and_then(|e| e.get_password().ok())
+        .unwrap_or_default()
+}
+
+/// Save a server's headers; empty `text` deletes them.
+pub fn save_headers(id: &str, text: &str) -> Result<(), BoxError> {
+    let entry = headers_entry(id).ok_or("no secret store")?;
+    if text.is_empty() {
+        match entry.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(e) => Err(e.into()),
+        }
+    } else {
+        entry.set_password(text).map_err(Into::into)
     }
 }
 
@@ -334,6 +399,64 @@ mod tests {
             Some("xyz")
         );
         assert_eq!(token_from_cookies(["a=b"].into_iter()), None);
+    }
+
+    /// A server that answers 200 only with `X-Token: abc`, and 403
+    /// otherwise, as a proxy wanting an access token does; and a port
+    /// with nothing on it.
+    fn guarded() -> (String, std::thread::JoinHandle<()>) {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let port = server.server_addr().to_ip().unwrap().port();
+        let handle = std::thread::spawn(move || {
+            for _ in 0..4 {
+                let Ok(req) = server.recv() else { return };
+                let ok = req
+                    .headers()
+                    .iter()
+                    .any(|h| h.field.equiv("x-token") && h.value.as_str() == "abc");
+                let _ = req.respond(tiny_http::Response::empty(if ok { 200 } else { 403 }));
+            }
+        });
+        (format!("http://127.0.0.1:{port}"), handle)
+    }
+
+    #[test]
+    fn sends_custom_headers() {
+        let (base, server) = guarded();
+        let token = vec![("X-Token".to_owned(), "abc".to_owned())];
+        let with = Session::new(&base, "", &base, token.clone());
+        let without = Session::new(&base, "", &base, Vec::new());
+        assert_eq!(
+            with.send("GET", "/api/config", None, &[]).unwrap().status(),
+            200
+        );
+        assert_eq!(
+            without
+                .send("GET", "/api/config", None, &[])
+                .unwrap()
+                .status(),
+            403
+        );
+        // Moving to another address keeps them.
+        let moved = with.moved(&base);
+        assert_eq!(
+            moved
+                .send("GET", "/api/version", None, &[])
+                .unwrap()
+                .status(),
+            200
+        );
+        // Any answer counts as answering, even a refusal.
+        assert!(answers(&base, &[], Duration::from_secs(5)));
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn nothing_answers_on_a_closed_port() {
+        let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", closed.local_addr().unwrap());
+        drop(closed);
+        assert!(!answers(&base, &[], Duration::from_secs(2)));
     }
 
     #[test]
