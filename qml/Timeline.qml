@@ -24,7 +24,7 @@ Item {
 
     implicitHeight: axis ? Kirigami.Units.gridUnit * 4 : Kirigami.Units.gridUnit * 1.6
 
-    function posX(t) { return (t - dayStart) / span * width }
+    function posX(t: real): real { return (t - dayStart) / span * width }
 
     Rectangle {
         anchors.fill: parent

@@ -31,26 +31,18 @@ Kirigami.Page {
 
     /// The wall-clock time playing: the single video's, or the furthest
     /// along of the grid's (sampled, as Repeater items are not bindable).
-    property real gridClock: 0
-    readonly property real clock: all ? gridClock : video.wallClock
-    readonly property bool playing: all ? gridPlaying : video.playing
-    property bool gridPlaying: false
-    Timer {
-        interval: 250
-        repeat: true
-        running: page.all && page.playStart > 0
-        onTriggered: {
-            let t = 0, any = false
-            for (let i = 0; i < tiles.count; i++) {
-                const v = tiles.itemAt(i) as VideoView
-                if (!v) continue
-                if (v.player.hasVideo && v.player.position > 0) t = Math.max(t, v.wallClock)
-                any = any || v.playing
-            }
-            page.gridClock = t || page.playStart
-            page.gridPlaying = any
-        }
+    readonly property real clock: all ? gridPlayback.clock : video.wallClock
+    readonly property bool playing: all ? gridPlayback.playing : video.playing
+    /// The grid's tiles report here (Rust); it keeps the grid's clock and
+    /// says when every camera is done with the stretch.
+    GridPlayback {
+        id: gridPlayback
+        // Later, not inside the tile's report: moving on changes its sources.
+        onDoneChanged: if (done) Qt.callLater(page.tileEnded)
     }
+    onPlayStartChanged: gridPlayback.reset(playStart, tiles.count)
+    /// The grid pauses and plays together: each tile follows this.
+    signal gridPlay(bool play)
 
     title: qsTr("History") + " · " + (all ? qsTr("All Cameras") : App.client.cameraName(camera))
     padding: 0
@@ -63,21 +55,12 @@ Kirigami.Page {
     }
     function togglePlay(): void {
         if (!all) { video.playing ? video.player.pause() : video.player.play(); return }
-        const pause = gridPlaying
-        for (let i = 0; i < tiles.count; i++) {
-            const v = tiles.itemAt(i) as VideoView
-            if (v && v.sources.length) pause ? v.player.pause() : v.player.play()
-        }
+        gridPlay(!gridPlayback.playing)
     }
     // The grid moves on to the next stretch once every camera is done
     // with this one (one with no recordings ends at once).
     function tileEnded(): void {
-        if (playStart === 0 || playStart + window >= Date.now() / 1000 - 30) return
-        for (let i = 0; i < tiles.count; i++) {
-            const v = tiles.itemAt(i) as VideoView
-            if (v && v.player.mediaStatus !== MediaPlayer.EndOfMedia && v._error === "" && v.player.hasVideo)
-                return
-        }
+        if (playStart === 0 || playStart + window >= Date.now() / 1000 - 30 || !gridPlayback.done) return
         playFrom(playStart + window)
     }
     function playFrom(t: real): void {
@@ -173,10 +156,19 @@ Kirigami.Page {
                              : []
                     startTime: page.playStart
                     onFullscreenRequested: page.focusCamera(modelData, 0)
+                    // What the grid needs to know, as it changes.
+                    readonly property bool _showing: player.hasVideo && player.position > 0
+                    readonly property bool _ended: player.mediaStatus === MediaPlayer.EndOfMedia
+                    readonly property bool _idle: _error !== "" || !player.hasVideo
+                    onWallClockChanged: gridPlayback.report(modelData, wallClock, _showing, playing, _ended, _idle)
+                    on_ShowingChanged: gridPlayback.report(modelData, wallClock, _showing, playing, _ended, _idle)
+                    onPlayingChanged: gridPlayback.report(modelData, wallClock, _showing, playing, _ended, _idle)
+                    on_EndedChanged: gridPlayback.report(modelData, wallClock, _showing, playing, _ended, _idle)
+                    on_IdleChanged: gridPlayback.report(modelData, wallClock, _showing, playing, _ended, _idle)
                     Connections {
-                        target: tile.player
-                        function onMediaStatusChanged() {
-                            if (tile.player.mediaStatus === MediaPlayer.EndOfMedia) page.tileEnded()
+                        target: page
+                        function onGridPlay(play: bool): void {
+                            if (tile.sources.length) play ? tile.player.play() : tile.player.pause()
                         }
                     }
                     Controls.Label {
@@ -213,7 +205,7 @@ Kirigami.Page {
             onFullscreenRequested: App.window.fullscreen(sources, false, page.playStart, player.position)
             Connections {
                 target: video.player
-                function onMediaStatusChanged() {
+                function onMediaStatusChanged(): void {
                     // Carry on into the next stretch of recording.
                     if (video.player.mediaStatus === 6 /* EndOfMedia */ && page.playStart > 0
                             && page.playStart + page.window < Date.now() / 1000 - 30)

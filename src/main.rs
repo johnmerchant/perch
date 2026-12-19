@@ -4,6 +4,7 @@ mod events;
 mod frigate;
 #[cfg(test)]
 mod fuzz;
+mod grid_object;
 mod instance;
 mod model;
 mod native;
