@@ -1,0 +1,105 @@
+# The Snap Store package. CI builds it (the snap job); see docs/packaging.md.
+name: perch
+title: Perch
+summary: Desktop client for the Frigate NVR
+description: |
+  Perch is a native desktop client for the Frigate network video recorder,
+  built with Qt, Kirigami and Rust: live cameras, review items, tracked
+  objects, recordings, exports and system status, with a tray icon and
+  desktop notifications for alerts.
+adopt-info: perch
+license: GPL-3.0-or-later
+base: core24
+grade: stable
+confinement: strict
+platforms:
+  amd64:
+
+apps:
+  perch:
+    command: usr/bin/perch
+    desktop: usr/share/applications/dev.johnmerchant.Perch.desktop
+    common-id: dev.johnmerchant.Perch
+    extensions: [kde-neon-6]
+    environment:
+      # Qt Multimedia's FFmpeg backend, which Perch's video is made for, needs
+      # FFmpeg 7's libraries: they come from the ffmpeg-2404 content snap.
+      # Without them Qt falls back to GStreamer.
+      LD_LIBRARY_PATH: $SNAP/ffmpeg-platform/usr/lib/$CRAFT_ARCH_TRIPLET_BUILD_FOR:${LD_LIBRARY_PATH}
+    plugs:
+      - network
+      - home
+      # The login is kept in the desktop's secret store (KWallet, GNOME Keyring).
+      - password-manager-service
+
+plugs:
+  ffmpeg-2404:
+    interface: content
+    target: ffmpeg-platform
+    default-provider: ffmpeg-2404
+
+parts:
+  perch:
+    plugin: nil
+    source: .
+    parse-info: [usr/share/metainfo/dev.johnmerchant.Perch.metainfo.xml]
+    build-packages:
+      - build-essential
+      - lld
+      - pkg-config
+      - curl
+      - libdbus-1-dev
+      - libssl-dev
+      # What the SDK's Qt tools (moc, rcc, qmlcachegen) load from the base.
+      - libpcre2-16-0
+      - libdouble-conversion3
+      - libb2-1
+      - libicu74
+      - libzstd1
+      - libglib2.0-0t64
+    override-pull: |
+      craftctl default
+      craftctl set version="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)"
+    override-build: |
+      # Rust from rustup: the archive's is older than the crates need.
+      export RUSTUP_HOME="$CRAFT_PART_BUILD/.rustup" CARGO_HOME="$CRAFT_PART_BUILD/.cargo"
+      curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+      export PATH="$CARGO_HOME/bin:$PATH"
+      # Qt from the KDE neon SDK snap the extension mounts. cxx-qt runs qmake
+      # and Qt's tools (moc, rcc, qmlcachegen, qmltyperegistrar) with an
+      # empty environment, but the SDK's binaries find their Qt libraries only
+      # through LD_LIBRARY_PATH. So cxx-qt gets a qmake that carries the
+      # variable, and that names, for the tool directories, one of wrappers
+      # that carry it too.
+      real_qmake="$(command -v qmake6 || command -v qmake)"
+      wrap="$CRAFT_PART_BUILD/qt-wrappers"
+      rm -rf "$wrap" && mkdir -p "$wrap/tools"
+      # In cxx-qt's order of preference, last: a later wrapper replaces an
+      # earlier one of the same name. (The SDK's QT_INSTALL_LIBEXECS names a
+      # directory that doesn't exist; its tools are in QT_HOST_LIBEXECS.)
+      for var in QT_INSTALL_BINS QT_INSTALL_LIBEXECS QT_HOST_BINS QT_HOST_LIBEXECS; do
+        for tool in "$("$real_qmake" -query "$var")"/*; do
+          [ -f "$tool" ] && [ -x "$tool" ] || continue
+          printf '#!/bin/sh\nexport LD_LIBRARY_PATH="%s"\nexec "%s" "$@"\n' \
+            "$LD_LIBRARY_PATH" "$tool" > "$wrap/tools/${tool##*/}"
+          chmod +x "$wrap/tools/${tool##*/}"
+        done
+      done
+      cat > "$wrap/qmake" <<EOF
+      #!/bin/sh
+      case "\$1 \$2" in
+        "-query QT_HOST_LIBEXECS"*|"-query QT_HOST_BINS"*|"-query QT_INSTALL_LIBEXECS"*|"-query QT_INSTALL_BINS"*)
+          echo "$wrap/tools"; exit 0 ;;
+      esac
+      export LD_LIBRARY_PATH="$LD_LIBRARY_PATH"
+      exec "$real_qmake" "\$@"
+      EOF
+      chmod +x "$wrap/qmake"
+      export QMAKE="$wrap/qmake"
+      env -i "$QMAKE" -query QT_HOST_LIBEXECS
+      env -i "$wrap/tools/qmlcachegen" --help >/dev/null
+      cargo build --release --locked
+      sh packaging/install.sh "$CRAFT_PART_INSTALL" /usr target/release/perch
+      # The desktop file's icon, as snapd wants it: a path inside the snap.
+      sed -i 's|^Icon=.*|Icon=${SNAP}/usr/share/icons/hicolor/scalable/apps/dev.johnmerchant.Perch.svg|' \
+        "$CRAFT_PART_INSTALL/usr/share/applications/dev.johnmerchant.Perch.desktop"
