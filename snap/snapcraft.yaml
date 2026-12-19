@@ -48,8 +48,15 @@ parts:
       curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
       export PATH="$CARGO_HOME/bin:$PATH"
       # Qt from the KDE neon SDK snap the extension mounts.
-      export QMAKE="$(command -v qmake6 || command -v qmake)"
-      "$QMAKE" -query || { ldd "$QMAKE" | grep "not found"; ls /snap/kde-qt6-core24-sdk/current/usr/bin | head -30; }
+      # cxx-qt runs qmake with an empty environment, but the SDK's qmake finds
+      # its Qt libraries only through LD_LIBRARY_PATH: give it a wrapper that
+      # carries the variable.
+      real_qmake="$(command -v qmake6 || command -v qmake)"
+      printf '#!/bin/sh\nLD_LIBRARY_PATH="%s" exec "%s" "$@"\n' "$LD_LIBRARY_PATH" "$real_qmake" \
+        > "$CRAFT_PART_BUILD/qmake"
+      chmod +x "$CRAFT_PART_BUILD/qmake"
+      export QMAKE="$CRAFT_PART_BUILD/qmake"
+      env -i "$QMAKE" -query
       cargo build --release --locked
       sh packaging/install.sh "$CRAFT_PART_INSTALL" /usr target/release/perch
       # The desktop file's icon, as snapd wants it: a path inside the snap.
