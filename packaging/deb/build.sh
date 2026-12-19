@@ -54,7 +54,9 @@ qt6-svg-plugins"
 suite=${VERSION_CODENAME:-unknown}
 version=$(perch_version)
 arch=$(dpkg --print-architecture)
-debversion="$version-1~${ID}${VERSION_ID:-}"
+# Debian testing has no VERSION_ID: call it debiantesting, which stays put
+# when testing's codename changes at each release.
+debversion="$version-1~${ID}${VERSION_ID:-testing}"
 
 export QMAKE="${QMAKE:-$(command -v qmake6 || echo /usr/lib/qt6/bin/qmake)}"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-/tmp/perch-target-$suite}"

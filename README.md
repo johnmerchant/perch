@@ -76,7 +76,8 @@ on your server, check that `/vod/` answers through your proxy.
 ## Installing
 
 Each [release](https://github.com/johnmerchant/perch/releases) has packages
-for Debian, Ubuntu, Fedora, openSUSE and Arch, and a Flatpak bundle. Every
+for Debian, Ubuntu, Fedora, openSUSE, Enterprise Linux 10 and Arch, and a
+Flatpak bundle. Every
 file is signed with the release key `perch-release-key.asc`, fingerprint
 
     A9E4 314A 5C43 878D 32AF  EBDF C946 D2A0 DA75 CF44

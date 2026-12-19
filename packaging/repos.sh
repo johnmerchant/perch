@@ -52,7 +52,7 @@ gpg --batch --armor --export "$fpr" > "$out/perch-release-key.asc"
 for r in "${releases[@]}"; do
     for deb in "$r"/*.deb; do
         [ -e "$deb" ] || continue
-        suite=$(basename "$deb" | sed -E 's/.*\.([a-z]+[0-9.]+)_amd64\.deb$/\1/')
+        suite=$(basename "$deb" | sed -E 's/.*\.([a-z]+[0-9.]*[a-z]*)_amd64\.deb$/\1/')
         mkdir -p "$out/apt/pool/$suite"
         cp "$deb" "$out/apt/pool/$suite/"
     done
@@ -187,6 +187,11 @@ sudo apt update &amp;&amp; sudo apt install perch</code></pre>
 <pre><code>sudo dnf config-manager addrepo --from-repofile=$url/rpm/perch-fc44.repo
 sudo dnf install perch</code></pre>
 <p>Use <code>fc45</code> on Fedora 45.</p>
+
+<h2>AlmaLinux, Rocky Linux and RHEL 10</h2>
+<pre><code>sudo dnf install epel-release   # on RHEL: the EPEL release RPM from Fedora
+sudo dnf config-manager --add-repo $url/rpm/perch-el10.repo
+sudo dnf install perch</code></pre>
 
 <h2>openSUSE</h2>
 <pre><code>sudo zypper addrepo $url/rpm/perch-tw.repo

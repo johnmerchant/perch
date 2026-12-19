@@ -103,6 +103,7 @@ jobs:
           - { name: debian-13, image: 'debian:trixie' }
           - { name: ubuntu-26.04, image: 'ubuntu:26.04' }
           - { name: ubuntu-26.10, image: 'ubuntu:26.10' }
+          - { name: debian-testing, image: 'debian:testing' }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -127,6 +128,8 @@ jobs:
           - { name: opensuse-tumbleweed, image: 'opensuse/tumbleweed:latest' }
           - { name: opensuse-leap-16.0, image: 'opensuse/leap:16.0' }
           - { name: opensuse-leap-16.1, image: 'opensuse/leap:16.1' }
+          # AlmaLinux stands in for every Enterprise Linux 10 (RHEL, Rocky).
+          - { name: el-10, image: 'almalinux:10' }
     steps:
       # actions/checkout and upload-artifact need tar (and gzip) in the image.
       # The openSUSE images have them: skip the network there, as openSUSE's

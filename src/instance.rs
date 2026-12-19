@@ -36,7 +36,12 @@ fn address() -> std::io::Result<SocketAddr> {
     // PERCH_INSTANCE (a test hook) names a separate copy, so a test can run
     // beside the user's own Perch.
     let instance = std::env::var("PERCH_INSTANCE").unwrap_or_default();
-    SocketAddr::from_abstract_name(format!("dev.johnmerchant.Perch-{}{instance}", uid()))
+    // A strictly confined snap may only use abstract names under its own.
+    let prefix = match std::env::var("SNAP_INSTANCE_NAME") {
+        Ok(snap) if !snap.is_empty() => format!("snap.{snap}.perch"),
+        _ => "dev.johnmerchant.Perch".to_owned(),
+    };
+    SocketAddr::from_abstract_name(format!("{prefix}-{}{instance}", uid()))
 }
 
 fn uid() -> u32 {

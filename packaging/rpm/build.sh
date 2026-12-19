@@ -27,6 +27,12 @@ if command -v zypper >/dev/null; then
     pkg_install $deps
     pkg_install cargo rust || true
 else
+    # Enterprise Linux (AlmaLinux, Rocky, RHEL): KDE Frameworks are in EPEL,
+    # Qt's private headers in CRB.
+    if [ -n "$(rpm --eval '%{?rhel}')" ] && [ -z "$(rpm --eval '%{?fedora}')" ]; then
+        pkg_install epel-release 'dnf-command(config-manager)'
+        dnf config-manager --set-enabled crb
+    fi
     pkg_install rpm-build 'dnf-command(builddep)' tar gzip curl
     dnf -y --setopt=retries=10 builddep packaging/rpm/perch.spec ||
         { sleep 30; dnf -y --setopt=retries=10 builddep packaging/rpm/perch.spec; }
@@ -44,6 +50,11 @@ tar --exclude=./target --exclude=./dist --exclude=./.git --exclude=./result \
 # Fedora tags its releases (.fc45); openSUSE does not, so give its RPMs a
 # tag of their own and Tumbleweed and Leap builds don't share a file name.
 dist=$(rpm --eval '%{?dist}')
+# One repository per Enterprise Linux major release: .el10, not .el10_1.
+rhel=$(rpm --eval '%{?rhel}')
+if [ -n "$rhel" ] && [ -z "$(rpm --eval '%{?fedora}')" ]; then
+    dist=.el$rhel
+fi
 if [ -z "$dist" ]; then
     # shellcheck disable=SC1091
     . /etc/os-release
