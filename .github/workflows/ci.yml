@@ -154,21 +154,6 @@ jobs:
           path: dist/*.rpm
           if-no-files-found: error
 
-  snap:
-    name: snap
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - id: build
-        uses: snapcore/action-build@3bdaa03e1ba6bf59a65f84a751d943d549a54e79 # v1.3.0
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: snap
-          path: ${{ steps.build.outputs.snap }}
-          if-no-files-found: error
-
   arch:
     name: arch
     runs-on: ubuntu-latest
@@ -219,7 +204,7 @@ jobs:
   release:
     name: GitHub release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [check, pages, nix, cargo-sources, deb, rpm, arch, flatpak, snap]
+    needs: [check, pages, nix, cargo-sources, deb, rpm, arch, flatpak]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -243,7 +228,7 @@ jobs:
       - name: Collect assets
         run: |
           mkdir assets
-          find artifacts -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.pkg.tar.zst' -o -name '*.flatpak' -o -name '*.snap' \) \
+          find artifacts -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.pkg.tar.zst' -o -name '*.flatpak' \) \
             -exec cp {} assets/ \;
           cp artifacts/arch/aur/PKGBUILD assets/PKGBUILD
           cp artifacts/arch/aur/.SRCINFO assets/SRCINFO
@@ -272,7 +257,6 @@ jobs:
             assets/*.rpm
             assets/*.pkg.tar.zst
             assets/*.flatpak
-            assets/*.snap
             assets/SHA256SUMS
       - name: Create the release
         env:
