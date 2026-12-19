@@ -4,7 +4,9 @@
 //! dependencies), so a failure reproduces.
 
 #![allow(clippy::many_single_char_names)]
-use crate::{chat_object, events, frigate, instance, live, model, proxy, timeline};
+use crate::{
+    cases, chat_object, events, frigate, instance, live, model, motion, period, proxy, timeline,
+};
 use serde_json::{json, Map, Value};
 
 const ROUNDS: usize = 3000;
@@ -539,5 +541,98 @@ fn live_grid_never_panics() {
             assert!(view.cx >= half - 1e-9 && view.cx <= 1.0 - half + 1e-9);
             assert!(view.cy >= half - 1e-9 && view.cy <= 1.0 - half + 1e-9);
         }
+    }
+}
+
+/// Something shaped like a list of exports, cases, recordings or motion
+/// search results, with random parts.
+fn listish(r: &mut Rng) -> Value {
+    const KEYS: &[&str] = &[
+        "id",
+        "name",
+        "camera",
+        "date",
+        "in_progress",
+        "video_path",
+        "thumb_path",
+        "export_case",
+        "export_case_id",
+        "start_time",
+        "end_time",
+        "timestamp",
+        "change_percentage",
+        "region",
+        "x",
+        "w",
+    ];
+    let items = (0..r.below(6))
+        .map(|_| {
+            let mut m = Map::new();
+            for _ in 0..r.below(8) {
+                let key = KEYS[r.below(KEYS.len())].to_owned();
+                let value = if r.chance(2) { r.number() } else { r.value(2) };
+                m.insert(key, value);
+            }
+            Value::Object(m)
+        })
+        .collect();
+    if r.chance(10) {
+        r.value(3)
+    } else {
+        Value::Array(items)
+    }
+}
+
+#[test]
+fn exports_cases_and_motion_never_panic() {
+    let mut r = rng();
+    for _ in 0..ROUNDS {
+        let exports = cases::parse_list::<cases::Export>(&listish(&mut r));
+        let found = cases::parse_list::<cases::Case>(&listish(&mut r));
+        let filter = r.text();
+        let rows = cases::rows(&exports, &found, &filter);
+        assert!(rows.len() <= exports.len());
+        let filters = cases::filters(&exports, &found, "All", "Unfiled");
+        assert_eq!(filters[0]["count"], exports.len());
+        let _ = cases::choices(&found, "None");
+        for (_, name) in cases::case_files(&exports, &filter, &std::collections::BTreeSet::new()) {
+            assert!(
+                !name.contains('/')
+                    && std::path::Path::new(&name)
+                        .extension()
+                        .is_some_and(|e| e == "mp4")
+            );
+        }
+
+        let (a, b) = (
+            r.number().as_f64().unwrap_or(0.0),
+            r.number().as_f64().unwrap_or(0.0),
+        );
+        let c = cases::coverage(&listish(&mut r), a, b);
+        assert!(
+            c.covered >= 0.0 && c.covered <= c.length * (1.0 + 1e-9) + 1e-6,
+            "{c:?}"
+        );
+        let _ = c.state();
+
+        let status: motion::Status = model::from_value(&r.value(3));
+        let _ = (status.finished(), status.failure());
+        let _ = motion::rows(&r.text(), status.results.as_deref().unwrap_or_default());
+
+        let text = if r.chance(2) {
+            listish(&mut r).to_string()
+        } else {
+            r.text()
+        };
+        for p in motion::presets(&text) {
+            let g = p.region;
+            assert!(g.x >= 0.0 && g.y >= 0.0 && g.x + g.w <= 1.0 + 1e-9 && g.y + g.h <= 1.0 + 1e-9);
+        }
+        let _ = motion::without_preset(&text, i32::try_from(r.below(4)).unwrap_or(0) - 1);
+        let g = motion::Region::between(a, b, r.number().as_f64().unwrap_or(0.0), f64::NAN);
+        assert!(g.w <= 1.0 && g.h <= 1.0 && g.x >= 0.0);
+
+        let _ = period::period(&r.text(), &r.text(), &r.text());
+        let _ = cases::version_at_least(&r.text(), 0, 18);
     }
 }

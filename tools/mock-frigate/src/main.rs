@@ -102,6 +102,12 @@ struct State {
     reviews: Vec<Value>,
     events: Vec<Value>,
     exports: Vec<Value>,
+    /// Export cases, as `/api/cases` has them.
+    cases: Vec<Value>,
+    /// Motion searches: id to (camera, start, end, when it began, cancelled).
+    searches: BTreeMap<String, (String, f64, f64, f64, bool)>,
+    /// For new ids.
+    serial: u64,
     media: PathBuf,
 }
 
@@ -182,17 +188,31 @@ fn build(started: f64, media: PathBuf) -> State {
         json!({"id": "driveway_export1", "camera": "driveway", "name": "Car arriving",
                "date": started - 7200.0, "in_progress": false,
                "video_path": "/media/frigate/exports/driveway_export1.mp4",
-               "thumb_path": "/media/frigate/clips/export/driveway_export1.webp"}),
+               "thumb_path": "/media/frigate/clips/export/driveway_export1.webp",
+               "export_case": null}),
         json!({"id": "front_door_export1", "camera": "front_door", "name": "Parcel delivery",
                "date": started - 86_400.0, "in_progress": false,
                "video_path": "/media/frigate/exports/front_door_export1.mp4",
-               "thumb_path": "/media/frigate/clips/export/front_door_export1.webp"}),
+               "thumb_path": "/media/frigate/clips/export/front_door_export1.webp",
+               "export_case": "deliveries01"}),
+        json!({"id": "backyard_export1", "camera": "backyard", "name": "Fox on the lawn",
+               "date": started - 30_000.0, "in_progress": false,
+               "video_path": "/media/frigate/exports/backyard_export1.mp4",
+               "thumb_path": "/media/frigate/clips/export/backyard_export1.webp",
+               "export_case": "deliveries01"}),
     ];
+    let cases = vec![json!({
+        "id": "deliveries01", "name": "Deliveries", "description": null,
+        "created_at": started - 90_000.0, "updated_at": started - 90_000.0,
+    })];
     State {
         started,
         reviews,
         events,
         exports,
+        cases,
+        searches: BTreeMap::new(),
+        serial: 0,
         media,
     }
 }
@@ -452,7 +472,7 @@ fn handle(state: &Mutex<State>, method: &str, url: &str, body: &str, range: Opti
     let media = s.media.clone();
     let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
     match (method, parts.as_slice()) {
-        ("GET", ["api", "version"]) => reply(200, "text/plain", b"0.17.0-mock".to_vec()),
+        ("GET", ["api", "version"]) => reply(200, "text/plain", b"0.18.4-mock".to_vec()),
         ("GET", ["api", "config"]) => json_reply(&config()),
         ("POST", ["api", "login"]) => {
             let mut r = ok();
@@ -578,8 +598,165 @@ fn handle(state: &Mutex<State>, method: &str, url: &str, body: &str, range: Opti
             file(&media.join(camera).join(name), range)
         }
         (_, ["api", "events", ..] | ["api", "camera", ..]) => ok(),
-        ("GET", ["api", "exports"]) => json_reply(&Value::Array(s.exports.clone())),
+        ("GET", ["api", "exports"]) => {
+            // Frigate names the case after the foreign key, `export_case`.
+            let case = q.get("export_case_id").map(String::as_str);
+            let items = s.exports.iter().filter(|e| match case {
+                None => true,
+                Some("unassigned") => e["export_case"].is_null(),
+                Some(c) => e["export_case"] == c,
+            });
+            json_reply(&Value::Array(items.cloned().collect()))
+        }
+        ("POST", ["api", "exports", "reassign"]) => {
+            let b: Value = serde_json::from_str(body).unwrap_or_default();
+            let case = b["export_case_id"].clone();
+            if !case.is_null() && !s.cases.iter().any(|c| c["id"] == case) {
+                return reply(404, "application/json", br#"{"success": false, "message": "Export case not found."}"#.to_vec());
+            }
+            for e in &mut s.exports {
+                if b["ids"].as_array().is_some_and(|ids| ids.contains(&e["id"])) {
+                    e["export_case"] = case.clone();
+                }
+            }
+            ok()
+        }
+        ("POST", ["api", "exports", "delete"]) => {
+            let b: Value = serde_json::from_str(body).unwrap_or_default();
+            s.exports.retain(|e| !b["ids"].as_array().is_some_and(|ids| ids.contains(&e["id"])));
+            ok()
+        }
+        ("PATCH", ["api", "export", id, "rename"]) => {
+            let b: Value = serde_json::from_str(body).unwrap_or_default();
+            for e in s.exports.iter_mut().filter(|e| e["id"] == *id) {
+                e["name"] = b["name"].clone();
+            }
+            ok()
+        }
+        ("POST", ["api", "export", camera, "start", start, "end", _]) => {
+            let b: Value = serde_json::from_str(body).unwrap_or_default();
+            let case = b["export_case_id"].clone();
+            if !case.is_null() && !s.cases.iter().any(|c| c["id"] == case) {
+                return reply(404, "application/json", br#"{"success": false, "message": "Export case not found"}"#.to_vec());
+            }
+            s.serial += 1;
+            let id = format!("{camera}_{:06x}", s.serial);
+            let name = b["name"].as_str().filter(|n| !n.is_empty()).map_or_else(|| id.clone(), str::to_owned);
+            s.exports.push(json!({
+                "id": id, "camera": camera, "name": name,
+                "date": start.parse::<f64>().unwrap_or_else(|_| now()), "in_progress": false,
+                "video_path": format!("/media/frigate/exports/{id}.mp4"),
+                "thumb_path": format!("/media/frigate/clips/export/{id}.webp"),
+                "export_case": case,
+            }));
+            reply(202, "application/json", json!({
+                "success": true, "message": "Export queued.", "export_id": id, "status": "queued",
+            }).to_string().into_bytes())
+        }
         (_, ["api", "export" | "exports", ..]) => ok(),
+        ("GET", ["api", "cases"]) => json_reply(&Value::Array(s.cases.clone())),
+        ("POST", ["api", "cases"]) => {
+            let b: Value = serde_json::from_str(body).unwrap_or_default();
+            s.serial += 1;
+            let case = json!({
+                "id": format!("case{:08x}", s.serial), "name": b["name"], "description": b["description"],
+                "created_at": now(), "updated_at": now(),
+            });
+            s.cases.insert(0, case.clone());
+            json_reply(&case)
+        }
+        ("GET", ["api", "cases", id]) => s.cases.iter().find(|c| c["id"] == *id).map_or_else(not_found, json_reply),
+        ("PATCH", ["api", "cases", id]) => {
+            let b: Value = serde_json::from_str(body).unwrap_or_default();
+            let Some(case) = s.cases.iter_mut().find(|c| c["id"] == *id) else { return not_found() };
+            for key in ["name", "description"] {
+                if !b[key].is_null() {
+                    case[key] = b[key].clone();
+                }
+            }
+            case["updated_at"] = json!(now());
+            json_reply(&json!({"success": true, "message": "Successfully updated export case."}))
+        }
+        ("DELETE", ["api", "cases", id]) => {
+            if !s.cases.iter().any(|c| c["id"] == *id) {
+                return not_found();
+            }
+            s.cases.retain(|c| c["id"] != *id);
+            if q.get("delete_exports").is_some_and(|v| v == "true") {
+                s.exports.retain(|e| e["export_case"] != *id);
+            } else {
+                for e in s.exports.iter_mut().filter(|e| e["export_case"] == *id) {
+                    e["export_case"] = Value::Null;
+                }
+            }
+            json_reply(&json!({"success": true, "message": "Successfully deleted export case."}))
+        }
+        ("GET", ["api", camera, "recordings"]) => {
+            // Ten-second segments over the last day, but for a gap between
+            // three hours and two and a half hours ago.
+            let after = num(&q, "after").unwrap_or(now() - 3600.0).max(s.started - 86_400.0);
+            let before = num(&q, "before").unwrap_or(now()).min(now());
+            let mut t = (after / 10.0).floor() * 10.0;
+            let mut out = Vec::new();
+            while t < before {
+                let ago = s.started - t;
+                if !(9000.0..10_800.0).contains(&ago) {
+                    out.push(json!({
+                        "id": format!("{t:.1}-{camera}"), "start_time": t, "end_time": t + 10.0,
+                        "segment_size": 1.2, "motion": 0, "objects": 0, "motion_heatmap": null, "duration": 10.0,
+                    }));
+                }
+                t += 10.0;
+            }
+            json_reply(&Value::Array(out))
+        }
+        ("GET", ["api", camera, "recordings", _, file_name]) if file_name.starts_with("snapshot.") => {
+            file(&media.join(camera_in(camera)).join("snapshot.jpg"), range)
+        }
+        ("POST", ["api", camera, "search", "motion"]) => {
+            let b: Value = serde_json::from_str(body).unwrap_or_default();
+            let (start, end) = (b["start_time"].as_f64().unwrap_or(0.0), b["end_time"].as_f64().unwrap_or(0.0));
+            if b["polygon_points"].as_array().is_none_or(|p| p.len() < 3) {
+                return reply(400, "application/json", br#"{"success": false, "message": "Polygon must have at least 3 points"}"#.to_vec());
+            }
+            if start >= end {
+                return reply(400, "application/json", br#"{"success": false, "message": "Start time must be before end time"}"#.to_vec());
+            }
+            s.serial += 1;
+            let id = format!("motion{:06x}", s.serial);
+            s.searches.insert(id.clone(), ((*camera).to_owned(), start, end, now(), false));
+            json_reply(&json!({"success": true, "message": "Search job started", "job_id": id}))
+        }
+        ("GET", ["api", camera, "search", "motion", id]) => {
+            let Some((cam, start, end, began, cancelled)) = s.searches.get(*id).cloned() else { return not_found() };
+            if cam != *camera {
+                return not_found();
+            }
+            // Done in four seconds; the moments are the camera's review
+            // items in the period, found in time order.
+            let progress = ((now() - began) / 4.0).clamp(0.0, 1.0);
+            let scanned = start + (end - start) * progress;
+            let mut rng = Rng(0x5EA2C4 ^ start as u64);
+            let results: Vec<Value> = s.reviews.iter()
+                .filter(|r| r["camera"] == cam)
+                .filter_map(|r| r["start_time"].as_f64())
+                .filter(|t| (start..=scanned.min(end)).contains(t))
+                .map(|t| json!({"timestamp": t + 2.0, "change_percentage": ((20.0 + rng.unit() * 60.0) * 10.0).round() / 10.0}))
+                .collect();
+            let status = if cancelled { "cancelled" } else if progress >= 1.0 { "success" } else { "running" };
+            json_reply(&json!({
+                "success": true, "status": status,
+                "message": if status == "success" { "Search complete" } else { "Job processing" },
+                "results": results, "total_frames_processed": (progress * 1000.0) as u64,
+                "scanning_timestamp": scanned, "progress": progress,
+            }))
+        }
+        ("POST", ["api", _, "search", "motion", id, "cancel"]) => {
+            if let Some(job) = s.searches.get_mut(*id) {
+                job.4 = true;
+            }
+            json_reply(&json!({"success": true, "message": "Search cancelled", "status": "cancelled"}))
+        }
         ("GET", ["api", "vlm", "monitor"]) => json_reply(&json!([])),
         (_, ["api", "vlm", ..]) => ok(),
         ("POST", ["api", "chat", "completion"]) => chat(&s, body),

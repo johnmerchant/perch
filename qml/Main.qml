@@ -126,7 +126,9 @@ Kirigami.ApplicationWindow {
     // server menu at the foot of the sidebar, "addserver" the page adding one.
     // "zoom[:steps]" opens the first camera zoomed in, "popout[:camera]" a
     // camera's own window, and "group:<name>" a camera group in Live (which
-    // saves that setting).
+    // saves that setting). "motionsearch" opens motion search on the first
+    // camera ("motionsearch:run" searches at once) and "exports:<case id>"
+    // (or "exports:unfiled") one case.
     function _testPage(): void {
         const page = Array.from(App.client.testPage())
         if (page.length === 0) return
@@ -160,6 +162,8 @@ Kirigami.ApplicationWindow {
         else if (kind === "notify") testLatest(kind, "/api/review?limit=1&severity=alert")
         else if (kind === "servers") { go("live"); serverSwitcher.menu.popup(serverSwitcher, 0, -serverSwitcher.menu.implicitHeight) }
         else if (kind === "addserver") { showConnect(); const add = pageStack.currentItem as ConnectPage; add.serverId = "" }
+        else if (kind === "motionsearch") { go("live"); pageStack.push(Qt.resolvedUrl("MotionSearchPage.qml"), { camera: App.cameras[0], demo: arg === "run" }) }
+        else if (kind === "exports" && arg) go("exports", { initialFilter: arg === "unfiled" ? "unassigned" : arg })
         else go(kind)
     }
 
@@ -233,7 +237,7 @@ Kirigami.ApplicationWindow {
             const page = root.pageStack.currentItem
             if (page instanceof ReviewPage) (page as ReviewPage).reload()
             else if (page instanceof ExplorePage) (page as ExplorePage).reload()
-            else if (page instanceof ExportsPage) (page as ExportsPage).reload()
+            else if (page instanceof ExportsPage) (page as ExportsPage).library.reload()
             else if (page instanceof HistoryPage) (page as HistoryPage).reload()
         }
     }

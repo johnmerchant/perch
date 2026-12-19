@@ -112,6 +112,11 @@ functions (33 untyped), 32 arrow functions, 52 `property var`s, 5 loops and
   cards, the filter counts, the motion to fetch, quiet stretches to skip,
   and the scrub preview's frames. Its lists come as arrays of flat
   objects, so delegates take typed roles (`required property real start`).
+- `ExportLibrary`: the Exports page's exports and cases, as rows with typed
+  roles, and every change to them; `RecordingCoverage`: how much of a
+  period a camera recorded.
+- `MotionSearch` and `MotionPresets`: a camera's motion search (the region,
+  the job and what it found) and the regions saved in settings.
 
 A second pass typed every function that was left (32 of them) and moved
 the History grid's three loops over its tiles into `GridPlayback`.

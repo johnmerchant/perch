@@ -1,6 +1,8 @@
+mod cases;
 mod chat_object;
 mod client_object;
 mod events;
+mod exports_object;
 mod frigate;
 #[cfg(test)]
 mod fuzz;
@@ -9,7 +11,10 @@ mod instance;
 mod live;
 mod live_object;
 mod model;
+mod motion;
+mod motion_object;
 mod native;
+mod period;
 mod proxy;
 mod request_object;
 mod servers;
