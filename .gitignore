@@ -6,3 +6,4 @@
 /.flatpak-builder
 /build-dir
 /repo
+/tools/mock-frigate/target

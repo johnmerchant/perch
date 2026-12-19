@@ -39,6 +39,29 @@ jobs:
         run: nix develop --command cargo test --locked
       - name: qmllint (no findings)
         run: nix develop --command bash -c 'cargo build --locked && tools/qmllint.sh'
+      - name: Mock Frigate (fmt, clippy)
+        run: nix develop --command bash -c 'cd tools/mock-frigate && cargo fmt --check && cargo clippy --locked -- -D warnings'
+
+  pages:
+    name: every page, against a mock Frigate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - name: Build Perch
+        run: nix develop --command cargo build --locked
+      - name: Mock media (test patterns, by ffmpeg)
+        run: nix develop --command tools/mock-frigate-media.sh target/mock-frigate
+      - name: Open every page; fail on any QML warning
+        run: nix develop --command dbus-run-session -- tools/page-check.sh
+      - name: Keep the screenshots
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: page-check
+          path: target/page-check
 
   nix:
     name: nix build
@@ -178,7 +201,7 @@ jobs:
   release:
     name: GitHub release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [check, nix, cargo-sources, deb, rpm, arch, flatpak]
+    needs: [check, pages, nix, cargo-sources, deb, rpm, arch, flatpak]
     runs-on: ubuntu-latest
     permissions:
       contents: write

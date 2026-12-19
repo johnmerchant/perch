@@ -5,6 +5,18 @@ with Qt 6, Kirigami and Rust ([cxx-qt](https://github.com/KDAB/cxx-qt)), so it
 looks and behaves like any other KDE Plasma app: Breeze styling, a sidebar,
 KWallet for the password, KNotifications for alerts, and a system tray icon.
 
+![The live grid: three cameras showing test patterns](docs/screenshots/live.png)
+
+<p>
+<img src="docs/screenshots/review.png" alt="Review: alerts with generative AI titles and summaries" width="49%">
+<img src="docs/screenshots/camera.png" alt="A camera with its switches and PTZ controls" width="49%">
+<img src="docs/screenshots/history.png" alt="History: every camera on one timeline" width="49%">
+<img src="docs/screenshots/ask.png" alt="Ask: Frigate's AI answering a question" width="49%">
+</p>
+
+The screenshots show test patterns from Perch's mock Frigate
+(`tools/mock-frigate`), not real cameras.
+
 ## What it does
 
 - **Live**: every camera in a grid (snapshots or live video), and a camera
@@ -123,6 +135,23 @@ isn't first on `PATH`.
   cxx-qt names compiled QML by file name. Logic belongs in Rust, not here:
   see [docs/qml.md](docs/qml.md), which CI enforces with `tools/qml-logic.sh`.
 - `data/`: desktop file, icons, and the KNotifications event file.
+- `tools/mock-frigate/`: a stand-in Frigate (its API, event socket and
+  go2rtc live video) over made-up cameras showing test patterns, for tests
+  and screenshots. `tools/mock-frigate-media.sh` makes its video with ffmpeg.
+
+## Testing against the mock Frigate
+
+`tools/page-check.sh` (run by CI) opens every page against the mock and
+fails on any QML warning, keeping a screenshot of each in
+`target/page-check`:
+
+```sh
+nix develop -c bash -c 'cargo build && dbus-run-session tools/page-check.sh'
+```
+
+It runs offscreen and beside your own Perch. Under `kwin_wayland --virtual`
+with `QT_QPA_PLATFORM=wayland`, the video plays too, which is how the
+screenshots above are made.
 
 ## Testing hooks
 
@@ -136,6 +165,8 @@ For screenshots and headless checks (for example under
   `livevideo`, `signout`, or `notify` (sends the latest alert as a
   notification). `livevideo` and `signout` change saved settings, so run
   them with a scratch `XDG_CONFIG_HOME`.
+- `PERCH_INSTANCE` names a separate copy, so a test can run beside the
+  user's own Perch (one copy runs per user otherwise).
 - `PERCH_SCREENSHOT=file.png` saves the window after
   `PERCH_SCREENSHOT_DELAY` milliseconds and quits; other open windows go
   beside it as `file-1.png` and so on.
