@@ -1410,7 +1410,7 @@ impl qobject::FrigateClient {
 }
 
 /// The local midnight starting `ts`'s day, in seconds since the epoch.
-fn local_midnight(ts: f64) -> f64 {
+pub(crate) fn local_midnight(ts: f64) -> f64 {
     let now = cxx_qt_lib::QDateTime::current_date_time();
     let ts = frigate::whole_secs(ts);
     let then = now.add_secs(ts - cxx_qt_lib::QDateTime::current_secs_since_epoch());

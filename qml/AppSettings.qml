@@ -13,6 +13,11 @@ Settings {
     // defaulted to "main".)
     property string liveStream: "auto"
     property bool muted: true
+    // History
+    property real historySpeed: 1
+    property bool historySkipQuiet: false
+    property real historyZoom: 86400 // seconds shown
+    property string historyLanes: "medium" // small, medium or large
     // Notifications
     property bool notifyAlerts: true
     property bool notifyDetections: false

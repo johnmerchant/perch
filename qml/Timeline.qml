@@ -5,110 +5,124 @@ import QtQuick.Controls as Controls
 import org.kde.kirigami as Kirigami
 import dev.johnmerchant.perch
 
-// A day from midnight to midnight: motion as bars, review segments as
-// coloured spans, and the playing position. Click to pick a moment.
-// Stacked one per camera, only the last shows the hours (`axis`).
+// One camera's lane on History's timeline: motion as grey bars, review
+// items as cards with their thumbnails (thin coloured spans when small),
+// and, while the pointer is over it, the recorded frame at that moment.
+// Click or drag and let go to play from there; the wheel pans, Ctrl+wheel
+// zooms. `timeline` (Rust) says where everything goes.
 Item {
     id: line
-    property real dayStart: 0
-    property var motion: []   // [{start_time, motion 0-100}]
-    property var reviews: []  // review segments
-    property real position: 0 // Unix seconds, 0 for none
-    property bool axis: true   // hour labels under the line
+    required property TimelineView timeline
+    required property string camera
+    /// "small", "medium" or "large".
+    property string size: "medium"
     property bool highlighted: false
-    property bool background: true
-    readonly property real _axis: axis ? Kirigami.Units.gridUnit : 0
-    readonly property real span: 86400
 
     signal picked(real time)
 
-    implicitHeight: axis ? Kirigami.Units.gridUnit * 4 : Kirigami.Units.gridUnit * 1.6
-
-    function posX(t: real): real { return (t - dayStart) / span * width }
+    clip: true
 
     Rectangle {
         anchors.fill: parent
-        visible: line.background
         color: line.highlighted ? Qt.alpha(Kirigami.Theme.highlightColor, 0.18) : Kirigami.Theme.alternateBackgroundColor
         radius: Kirigami.Units.cornerRadius
     }
 
-    // Motion
+    // Motion, for the stretch around the window.
+    FrigateRequest {
+        id: motionList
+        auto: true
+        path: "/api/review/activity/motion" + line.timeline.motionQuery + "&cameras=" + line.camera
+        onFinished: line.timeline.setMotion(line.camera, motionList.path, motionList.ok ? motionList.result : [])
+    }
     Repeater {
-        model: line.motion
+        model: line.timeline.showMotion && motionList.ok ? motionList.result : []
         Rectangle {
-            required property var modelData
-            x: line.posX(modelData.start_time)
-            width: Math.max(1, line.width * 300 / line.span)
-            height: (line.height - line._axis) * modelData.motion / 100
+            required property real start_time
+            required property real motion
+            x: (start_time - line.timeline.start) * line.timeline.scale
+            width: Math.max(1, line.timeline.motionScale * line.timeline.scale - 1)
+            // Frigate scales each hour's motion from 0; any bucket had some.
+            height: line.height * (line.size === "small" ? 0.8 : 0.5) * Math.max(0.1, motion / 100)
             anchors.bottom: parent.bottom
-            anchors.bottomMargin: line._axis
             color: Kirigami.Theme.disabledTextColor
-            opacity: 0.6
+            opacity: 0.5
         }
     }
 
-    // Review segments
-    Repeater {
-        model: line.reviews
-        Rectangle {
-            required property var modelData
-            x: line.posX(modelData.start_time)
-            width: Math.max(3, line.posX(modelData.end_time || Date.now() / 1000) - x)
-            y: 0
-            height: Kirigami.Units.smallSpacing * 2
-            radius: height / 2
-            color: modelData.severity === "alert" ? Kirigami.Theme.negativeTextColor : Kirigami.Theme.neutralTextColor
+    // Under the cards: hovering previews, letting go plays.
+    MouseArea {
+        id: mouse
+        anchors.fill: parent
+        hoverEnabled: true
+        cursorShape: Qt.PointingHandCursor
+        onPositionChanged: line.timeline.hover(line.camera, line.timeline.timeAt(mouseX))
+        onExited: if (!pressed) line.timeline.hover("", 0)
+        onReleased: {
+            line.picked(line.timeline.timeAt(mouseX))
+            if (!containsMouse) line.timeline.hover("", 0)
         }
+        onCanceled: line.timeline.hover("", 0)
+    }
+    WheelHandler {
+        id: scroll
+        onWheel: event => line.timeline.wheel(event.angleDelta.y, event.angleDelta.x, event.modifiers, scroll.point.position.x / line.width)
     }
 
-    // Hours
+    // Review items.
     Repeater {
-        model: 25
-        Item {
-            id: tick
-            required property int index
-            x: line.width * index / 24
+        model: line.timeline.lanes[line.camera] || []
+        TimelineCard {
+            id: card
+            timeline: line.timeline
+            camera: line.camera
+            small: line.size === "small"
+            laneWidth: line.width
             height: line.height
-            Rectangle {
-                width: 1
-                height: line.axis ? (tick.index % 6 === 0 ? Kirigami.Units.gridUnit * 0.6 : Kirigami.Units.gridUnit * 0.3) : line.height
-                anchors.bottom: parent.bottom
-                anchors.bottomMargin: line.axis ? line._axis - height : 0
-                color: Kirigami.Theme.textColor
-                opacity: line.axis ? 0.4 : (tick.index % 6 === 0 ? 0.35 : 0.12)
-            }
-            Controls.Label {
-                visible: line.axis && tick.index % 3 === 0 && tick.index < 24
-                text: (tick.index < 10 ? "0" : "") + tick.index + ":00"
-                font: Kirigami.Theme.smallFont
-                opacity: 0.7
-                anchors.bottom: parent.bottom
-                x: 2
-            }
+            onActivated: line.picked(card.start - 5)
         }
     }
 
-    // Position
+    // The moment under the pointer.
     Rectangle {
-        visible: line.position >= line.dayStart && line.position < line.dayStart + line.span
-        x: line.posX(line.position) - 1
-        width: 2
-        height: line.height
-        color: Kirigami.Theme.highlightColor
-    }
-
-    // Hover time
-    Rectangle {
-        visible: hover.hovered
-        x: hover.point.position.x
+        visible: mouse.containsMouse || mouse.pressed
+        x: mouse.mouseX
         width: 1
         height: line.height
         color: Kirigami.Theme.textColor
-        opacity: 0.5
-        Controls.ToolTip.visible: hover.hovered
-        Controls.ToolTip.text: App.time(line.dayStart + hover.point.position.x / line.width * line.span)
+        opacity: 0.6
     }
-    HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }
-    TapHandler { onTapped: (point) => line.picked(line.dayStart + point.position.x / line.width * line.span) }
+
+    // The recorded frame there, above the lane.
+    Controls.Popup {
+        id: preview
+        visible: line.timeline.previewCamera === line.camera && line.timeline.previewTime > 0
+        closePolicy: Controls.Popup.NoAutoClose
+        x: Math.max(0, Math.min(line.width - width, (line.timeline.previewTime - line.timeline.start) * line.timeline.scale - width / 2))
+        y: -height - Kirigami.Units.smallSpacing
+        padding: Kirigami.Units.smallSpacing
+        contentItem: Column {
+            spacing: Kirigami.Units.smallSpacing
+            Rectangle {
+                width: Kirigami.Units.gridUnit * 14
+                height: width * 9 / 16
+                color: "black"
+                Image {
+                    id: frame
+                    anchors.fill: parent
+                    source: line.timeline.previewShown
+                    fillMode: Image.PreserveAspectFit
+                    asynchronous: true
+                }
+                Controls.BusyIndicator {
+                    anchors.centerIn: parent
+                    running: frame.status !== Image.Ready
+                }
+            }
+            Controls.Label {
+                text: App.client.cameraName(line.camera) + " · " + App.time(line.timeline.previewTime)
+                font: Kirigami.Theme.smallFont
+            }
+        }
+    }
 }

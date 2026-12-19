@@ -8,31 +8,54 @@ import org.kde.kirigami as Kirigami
 import org.kde.kirigamiaddons.dateandtime as DateAndTime
 import dev.johnmerchant.perch
 
-// A day's recordings, with a timeline for every camera: one camera playing,
-// or all of them side by side at the same moment ("" for all).
+// Recordings on a timeline, a lane for every camera: one camera playing,
+// or all of them side by side at the same moment ("" for all). The
+// timeline zooms from a day to minutes and pans across days; review items
+// are cards on their camera's lane, and scrubbing a lane previews it.
 Kirigami.Page {
     id: page
     property string camera: App.cameras.length > 1 ? "" : (App.cameras[0] || "")
     readonly property bool all: camera === "" && App.cameras.length > 1
     /// Play from this moment when the page opens (Unix seconds), or 0.
     property real initialTime: 0
-    property real dayStart: App.client.localMidnight(initialTime > 0 ? initialTime : Date.now() / 1000)
     property real playStart: 0
     readonly property real window: 600 // seconds of recording per request
+    /// The lanes: "small" (coloured spans), "medium" or "large" (cards).
+    property string laneSize: App.settings.historyLanes
+    readonly property real laneHeight: Kirigami.Units.gridUnit * (laneSize === "small" ? 1.6 : laneSize === "large" ? 6 : 3.5)
+    property alias timelineView: tl
 
-    // Every camera's reviews that day; each timeline asks for its motion.
-    readonly property var reviews: reviewList.ok ? reviewList.result : []
-    readonly property var shownReviews: all ? reviews : App.client.filterBy(reviews, "camera", camera)
+    /// What is shown and where (Rust): the window, ticks, cards, filters,
+    /// the scrub preview and quiet stretches.
+    TimelineView {
+        id: tl
+        laneWidth: axis.width
+        cardWidth: page.laneSize === "small" ? 4 : (page.laneHeight - Kirigami.Units.smallSpacing) * 1.6
+        version: App.client.version
+        onSpanChanged: App.settings.historyZoom = tl.span
+        onSkipToChanged: if (tl.skipTo > 0) page.playFrom(tl.skipTo)
+    }
+
+    // Every camera's review items over the days the window touches.
     FrigateRequest {
         id: reviewList
         auto: true
-        path: "/api/review" + App.client.query({ limit: 2000, after: page.dayStart, before: page.dayStart + 86400 })
+        path: "/api/review" + App.client.query({ limit: 2000, after: tl.rangeStart, before: tl.rangeEnd })
+        onFinished: tl.setReviews(reviewList.ok ? reviewList.result : [])
+    }
+    // The frame being fetched for the scrub preview: shown once it is in.
+    Image {
+        visible: false
+        source: tl.previewLoading
+        asynchronous: true
+        onStatusChanged: if (status === Image.Ready || status === Image.Error) tl.previewLoaded(status === Image.Ready)
     }
 
     /// The wall-clock time playing: the single video's, or the furthest
     /// along of the grid's (sampled, as Repeater items are not bindable).
     readonly property real clock: all ? gridPlayback.clock : video.wallClock
     readonly property bool playing: all ? gridPlayback.playing : video.playing
+    onClockChanged: tl.follow(playStart > 0 ? clock : 0)
     /// The grid's tiles report here (Rust); it keeps the grid's clock and
     /// says when every camera is done with the stretch.
     GridPlayback {
@@ -43,6 +66,14 @@ Kirigami.Page {
     onPlayStartChanged: gridPlayback.reset(playStart, tiles.count)
     /// The grid pauses and plays together: each tile follows this.
     signal gridPlay(bool play)
+
+    // Skip ahead over stretches where nothing shown happens.
+    Timer {
+        interval: 1000
+        repeat: true
+        running: App.settings.historySkipQuiet && page.playing
+        onTriggered: tl.checkQuiet(page.clock, page.all ? "" : page.camera)
+    }
 
     title: qsTr("History") + " · " + (all ? qsTr("All Cameras") : App.client.cameraName(camera))
     padding: 0
@@ -63,12 +94,14 @@ Kirigami.Page {
         if (playStart === 0 || playStart + window >= Date.now() / 1000 - 30 || !gridPlayback.done) return
         playFrom(playStart + window)
     }
+    /// Play from `t` (no later than just recorded), with the timeline
+    /// showing it.
     function playFrom(t: real): void {
-        playStart = Math.min(t, Date.now() / 1000 - 30)
+        playStart = tl.reveal(t)
     }
-    /// Play the next (1) or previous (-1) review item from where it is.
+    /// Play the next (1) or previous (-1) review item shown.
     function jump(direction: int): void {
-        const start = App.client.nextReviewStart(shownReviews, playStart > 0 ? clock : dayStart, direction)
+        const start = tl.nextEvent(playStart > 0 ? clock : tl.start, direction, all ? "" : camera)
         if (start >= 0) playFrom(start - 5)
     }
 
@@ -79,26 +112,36 @@ Kirigami.Page {
     }
 
     function reload(): void { reviewList.send() }
-    Component.onCompleted: if (initialTime > 0) playFrom(initialTime - 5)
+    Component.onCompleted: {
+        tl.open(initialTime > 0 ? initialTime : Date.now() / 1000, App.settings.historyZoom)
+        if (initialTime > 0) playFrom(initialTime - 5)
+    }
+
+    // Keys, while this page is in front.
+    Shortcut { enabled: page.isCurrentPage; sequence: "Space"; onActivated: page.togglePlay() }
+    Shortcut { enabled: page.isCurrentPage; sequence: ","; onActivated: page.jump(-1) }
+    Shortcut { enabled: page.isCurrentPage; sequence: "."; onActivated: page.jump(1) }
+    Shortcut { enabled: page.isCurrentPage; sequences: ["+", "="]; onActivated: tl.zoomBy(0.5) }
+    Shortcut { enabled: page.isCurrentPage; sequence: "-"; onActivated: tl.zoomBy(2) }
 
     actions: [
         Kirigami.Action {
             icon.name: "go-previous"
             text: qsTr("Previous Day")
             displayHint: Kirigami.DisplayHint.IconOnly
-            onTriggered: page.dayStart = App.client.localMidnight(page.dayStart - 43200)
+            onTriggered: tl.shiftDays(-1)
         },
         Kirigami.Action {
             icon.name: "view-calendar-day"
-            text: Qt.formatDate(new Date(page.dayStart * 1000), Locale.ShortFormat)
+            text: Qt.formatDate(new Date(tl.dayStart * 1000), Locale.ShortFormat)
             onTriggered: page.pickDate()
         },
         Kirigami.Action {
             icon.name: "go-next"
             text: qsTr("Next Day")
             displayHint: Kirigami.DisplayHint.IconOnly
-            enabled: page.dayStart + 86400 < Date.now() / 1000
-            onTriggered: page.dayStart = App.client.localMidnight(page.dayStart + 129600)
+            enabled: tl.dayStart + 86400 < Date.now() / 1000
+            onTriggered: tl.shiftDays(1)
         },
         Kirigami.Action {
             icon.name: "document-export"
@@ -119,8 +162,8 @@ Kirigami.Page {
         id: datePicker
         active: false
         sourceComponent: DateAndTime.DatePopup {
-            value: new Date(page.dayStart * 1000)
-            onAccepted: page.dayStart = App.client.localMidnight(Math.min(value.getTime() / 1000, Date.now() / 1000))
+            value: new Date(tl.dayStart * 1000)
+            onAccepted: tl.goToDay(App.client.localMidnight(value.getTime() / 1000))
         }
     }
 
@@ -150,6 +193,7 @@ Kirigami.Page {
                     Layout.preferredHeight: 1
                     controlsVisible: false
                     muted: true
+                    playbackRate: App.settings.historySpeed
                     fallbackImage: page.playStart > 0 ? "" : App.client.mediaUrl("/api/" + modelData + "/latest.webp?height=360")
                     sources: page.playStart > 0
                              ? App.client.recordingSources(modelData, page.playStart, Math.min(page.playStart + page.window, Date.now() / 1000))
@@ -203,6 +247,9 @@ Kirigami.Page {
                      : []
             startTime: page.playStart
             onFullscreenRequested: App.window.fullscreen(sources, false, page.playStart, player.position)
+            // The speed is remembered; the video's own button changes it too.
+            onPlaybackRateChanged: App.settings.historySpeed = playbackRate
+            Binding { target: video; property: "playbackRate"; value: App.settings.historySpeed }
             Connections {
                 target: video.player
                 function onMediaStatusChanged(): void {
@@ -218,7 +265,7 @@ Kirigami.Page {
                 width: parent.width - Kirigami.Units.gridUnit * 4
                 icon.name: "view-history"
                 text: qsTr("Pick a moment on the timeline")
-                explanation: qsTr("Coloured marks are alerts and detections; grey bars are motion.")
+                explanation: qsTr("Cards are alerts (red) and detections (orange); grey bars are motion. Hover a lane to preview it, scroll to move along it, and Ctrl+scroll to zoom.")
                 Kirigami.Theme.colorSet: Kirigami.Theme.Complementary
                 Kirigami.Theme.inherit: false
             }
@@ -243,18 +290,46 @@ Kirigami.Page {
                         text: page.playing ? qsTr("Pause") : qsTr("Play")
                         display: Controls.AbstractButton.IconOnly
                         onClicked: page.togglePlay()
-                        Controls.ToolTip.text: text
+                        Controls.ToolTip.text: text + " " + qsTr("(Space)")
                         Controls.ToolTip.visible: hovered
                     }
                     Controls.ToolButton {
                         icon.name: "media-skip-backward"
                         text: qsTr("Previous event")
                         onClicked: page.jump(-1)
+                        Controls.ToolTip.text: qsTr("Play the previous alert or detection shown (,)")
+                        Controls.ToolTip.visible: hovered
                     }
                     Controls.ToolButton {
                         icon.name: "media-skip-forward"
                         text: qsTr("Next event")
                         onClicked: page.jump(1)
+                        Controls.ToolTip.text: qsTr("Play the next alert or detection shown (.)")
+                        Controls.ToolTip.visible: hovered
+                    }
+                    Controls.ToolButton {
+                        icon.name: "speedometer"
+                        text: qsTr("%1×").arg(App.settings.historySpeed)
+                        onClicked: speedMenu.popup()
+                        Controls.ToolTip.text: qsTr("Playback speed")
+                        Controls.ToolTip.visible: hovered
+                        Controls.Menu {
+                            id: speedMenu
+                            Controls.MenuItem { text: "0.5×"; icon.name: App.settings.historySpeed === 0.5 ? "checkmark" : ""; onTriggered: App.settings.historySpeed = 0.5 }
+                            Controls.MenuItem { text: "1×"; icon.name: App.settings.historySpeed === 1 ? "checkmark" : ""; onTriggered: App.settings.historySpeed = 1 }
+                            Controls.MenuItem { text: "2×"; icon.name: App.settings.historySpeed === 2 ? "checkmark" : ""; onTriggered: App.settings.historySpeed = 2 }
+                            Controls.MenuItem { text: "4×"; icon.name: App.settings.historySpeed === 4 ? "checkmark" : ""; onTriggered: App.settings.historySpeed = 4 }
+                            Controls.MenuItem { text: "8×"; icon.name: App.settings.historySpeed === 8 ? "checkmark" : ""; onTriggered: App.settings.historySpeed = 8 }
+                        }
+                    }
+                    Controls.ToolButton {
+                        icon.name: "media-seek-forward"
+                        text: qsTr("Skip Quiet")
+                        checkable: true
+                        checked: App.settings.historySkipQuiet
+                        onToggled: App.settings.historySkipQuiet = checked
+                        Controls.ToolTip.text: qsTr("While playing, skip ahead over stretches with no motion, alerts or detections shown")
+                        Controls.ToolTip.visible: hovered
                     }
                     Item { Layout.fillWidth: true }
                     Controls.Label {
@@ -263,72 +338,153 @@ Kirigami.Page {
                         font.features: { "tnum": 1 }
                     }
                 }
-                // A line per camera, the hours under the last. Picking a
-                // moment on one camera's line watches that camera from
+                RowLayout {
+                    // Zoom: the window's width.
+                    Controls.ToolButton {
+                        text: qsTr("1 h")
+                        down: pressed || Math.abs(tl.span - 3600) < 1
+                        onClicked: tl.zoomTo(3600)
+                        Controls.ToolTip.text: qsTr("Show an hour. Ctrl+scroll or + and − zoom; scroll moves along.")
+                        Controls.ToolTip.visible: hovered
+                    }
+                    Controls.ToolButton {
+                        text: qsTr("4 h")
+                        down: pressed || Math.abs(tl.span - 14400) < 1
+                        onClicked: tl.zoomTo(14400)
+                        Controls.ToolTip.text: qsTr("Show four hours. Ctrl+scroll or + and − zoom; scroll moves along.")
+                        Controls.ToolTip.visible: hovered
+                    }
+                    Controls.ToolButton {
+                        text: qsTr("8 h")
+                        down: pressed || Math.abs(tl.span - 28800) < 1
+                        onClicked: tl.zoomTo(28800)
+                        Controls.ToolTip.text: qsTr("Show eight hours. Ctrl+scroll or + and − zoom; scroll moves along.")
+                        Controls.ToolTip.visible: hovered
+                    }
+                    Controls.ToolButton {
+                        text: qsTr("24 h")
+                        down: pressed || tl.span >= 86400
+                        onClicked: tl.zoomTo(86400)
+                        Controls.ToolTip.text: qsTr("Show the whole day. Ctrl+scroll or + and − zoom; scroll moves along.")
+                        Controls.ToolTip.visible: hovered
+                    }
+                    Kirigami.Separator { Layout.fillHeight: true }
+                    // Lane size.
+                    Controls.ToolButton {
+                        text: qsTr("S")
+                        down: pressed || page.laneSize === "small"
+                        onClicked: { page.laneSize = "small"; App.settings.historyLanes = "small" }
+                        Controls.ToolTip.text: qsTr("Small lanes: coloured spans")
+                        Controls.ToolTip.visible: hovered
+                    }
+                    Controls.ToolButton {
+                        text: qsTr("M")
+                        down: pressed || page.laneSize === "medium"
+                        onClicked: { page.laneSize = "medium"; App.settings.historyLanes = "medium" }
+                        Controls.ToolTip.text: qsTr("Medium lanes: cards with thumbnails")
+                        Controls.ToolTip.visible: hovered
+                    }
+                    Controls.ToolButton {
+                        text: qsTr("L")
+                        down: pressed || page.laneSize === "large"
+                        onClicked: { page.laneSize = "large"; App.settings.historyLanes = "large" }
+                        Controls.ToolTip.text: qsTr("Large lanes: bigger thumbnails")
+                        Controls.ToolTip.visible: hovered
+                    }
+                    Kirigami.Separator { Layout.fillHeight: true }
+                    // What is shown; the counts are for the window.
+                    Kirigami.Chip {
+                        text: qsTr("Alerts (%1)").arg(tl.alertCount)
+                        icon.name: "data-warning"
+                        icon.color: Kirigami.Theme.negativeTextColor
+                        closable: false
+                        checkable: true
+                        checked: tl.showAlerts
+                        onToggled: tl.showAlerts = checked
+                    }
+                    Kirigami.Chip {
+                        text: qsTr("Detections (%1)").arg(tl.detectionCount)
+                        icon.name: "view-visible"
+                        icon.color: Kirigami.Theme.neutralTextColor
+                        closable: false
+                        checkable: true
+                        checked: tl.showDetections
+                        onToggled: tl.showDetections = checked
+                    }
+                    Kirigami.Chip {
+                        text: qsTr("Motion")
+                        icon.name: "games-difficult"
+                        closable: false
+                        checkable: true
+                        checked: tl.showMotion
+                        onToggled: tl.showMotion = checked
+                    }
+                    Item { Layout.fillWidth: true }
+                }
+                // A lane per camera, the times under the last. Picking a
+                // moment on one camera's lane watches that camera from
                 // there, unless all are playing together.
                 Controls.ScrollView {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: Math.min(rows.implicitHeight, page.height * 0.4)
+                    Layout.preferredHeight: Math.min(lanes.implicitHeight, page.height * 0.45)
                     contentWidth: availableWidth
-                    ColumnLayout {
-                        id: rows
+                    Item {
+                        id: lanes
                         width: parent.width
-                        spacing: 2
-                        Repeater {
-                            model: App.cameras
-                            RowLayout {
-                                id: row
-                                required property string modelData
-                                required property int index
-                                Layout.fillWidth: true
-                                spacing: Kirigami.Units.smallSpacing
-                                Controls.Label {
-                                    Layout.preferredWidth: Kirigami.Units.gridUnit * 7
-                                    Layout.alignment: Qt.AlignTop
-                                    Layout.topMargin: Kirigami.Units.smallSpacing
-                                    visible: App.cameras.length > 1
-                                    text: App.client.cameraName(row.modelData)
-                                    elide: Text.ElideRight
-                                    font.bold: row.modelData === page.camera
-                                    TapHandler { onTapped: page.focusCamera(row.modelData, 0) }
-                                    HoverHandler { cursorShape: Qt.PointingHandCursor }
-                                }
-                                Timeline {
+                        implicitHeight: rows.implicitHeight
+                        readonly property real labelWidth: App.cameras.length > 1 ? Kirigami.Units.gridUnit * 7 + Kirigami.Units.smallSpacing : 0
+                        ColumnLayout {
+                            id: rows
+                            width: parent.width
+                            spacing: 2
+                            Repeater {
+                                model: App.cameras
+                                RowLayout {
+                                    id: row
+                                    required property string modelData
                                     Layout.fillWidth: true
-                                    // One camera: the full-height line with its hours.
-                                    axis: App.cameras.length === 1
-                                    Layout.preferredHeight: axis ? implicitHeight : Kirigami.Units.gridUnit * 2
-                                    highlighted: !page.all && row.modelData === page.camera && App.cameras.length > 1
-                                    dayStart: page.dayStart
-                                    motion: motionList.ok ? motionList.result : []
-                                    reviews: App.client.filterBy(page.reviews, "camera", row.modelData)
-                                    FrigateRequest {
-                                        id: motionList
-                                        auto: true
-                                        path: "/api/review/activity/motion" + App.client.query({
-                                            scale: 300, cameras: row.modelData, after: page.dayStart, before: page.dayStart + 86400 })
+                                    spacing: Kirigami.Units.smallSpacing
+                                    Controls.Label {
+                                        Layout.preferredWidth: Kirigami.Units.gridUnit * 7
+                                        Layout.alignment: Qt.AlignTop
+                                        Layout.topMargin: Kirigami.Units.smallSpacing
+                                        visible: App.cameras.length > 1
+                                        text: App.client.cameraName(row.modelData)
+                                        elide: Text.ElideRight
+                                        font.bold: row.modelData === page.camera
+                                        TapHandler { onTapped: page.focusCamera(row.modelData, 0) }
+                                        HoverHandler { cursorShape: Qt.PointingHandCursor }
                                     }
-                                    position: page.playStart > 0 ? page.clock : 0
-                                    onPicked: time => page.all ? page.playFrom(time) : page.focusCamera(row.modelData, time)
+                                    Timeline {
+                                        Layout.fillWidth: true
+                                        Layout.preferredHeight: page.laneHeight
+                                        timeline: tl
+                                        camera: row.modelData
+                                        size: page.laneSize
+                                        highlighted: !page.all && row.modelData === page.camera && App.cameras.length > 1
+                                        onPicked: time => page.all ? page.playFrom(time) : page.focusCamera(row.modelData, time)
+                                    }
                                 }
                             }
                         }
-                        // The hours, under every camera's line.
-                        RowLayout {
-                            visible: App.cameras.length > 1
-                            Layout.fillWidth: true
-                            spacing: Kirigami.Units.smallSpacing
-                            Item { Layout.preferredWidth: Kirigami.Units.gridUnit * 7 }
-                            Timeline {
-                                Layout.fillWidth: true
-                                Layout.preferredHeight: Kirigami.Units.gridUnit
-                                background: false
-                                dayStart: page.dayStart
-                                position: page.playStart > 0 ? page.clock : 0
-                                onPicked: time => page.all ? page.playFrom(time) : page.focusCamera(page.camera, time)
-                            }
+                        // The ticks down the lanes, and the playhead.
+                        TimelineAxis {
+                            id: axis
+                            x: lanes.labelWidth
+                            width: lanes.width - x
+                            height: lanes.height
+                            timeline: tl
+                            position: page.playStart > 0 ? page.clock : 0
                         }
                     }
+                }
+                // The times, under the lanes however they scroll.
+                TimelineAxis {
+                    Layout.fillWidth: true
+                    Layout.leftMargin: lanes.labelWidth
+                    Layout.preferredHeight: Kirigami.Units.gridUnit * 1.2
+                    timeline: tl
+                    labels: true
                 }
             }
         }

@@ -101,6 +101,11 @@ functions (33 untyped), 32 arrow functions, 52 `property var`s, 5 loops and
 - `FrigateChat` (`App.chat`): the Ask conversation, as rows to show.
 - `GridPlayback`: History's grid of cameras; each tile reports to it, and
   it gives the grid's clock, whether it plays, and when the stretch is done.
+- `TimelineView`: History's timeline: the window shown (zoom, pan, paging
+  after the playhead), its ticks, each camera's review items as merged
+  cards, the filter counts, the motion to fetch, quiet stretches to skip,
+  and the scrub preview's frames. Its lists come as arrays of flat
+  objects, so delegates take typed roles (`required property real start`).
 
 A second pass typed every function that was left (32 of them) and moved
 the History grid's three loops over its tiles into `GridPlayback`.

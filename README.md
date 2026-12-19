@@ -29,9 +29,17 @@ The screenshots show test patterns from Perch's mock Frigate
 - **Explore**: tracked objects by camera, object and time, or by description
   when Frigate has semantic search; snapshot, clip, details and AI
   descriptions; keep forever, set a sub-label, delete.
-- **History**: a day's recordings on a timeline of motion and review items
-  for every camera, playing straight through and jumping between events;
-  one camera, or all of them side by side from the same moment.
+- **History**: recordings on a timeline with a lane for every camera,
+  zoomed from a whole day to minutes (1 h, 4 h, 8 h, 24 h, Ctrl+scroll or
+  + and −) and scrolled across midnight into other days. Alerts and
+  detections are cards with their thumbnails and objects (merged, with a
+  count, where they crowd), over grey bars of motion; small, medium or
+  large lanes; filters for alerts, detections and motion, with the
+  window's counts. Hovering or dragging along a lane previews the recorded
+  frame there; letting go plays from it. Playback goes straight through
+  at 0.5× to 8×, can skip quiet stretches, and jumps between events
+  (Space, comma and full stop); one camera, or all of them side by side
+  from the same moment.
 - **Exports**: start an export from History or a review item; play, save,
   rename and delete exports.
 - **Ask**: when Frigate has a generative AI provider for chat, ask it about
@@ -187,7 +195,9 @@ For screenshots and headless checks (for example under
 
 - `PERCH_PAGE` opens a page once connected: a section (`review[:detection]`,
   `explore`, `history`, `exports`, `system[:cameras|storage|logs]`,
-  `settings`, `about`), `camera[:name]`, `history[:name]`, `playback`,
+  `settings`, `about`), `camera[:name]`, `history[:name]`,
+  `timeline[:small|medium|large]` (History an hour wide, previewing a
+  frame), `playback`,
   `event`, `popup` (the tray popup), `datepicker`, `export`, `fullscreen`,
   `livevideo`, `signout`, `servers` (the server menu), `addserver`, or
   `notify` (sends the latest alert as a notification). `livevideo` and `signout` change saved settings, so run

@@ -155,6 +155,29 @@ fn build(started: f64, media: PathBuf) -> State {
             },
         }));
     }
+    // A burst at the front door, close enough together that History's
+    // timeline merges them into one card.
+    for (k, (minutes_ago, label)) in [(20.0, "person"), (21.0, "package"), (22.5, "dog")]
+        .into_iter()
+        .enumerate()
+    {
+        let start = started - minutes_ago * 60.0;
+        let review_id = format!("{start:.6}-b{k:04x}");
+        reviews.push(json!({
+            "id": review_id, "camera": "front_door", "start_time": start, "end_time": start + 25.0,
+            "severity": if label == "dog" { "detection" } else { "alert" },
+            "has_been_reviewed": true,
+            "thumb_path": format!("/media/frigate/clips/review/thumb-front_door-{review_id}.webp"),
+            "data": {"detections": [], "objects": [label], "sub_labels": [], "zones": ["porch"], "audio": []},
+        }));
+    }
+    // Newest first, as Frigate gives them.
+    reviews.sort_by(|a, b| {
+        b["start_time"]
+            .as_f64()
+            .unwrap_or(0.0)
+            .total_cmp(&a["start_time"].as_f64().unwrap_or(0.0))
+    });
     let exports = vec![
         json!({"id": "driveway_export1", "camera": "driveway", "name": "Car arriving",
                "date": started - 7200.0, "in_progress": false,
@@ -477,9 +500,14 @@ fn handle(state: &Mutex<State>, method: &str, url: &str, body: &str, range: Opti
                     (r["start_time"].as_f64().unwrap_or(0.0) - t).abs() < scale
                         && q.get("cameras").is_none_or(|c| r["camera"] == c.as_str())
                 });
-                let motion = if busy { 50.0 + rng.unit() * 50.0 } else { rng.unit() * 18.0 };
-                out.push(json!({"start_time": t, "motion": motion.round(), "camera": q.get("cameras")}));
+                // Like Frigate, only buckets that had motion.
+                let quiet = rng.unit();
+                let motion = if busy { 50.0 + rng.unit() * 50.0 } else { quiet * 30.0 };
                 t += scale;
+                if !busy && quiet < 0.5 {
+                    continue;
+                }
+                out.push(json!({"start_time": t - scale, "motion": motion.round(), "camera": q.get("cameras")}));
             }
             json_reply(&Value::Array(out))
         }
@@ -553,6 +581,10 @@ fn handle(state: &Mutex<State>, method: &str, url: &str, body: &str, range: Opti
         ("GET", ["api", camera, "ptz", "info"]) => json_reply(&json!({
             "name": camera, "features": ["pt", "zoom", "pt-r-fov"], "presets": ["gate", "street"],
         })),
+        // A frame from the recordings: the camera's picture, whatever the time.
+        ("GET", ["api", camera, "recordings", _, file_name]) if file_name.starts_with("snapshot.") => {
+            file(&media.join(camera_in(camera)).join("latest.jpg"), range)
+        }
         ("GET", ["api", camera, file_name]) if file_name.starts_with("latest.") => {
             let name = if file_name.contains("webp") { "latest.webp" } else { "latest.jpg" };
             file(&media.join(camera_in(camera)).join(name), range)
