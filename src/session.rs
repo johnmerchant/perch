@@ -490,6 +490,61 @@ mod tests {
         server.join().unwrap();
     }
 
+    /// Frigate on its authenticated port: a login hands out a token as a
+    /// cookie, and a WebSocket opens only with it (401 otherwise).
+    fn signed_in_only() -> (String, std::thread::JoinHandle<()>) {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let port = server.server_addr().to_ip().unwrap().port();
+        let handle = std::thread::spawn(move || {
+            for _ in 0..3 {
+                let Ok(req) = server.recv() else { return };
+                if req.url() == "/api/login" {
+                    let cookie =
+                        tiny_http::Header::from_bytes("Set-Cookie", "frigate_token=tok; Path=/")
+                            .unwrap();
+                    let _ = req.respond(tiny_http::Response::empty(200).with_header(cookie));
+                    continue;
+                }
+                let header = |name: &'static str| -> String {
+                    req.headers()
+                        .iter()
+                        .find(|h| h.field.equiv(name))
+                        .map(|h| h.value.as_str().to_owned())
+                        .unwrap_or_default()
+                };
+                let (bearer, key) = (header("authorization"), header("sec-websocket-key"));
+                if bearer != "Bearer tok" {
+                    let _ = req.respond(tiny_http::Response::empty(401));
+                    continue;
+                }
+                let accept = tungstenite::handshake::derive_accept_key(key.as_bytes());
+                let response = tiny_http::Response::empty(101)
+                    .with_header(tiny_http::Header::from_bytes("Upgrade", "websocket").unwrap())
+                    .with_header(tiny_http::Header::from_bytes("Connection", "Upgrade").unwrap())
+                    .with_header(
+                        tiny_http::Header::from_bytes("Sec-WebSocket-Accept", accept).unwrap(),
+                    );
+                let mut stream = req.upgrade("websocket", response);
+                let _ = stream.flush();
+            }
+        });
+        (format!("http://127.0.0.1:{port}"), handle)
+    }
+
+    #[test]
+    fn a_websocket_opens_with_the_session_token() {
+        let (base, server) = signed_in_only();
+        let session = Session::new(&base, "user", &base, Vec::new());
+        // Before logging in, refused: the reason says so.
+        let refused = session.websocket("/live/mse/api/ws?src=front").unwrap_err();
+        assert!(refused.to_string().contains("401"), "{refused}");
+        // The stand-in takes any password: one made up for the run.
+        let password = format!("{:x}", std::process::id());
+        session.login(&password).unwrap();
+        assert!(session.websocket("/live/mse/api/ws?src=front").is_ok());
+        server.join().unwrap();
+    }
+
     #[test]
     fn nothing_answers_on_a_closed_port() {
         let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
