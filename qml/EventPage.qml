@@ -16,8 +16,9 @@ Kirigami.Page {
 
     property bool showClip: false
     readonly property var data_: event.data || {}
-    readonly property real score: data_.top_score || event.top_score || data_.score || 0
+    readonly property real score: App.client.eventScore(event)
     readonly property string subLabel: App.client.subLabel(event)
+    readonly property string plate: App.client.plate(event)
 
     // The whole event from Frigate, again after each change: list results
     // can be abbreviated.
@@ -40,6 +41,14 @@ Kirigami.Page {
         change.leave = method === "DELETE"
         change.sendTo(method, path, body)
     }
+
+    // Stop keeping it forever (a DELETE that leaves the page open).
+    FrigateRequest {
+        id: unkeep
+        onFinished: unkeep.ok ? refresh.send() : App.errorRaised(qsTr("Could not change the tracked object.") + " " + unkeep.error)
+    }
+    // QML has no clipboard but a text editor's.
+    TextEdit { id: clipboard; visible: false }
 
     // A new generative AI description (regenerated here or elsewhere).
     property bool regenerating: false
@@ -107,11 +116,31 @@ Kirigami.Page {
             }
         },
         Kirigami.Action {
+            icon.name: "search"
+            text: qsTr("Find Similar")
+            visible: App.semanticSearch
+            displayHint: Kirigami.DisplayHint.AlwaysHide
+            onTriggered: App.window.go("explore", { similarTo: page.event.id, range: 4 })
+        },
+        Kirigami.Action {
             icon.name: "starred-symbolic"
             text: qsTr("Keep Forever")
-            enabled: !page.event.retain_indefinitely
+            visible: !page.event.retain_indefinitely
             displayHint: Kirigami.DisplayHint.AlwaysHide
             onTriggered: page.act("POST", "/api/events/" + page.event.id + "/retain", undefined, qsTr("Could not keep the tracked object."))
+        },
+        Kirigami.Action {
+            icon.name: "non-starred-symbolic"
+            text: qsTr("Stop Keeping Forever")
+            visible: !!page.event.retain_indefinitely
+            displayHint: Kirigami.DisplayHint.AlwaysHide
+            onTriggered: unkeep.sendTo("DELETE", "/api/events/" + page.event.id + "/retain", undefined)
+        },
+        Kirigami.Action {
+            icon.name: "edit-copy"
+            text: qsTr("Copy ID")
+            displayHint: Kirigami.DisplayHint.AlwaysHide
+            onTriggered: { clipboard.text = page.event.id; clipboard.selectAll(); clipboard.copy() }
         },
         Kirigami.Action {
             icon.name: "tag"
@@ -235,6 +264,14 @@ Kirigami.Page {
                     FormCard.FormTextDelegate { text: qsTr("Object"); description: App.client.labelName(page.event.label) }
                     FormCard.FormDelegateSeparator { visible: page.subLabel !== "" }
                     FormCard.FormTextDelegate { visible: page.subLabel !== ""; text: qsTr("Sub-label"); description: page.subLabel }
+                    FormCard.FormDelegateSeparator { visible: page.plate !== "" }
+                    FormCard.FormTextDelegate {
+                        visible: page.plate !== ""
+                        text: qsTr("License plate")
+                        description: page.data_.recognized_license_plate_score
+                            ? qsTr("%1 (%2%)").arg(page.plate).arg(Math.round(page.data_.recognized_license_plate_score * 100))
+                            : page.plate
+                    }
                     FormCard.FormDelegateSeparator {}
                     FormCard.FormTextDelegate { text: qsTr("Score"); description: Math.round(page.score * 100) + "%" }
                     FormCard.FormDelegateSeparator {}

@@ -86,6 +86,16 @@ impl Config {
         self.0.semantic_search.enabled
     }
 
+    /// Frigate recognises faces (`face_recognition.enabled`).
+    pub fn face_recognition(&self) -> bool {
+        self.0.face_recognition.enabled
+    }
+
+    /// Frigate reads license plates (`lpr.enabled`).
+    pub fn plate_recognition(&self) -> bool {
+        self.0.lpr.enabled
+    }
+
     /// The camera's friendly name, or its name with `_` and `-` as spaces
     /// and each word capitalised.
     pub fn camera_name(&self, camera: &str) -> String {
@@ -520,6 +530,45 @@ pub fn sub_label(event: &Value) -> String {
     }
 }
 
+/// A tracked object's recognised license plate, or "": `data.recognized_license_plate`
+/// in Frigate's lists, or the top-level field some versions send.
+pub fn plate(event: &Value) -> String {
+    [
+        &event["data"]["recognized_license_plate"],
+        &event["recognized_license_plate"],
+    ]
+    .into_iter()
+    .find_map(|v| match v {
+        Value::String(s) if !s.trim().is_empty() => Some(s.trim().to_owned()),
+        Value::Array(a) => a.first().and_then(Value::as_str).map(str::to_owned),
+        _ => None,
+    })
+    .unwrap_or_default()
+}
+
+/// A tracked object's best score (0 to 1): `data.top_score`, else its
+/// `top_score`, else `data.score`; 0 if it has none.
+pub fn event_score(event: &Value) -> f64 {
+    [
+        &event["data"]["top_score"],
+        &event["top_score"],
+        &event["data"]["score"],
+        &event["score"],
+    ]
+    .into_iter()
+    .find_map(Value::as_f64)
+    .filter(|s| s.is_finite() && *s > 0.0)
+    .unwrap_or(0.0)
+}
+
+/// How long a tracked object was followed, in seconds; -1 while it still is.
+pub fn event_duration(event: &Value) -> f64 {
+    match (event["start_time"].as_f64(), event["end_time"].as_f64()) {
+        (Some(s), Some(e)) if e >= s => e - s,
+        _ => -1.0,
+    }
+}
+
 /// A list of things to show as text: strings as they are, objects by their
 /// description or text, anything else as JSON.
 pub fn texts(list: &Value) -> Vec<String> {
@@ -738,6 +787,40 @@ mod tests {
             r#"{"type": "description", "id": "1"}"#,
         );
         assert!(matches!(d, Event::Description(_)));
+    }
+
+    #[test]
+    fn plates_scores_and_durations() {
+        assert_eq!(
+            plate(&json!({"data": {"recognized_license_plate": " AB123 "}})),
+            "AB123"
+        );
+        assert_eq!(
+            plate(&json!({"recognized_license_plate": ["XY9", 0.9]})),
+            "XY9"
+        );
+        assert_eq!(
+            plate(&json!({"data": {"recognized_license_plate": null}})),
+            ""
+        );
+        assert_eq!(
+            plate(&json!({"data": {"recognized_license_plate": ""}})),
+            ""
+        );
+        assert!(
+            (event_score(&json!({"data": {"top_score": 0.8}, "top_score": 0.5})) - 0.8).abs()
+                < 1e-9
+        );
+        assert!(
+            (event_score(&json!({"top_score": null, "data": {"score": 0.6}})) - 0.6).abs() < 1e-9
+        );
+        assert!(event_score(&json!({})).abs() < 1e-9);
+        assert!(
+            (event_duration(&json!({"start_time": 10.0, "end_time": 12.5})) - 2.5).abs() < 1e-9
+        );
+        assert!(
+            (event_duration(&json!({"start_time": 10.0, "end_time": null})) + 1.0).abs() < 1e-9
+        );
     }
 
     #[test]

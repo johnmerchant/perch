@@ -117,6 +117,10 @@ functions (33 untyped), 32 arrow functions, 52 `property var`s, 5 loops and
   period a camera recorded.
 - `MotionSearch` and `MotionPresets`: a camera's motion search (the region,
   the job and what it found) and the regions saved in settings.
+- `ExploreQuery`: Explore's filters, and the requests (a page at a time,
+  or a search) they make.
+- `FaceLibrary`: Frigate's face library for the People page: the people,
+  when each was last seen, the faces not yet named, and the changes.
 
 A second pass typed every function that was left (32 of them) and moved
 the History grid's three loops over its tiles into `GridPlayback`.

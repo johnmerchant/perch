@@ -33,9 +33,19 @@ The screenshots show test patterns from Perch's mock Frigate
 - **Review**: alerts and detections by day, filtered by camera, with
   unreviewed counts; play an item, mark it reviewed (or not), save its clip,
   export it, or delete it.
-- **Explore**: tracked objects by camera, object and time, or by description
-  when Frigate has semantic search; snapshot, clip, details and AI
-  descriptions; keep forever, set a sub-label, delete.
+- **Explore**: tracked objects by camera, object, zone, recognised name,
+  license plate and time, or only those kept forever; by description, or
+  like another object ("Find Similar"), when Frigate has semantic search.
+  Tiles show the score, how long it was followed and any plate, at a
+  thumbnail size you choose. Snapshot, clip, details and AI descriptions;
+  show it in History, copy its ID, keep it forever (or stop), set a
+  sub-label, delete.
+- **People**: when Frigate recognises faces, its face library: everyone it
+  knows, with their face images and when and on which camera each was
+  last seen; the faces it saw but could not name, to name (someone known,
+  or someone new) or delete; add a picture from a file, rename, move an
+  image to someone else, delete. Changes need a Frigate admin account;
+  others see the library read-only or are told why not.
 - **History**: recordings on a timeline with a lane for every camera,
   zoomed from a whole day to minutes (1 h, 4 h, 8 h, 24 h, Ctrl+scroll or
   + and −) and scrolled across midnight into other days. Alerts and
@@ -101,8 +111,8 @@ are kept in KWallet (or any Secret Service store), never in Perch's
 settings, and Perch logs in again with the password when the session
 expires.
 
-Not done: Frigate's configuration editor, face and license plate libraries,
-user management, and two-way audio.
+Not done: Frigate's configuration editor, user management, and two-way
+audio.
 
 ### Playback sources
 
@@ -215,12 +225,13 @@ For screenshots and headless checks (for example under
 
 - `PERCH_PAGE` opens a page once connected: a section (`review[:detection]`,
   `explore`, `history`, `exports`, `system[:cameras|storage|logs]`,
-  `settings`, `about`), `camera[:name]`, `zoom[:steps]` (the first camera,
+  `people[:first|unknown]`, `settings`, `about`), `similar` (objects like
+  the latest one), `camera[:name]`, `zoom[:steps]` (the first camera,
   zoomed in), `popout[:name]` (a camera's own window), `group:<name>` (a
   camera group in Live), `history[:name]`,
   `timeline[:small|medium|large]` (History an hour wide, previewing a
   frame), `playback`,
-  `event`, `popup` (the tray popup), `datepicker`, `export`,
+  `event[:label]`, `popup` (the tray popup), `datepicker`, `export`,
   `exports:<case id>` (or `exports:unfiled`), `motionsearch` (or
   `motionsearch:run`, which searches at once), `fullscreen`,
   `livevideo`, `signout`, `servers` (the server menu), `addserver`, or

@@ -12,8 +12,7 @@ qml/ConnectPage.qml function 2
 qml/EventPage.qml function 3
 qml/EventPage.qml var 2
 qml/ExplorePage.qml function 2
-qml/ExplorePage.qml arrow 5
-qml/ExplorePage.qml var 4
+qml/ExplorePage.qml var 2
 qml/FullscreenVideo.qml var 1
 qml/HistoryPage.qml function 9
 qml/HistoryPage.qml arrow 3

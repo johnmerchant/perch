@@ -3,10 +3,11 @@
 //! show test patterns. Nothing here is anyone's real data.
 //!
 //!   cargo run --manifest-path tools/mock-frigate/Cargo.toml -- [--port 5055] [--media DIR]
-//!       [--require-header 'Name: value']
+//!       [--require-header 'Name: value'] [--viewer]
 //!
 //! `--require-header` refuses (403) any request without that header, as a
-//! proxy in front of Frigate that wants an access token would.
+//! proxy in front of Frigate that wants an access token would. `--viewer`
+//! answers as Frigate does an account that is not an admin.
 //!
 //! The media (colour-bar video, HLS recordings, snapshots) is made with
 //! ffmpeg into DIR on first run (`tools/mock-frigate-media.sh`). Times are
@@ -108,10 +109,19 @@ struct State {
     searches: BTreeMap<String, (String, f64, f64, f64, bool)>,
     /// For new ids.
     serial: u64,
+    /// The face library: a folder of images per person, and "train" for
+    /// faces not yet named, as Frigate keeps it.
+    faces: BTreeMap<String, Vec<String>>,
+    /// Answer as Frigate does an account that is not an admin (--viewer).
+    viewer: bool,
     media: PathBuf,
 }
 
-fn build(started: f64, media: PathBuf) -> State {
+/// Made-up people the face library knows, and plates the cars carry.
+const PEOPLE: &[&str] = &["Alex", "Sam"];
+const PLATES: &[&str] = &["ABC123", "XYZ789"];
+
+fn build(started: f64, media: PathBuf, viewer: bool) -> State {
     let mut rng = Rng(0x00C0_10FB_A125);
     let mut reviews = Vec::new();
     let mut events = Vec::new();
@@ -148,8 +158,14 @@ fn build(started: f64, media: PathBuf) -> State {
             "data": data,
         }));
         let score = 0.7 + rng.unit() * 0.28;
+        // Some people are recognised, and cars' plates read.
+        let sub_label = match label {
+            "person" if n % 3 != 2 => json!(PEOPLE[n % PEOPLE.len()]),
+            _ => Value::Null,
+        };
+        let plate = (label == "car").then(|| PLATES[(n / 3) % PLATES.len()]);
         events.push(json!({
-            "id": event_id, "camera": camera, "label": label, "sub_label": null,
+            "id": event_id, "camera": camera, "label": label, "sub_label": sub_label,
             "start_time": start, "end_time": start + length,
             "top_score": score, "score": score, "false_positive": false,
             "has_clip": true, "has_snapshot": true, "retain_indefinitely": n == 3,
@@ -158,6 +174,8 @@ fn build(started: f64, media: PathBuf) -> State {
                 "type": "object", "score": score, "top_score": score,
                 "box": [0.4, 0.3, 0.1, 0.3], "region": [0.3, 0.2, 0.4, 0.5],
                 "description": if alert { summary } else { "" },
+                "recognized_license_plate": plate,
+                "recognized_license_plate_score": plate.map(|_| 0.93),
             },
         }));
     }
@@ -201,6 +219,35 @@ fn build(started: f64, media: PathBuf) -> State {
                "thumb_path": "/media/frigate/clips/export/backyard_export1.webp",
                "export_case": "deliveries01"}),
     ];
+    let mut faces = BTreeMap::new();
+    for (i, name) in PEOPLE.iter().enumerate() {
+        let images = (0..3 + i)
+            .map(|k| format!("{name}-{:.1}.webp", started - 86_400.0 * (k as f64 + 1.0)))
+            .collect();
+        faces.insert((*name).to_owned(), images);
+    }
+    // Unnamed faces, named as Frigate names them:
+    // <event id>-<time>-<closest name>-<score>.webp.
+    let train = events
+        .iter()
+        .filter(|e| e["label"] == "person")
+        .take(5)
+        .enumerate()
+        .map(|(i, e)| {
+            let t = e["start_time"].as_f64().unwrap_or(started) + 1.0;
+            let guess = if i % 2 == 0 {
+                "unknown"
+            } else {
+                PEOPLE[i % PEOPLE.len()]
+            };
+            format!(
+                "{}-{t:.1}-{guess}-0.{}.webp",
+                e["id"].as_str().unwrap_or(""),
+                41 + i * 9
+            )
+        })
+        .collect();
+    faces.insert("train".to_owned(), train);
     let cases = vec![json!({
         "id": "deliveries01", "name": "Deliveries", "description": null,
         "created_at": started - 90_000.0, "updated_at": started - 90_000.0,
@@ -213,6 +260,8 @@ fn build(started: f64, media: PathBuf) -> State {
         cases,
         searches: BTreeMap::new(),
         serial: 0,
+        faces,
+        viewer,
         media,
     }
 }
@@ -256,6 +305,8 @@ fn config() -> Value {
         "objects": {"track": ["person"]},
         "genai": {"provider": "ollama", "model": "llava"},
         "semantic_search": {"enabled": true},
+        "face_recognition": {"enabled": true},
+        "lpr": {"enabled": true},
         "version": "0.17.0",
     })
 }
@@ -364,6 +415,13 @@ fn matches(item: &Value, q: &BTreeMap<String, String>) -> bool {
             item.get("label").unwrap_or(&item["data"]["objects"]),
         )
         && any("zones", item.get("zones").unwrap_or(&item["data"]["zones"]))
+        && any("sub_labels", &item["sub_label"])
+        && any(
+            "recognized_license_plate",
+            &item["data"]["recognized_license_plate"],
+        )
+        && q.get("favorites")
+            .is_none_or(|f| f != "1" || item["retain_indefinitely"] == true)
         && q.get("severity")
             .is_none_or(|s| item["severity"] == s.as_str())
         && q.get("reviewed")
@@ -572,6 +630,20 @@ fn handle(state: &Mutex<State>, method: &str, url: &str, body: &str, range: Opti
             }
             json_reply(&page(items, &q))
         }
+        ("GET", ["api", "events", "search"]) if q.get("search_type").is_some_and(|t| t == "similarity") => {
+            // Like the chosen object: the same kind of thing, it first.
+            let Some(chosen) = q.get("event_id").and_then(|id| s.events.iter().find(|e| e["id"] == id.as_str())) else {
+                return not_found();
+            };
+            let mut items: Vec<Value> = s
+                .events
+                .iter()
+                .filter(|e| e["label"] == chosen["label"] && matches(e, &q))
+                .cloned()
+                .collect();
+            items.sort_by_key(|e| e["id"] != chosen["id"]);
+            json_reply(&page(items, &q))
+        }
         ("GET", ["api", "events", "search"]) => {
             let query = q.get("query").map(|s| s.to_lowercase()).unwrap_or_default();
             let items = s
@@ -598,6 +670,30 @@ fn handle(state: &Mutex<State>, method: &str, url: &str, body: &str, range: Opti
             file(&media.join(camera).join(name), range)
         }
         (_, ["api", "events", ..] | ["api", "camera", ..]) => ok(),
+        ("GET", ["api", "sub_labels"]) => {
+            let names: BTreeSet<&str> = s.events.iter().filter_map(|e| e["sub_label"].as_str()).collect();
+            json_reply(&json!(names))
+        }
+        ("GET", ["api", "recognized_license_plates"]) => {
+            let plates: BTreeSet<&str> = s
+                .events
+                .iter()
+                .filter_map(|e| e["data"]["recognized_license_plate"].as_str())
+                .collect();
+            json_reply(&json!(plates))
+        }
+        ("GET", ["api", "profile"]) => {
+            let role = if s.viewer { "viewer" } else { "admin" };
+            json_reply(&json!({"username": role, "role": role, "allowed_cameras": []}))
+        }
+        // The face library is for admins only.
+        (_, ["api", "faces", ..]) if s.viewer => reply(
+            403,
+            "application/json",
+            br#"{"success": false, "message": "Access denied"}"#.to_vec(),
+        ),
+        ("GET", ["api", "faces"]) => json_reply(&json!(s.faces)),
+        (_, ["api", "faces", ..]) => faces(&mut s, method, &parts[2..], body),
         ("GET", ["api", "exports"]) => {
             // Frigate names the case after the foreign key, `export_case`.
             let case = q.get("export_case_id").map(String::as_str);
@@ -780,6 +876,86 @@ fn handle(state: &Mutex<State>, method: &str, url: &str, body: &str, range: Opti
     }
 }
 
+/// Changes to the face library, as Frigate makes them.
+fn faces(s: &mut State, method: &str, parts: &[&str], body: &str) -> Reply {
+    let body: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+    let stamp = now();
+    match (method, parts) {
+        ("POST", ["train", name, "classify"]) => {
+            let file = body["training_file"].as_str().unwrap_or("").to_owned();
+            let train = s.faces.entry("train".into()).or_default();
+            let Some(at) = train.iter().position(|f| *f == file) else {
+                return not_found();
+            };
+            train.remove(at);
+            s.faces
+                .entry((*name).to_owned())
+                .or_default()
+                .push(format!("{name}-{stamp:.1}.webp"));
+            ok()
+        }
+        ("POST", [name, "create"]) => {
+            s.faces.entry(name.replace(' ', "_")).or_default();
+            ok()
+        }
+        ("POST", [name, "register"]) => {
+            s.faces
+                .entry((*name).to_owned())
+                .or_default()
+                .push(format!("{name}-{stamp:.1}.webp"));
+            ok()
+        }
+        ("POST", [name, "delete"]) => {
+            let ids: Vec<&str> = body["ids"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(Value::as_str)
+                .collect();
+            if let Some(files) = s.faces.get_mut(*name) {
+                files.retain(|f| !ids.contains(&f.as_str()));
+                if files.is_empty() && *name != "train" {
+                    s.faces.remove(*name);
+                }
+            }
+            ok()
+        }
+        ("POST", [name, "reclassify"]) => {
+            let (id, to) = (
+                body["id"].as_str().unwrap_or(""),
+                body["new_name"].as_str().unwrap_or(""),
+            );
+            if to.is_empty()
+                || !s
+                    .faces
+                    .get_mut(*name)
+                    .is_some_and(|f| f.iter().any(|x| x == id))
+            {
+                return not_found();
+            }
+            if let Some(files) = s.faces.get_mut(*name) {
+                files.retain(|f| f != id);
+            }
+            s.faces
+                .entry(to.to_owned())
+                .or_default()
+                .push(format!("{to}-{stamp:.1}.webp"));
+            ok()
+        }
+        ("PUT", [name, "rename"]) => {
+            let to = body["new_name"].as_str().unwrap_or("").to_owned();
+            match s.faces.remove(*name) {
+                Some(files) if !to.is_empty() => {
+                    s.faces.insert(to, files);
+                    ok()
+                }
+                _ => not_found(),
+            }
+        }
+        _ => ok(),
+    }
+}
+
 /// Frigate's chat streams a line of JSON at a time: the conversation with
 /// its tool calls, then the answer in pieces.
 fn chat(s: &State, body: &str) -> Reply {
@@ -939,6 +1115,7 @@ fn main() {
     let mut args = std::env::args().skip(1);
     let mut port = 5055u16;
     let mut required: Option<(String, String)> = None;
+    let mut viewer = false;
     let mut media = PathBuf::from(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../target/mock-frigate"
@@ -952,9 +1129,10 @@ fn main() {
                 let (n, v) = h.split_once(':').expect("--require-header 'Name: value'");
                 required = Some((n.trim().to_owned(), v.trim().to_owned()));
             }
+            "--viewer" => viewer = true,
             _ => {
                 eprintln!(
-                    "usage: mock_frigate [--port N] [--media DIR] [--require-header 'Name: value']"
+                    "usage: mock_frigate [--port N] [--media DIR] [--require-header 'Name: value'] [--viewer]"
                 );
                 std::process::exit(2);
             }
@@ -968,7 +1146,7 @@ fn main() {
             .expect("run ffmpeg");
         assert!(status.success(), "making the mock's media failed");
     }
-    let state = Arc::new(Mutex::new(build(now(), media.clone())));
+    let state = Arc::new(Mutex::new(build(now(), media.clone(), viewer)));
     let server = tiny_http::Server::http(("127.0.0.1", port)).expect("listen");
     eprintln!("mock Frigate on http://127.0.0.1:{port}");
     for mut request in server.incoming_requests() {

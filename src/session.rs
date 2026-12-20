@@ -188,7 +188,12 @@ impl Session {
             for (k, v) in headers {
                 req = req.header(*k, *v);
             }
+            // JSON unless the caller says otherwise (an upload's form).
+            let typed = headers
+                .iter()
+                .any(|(k, _)| k.eq_ignore_ascii_case("content-type"));
             let resp = match body {
+                Some(b) if typed => run(req.body(b.to_vec())?)?,
                 Some(b) => run(req
                     .header("content-type", "application/json")
                     .body(b.to_vec())?)?,

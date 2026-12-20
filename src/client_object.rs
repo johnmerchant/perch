@@ -60,6 +60,10 @@ pub mod qobject {
         /// ... for object descriptions and review summaries.
         #[qproperty(bool, descriptions_available, cxx_name = "descriptionsAvailable")]
         #[qproperty(bool, semantic_search, cxx_name = "semanticSearch")]
+        /// Frigate recognises faces: the People page.
+        #[qproperty(bool, face_recognition, cxx_name = "faceRecognition")]
+        /// Frigate reads license plates.
+        #[qproperty(bool, plate_recognition, cxx_name = "plateRecognition")]
         /// Per camera: {config: {detect, record, ...}, motion, objects,
         /// objectCount}, from the event socket.
         #[qproperty(QVariant, camera_state, cxx_name = "cameraState")]
@@ -242,6 +246,20 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "subLabel"]
         fn sub_label(&self, event: &QVariant) -> QString;
+
+        /// A tracked object's recognised license plate, or "".
+        #[qinvokable]
+        fn plate(&self, event: &QVariant) -> QString;
+
+        /// A tracked object's best score, 0 to 1 (0 if none).
+        #[qinvokable]
+        #[cxx_name = "eventScore"]
+        fn event_score(&self, event: &QVariant) -> f64;
+
+        /// How long a tracked object was followed (seconds); -1 if it is.
+        #[qinvokable]
+        #[cxx_name = "eventDuration"]
+        fn event_duration(&self, event: &QVariant) -> f64;
 
         /// A list (of strings or objects) as text to show.
         #[qinvokable]
@@ -547,6 +565,8 @@ pub struct FrigateClientRust {
     chat_available: bool,
     descriptions_available: bool,
     semantic_search: bool,
+    face_recognition: bool,
+    plate_recognition: bool,
     camera_state: QVariant,
     unreviewed_alerts: i32,
     unreviewed_detections: i32,
@@ -1429,6 +1449,10 @@ impl qobject::FrigateClient {
         self.as_mut()
             .set_descriptions_available(roles.contains("descriptions"));
         self.as_mut().set_semantic_search(config.semantic_search());
+        self.as_mut()
+            .set_face_recognition(config.face_recognition());
+        self.as_mut()
+            .set_plate_recognition(config.plate_recognition());
         self.as_mut().rust_mut().config = config;
     }
 
@@ -1799,6 +1823,18 @@ impl qobject::FrigateClient {
 
     pub fn sub_label(&self, event: &QVariant) -> QString {
         QString::from(frigate::sub_label(&from_variant(event)).as_str())
+    }
+
+    pub fn plate(&self, event: &QVariant) -> QString {
+        QString::from(frigate::plate(&from_variant(event)).as_str())
+    }
+
+    pub fn event_score(&self, event: &QVariant) -> f64 {
+        frigate::event_score(&from_variant(event))
+    }
+
+    pub fn event_duration(&self, event: &QVariant) -> f64 {
+        frigate::event_duration(&from_variant(event))
     }
 
     pub fn texts(&self, list: &QVariant) -> QStringList {
