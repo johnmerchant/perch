@@ -185,9 +185,11 @@ Kirigami.ScrollablePage {
                 visible: detectorRepeater.count > 0
                 Repeater {
                     id: detectorRepeater
-                    model: page.o.detectors
+                    model: page.o.detectors.length
                     FormCard.FormTextDelegate {
-                        required property var modelData
+                        // By index, so each row updates in place with every reading.
+                        required property int index
+                        readonly property var modelData: page.o.detectors[index] || ({})
                         icon.name: "cpu"
                         text: modelData.name
                         description: [qsTr("Inference %1 ms").arg(modelData.speed >= 0 ? modelData.speed.toFixed(1) : "—"),
@@ -203,9 +205,11 @@ Kirigami.ScrollablePage {
                 visible: gpuRepeater.count > 0
                 Repeater {
                     id: gpuRepeater
-                    model: page.o.processors
+                    model: page.o.processors.length
                     FormCard.FormTextDelegate {
-                        required property var modelData
+                        // By index, so each row updates in place with every reading.
+                        required property int index
+                        readonly property var modelData: page.o.processors[index] || ({})
                         icon.name: "video-card"
                         text: modelData.name
                         description: [modelData.usage >= 0 ? (modelData.kind === "npu" ? qsTr("NPU %1") : qsTr("GPU %1")).arg(page.percent(modelData.usage)) : "",
@@ -225,10 +229,12 @@ Kirigami.ScrollablePage {
             Layout.fillWidth: true
             spacing: 0
             Repeater {
-                model: page.health.cameras
+                model: page.health.cameras.length
                 ColumnLayout {
                     id: cam
-                    required property var modelData
+                    // By index, so each row updates in place with every reading.
+                    required property int index
+                    readonly property var modelData: page.health.cameras[index] || ({})
                     readonly property bool online: modelData.state === "online"
                     readonly property bool offline: modelData.state === "offline"
                     Layout.fillWidth: true
@@ -297,9 +303,10 @@ Kirigami.ScrollablePage {
                             Layout.fillWidth: true
                             Layout.preferredHeight: Kirigami.Units.gridUnit * 0.75
                             Repeater {
-                                model: page.storage.rows
+                                model: page.storage.rows.length
                                 Rectangle {
-                                    required property var modelData
+                                    // By index, so each row updates in place with every reading.
+                                    readonly property var modelData: page.storage.rows[index] || ({})
                                     required property int index
                                     width: shares.width * modelData.share
                                     height: shares.height
@@ -318,10 +325,11 @@ Kirigami.ScrollablePage {
                     }
                 }
                 Repeater {
-                    model: page.health.storageKnown ? page.storage.rows : []
+                    model: page.health.storageKnown ? page.storage.rows.length : 0
                     FormCard.AbstractFormDelegate {
                         id: share
-                        required property var modelData
+                        // By index, so each row updates in place with every reading.
+                        readonly property var modelData: page.storage.rows[index] || ({})
                         required property int index
                         background: null
                         contentItem: ColumnLayout {
@@ -352,10 +360,12 @@ Kirigami.ScrollablePage {
             FormCard.FormHeader { title: qsTr("Disks") }
             FormCard.FormCard {
                 Repeater {
-                    model: page.o.disks
+                    model: page.o.disks.length
                     FormCard.AbstractFormDelegate {
                         id: disk
-                        required property var modelData
+                        // By index, so each row updates in place with every reading.
+                        required property int index
+                        readonly property var modelData: page.o.disks[index] || ({})
                         background: null
                         contentItem: ColumnLayout {
                             Controls.Label { text: disk.modelData.path; font.bold: true }

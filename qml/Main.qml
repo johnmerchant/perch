@@ -793,6 +793,7 @@ Kirigami.ApplicationWindow {
         id: healthMonitor
         configJson: App.client.configJson
         cameraState: App.client.cameraState
+        pushedStats: App.client.stats
         notifyOffline: App.settings.notifyCameraOffline
         lowStorageGb: App.settings.notifyLowStorage ? App.settings.lowStorageGb : 0
         paused: root.paused
