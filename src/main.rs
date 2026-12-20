@@ -1,3 +1,4 @@
+mod about;
 mod cases;
 mod chat_object;
 mod client_object;

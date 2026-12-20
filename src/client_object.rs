@@ -483,6 +483,12 @@ pub mod qobject {
         #[cxx_name = "licenseText"]
         fn license_text(&self) -> QString;
 
+        /// Who made Perch, for the About page's authors: the author, then
+        /// each contributor, with these tasks (see `about`).
+        #[qinvokable]
+        #[cxx_name = "aboutPeople"]
+        fn about_people(&self, author_task: &QString, contributor_task: &QString) -> QVariant;
+
         /// What the Plasma tray applet shows (see `perch --tray-status`), as
         /// JSON: connection, cameras, unreviewed alerts, recent reviews.
         #[qinvokable]
@@ -1430,6 +1436,13 @@ impl qobject::FrigateClient {
 
     pub fn license_text(&self) -> QString {
         QString::from(include_str!("../LICENSE"))
+    }
+
+    pub fn about_people(&self, author_task: &QString, contributor_task: &QString) -> QVariant {
+        to_variant(&crate::about::people(
+            &author_task.to_string(),
+            &contributor_task.to_string(),
+        ))
     }
 
     pub fn set_tray_state(&self, json: &QString) {

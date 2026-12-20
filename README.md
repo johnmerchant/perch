@@ -216,7 +216,9 @@ isn't first on `PATH`.
   window, navigation, tray and notifications. Files stay in one directory:
   cxx-qt names compiled QML by file name. Logic belongs in Rust, not here:
   see [docs/qml.md](docs/qml.md), which CI enforces with `tools/qml-logic.sh`.
-- `data/`: desktop file, icons, and the KNotifications event file.
+- `data/`: desktop file, icons, and the KNotifications event file; and
+  `contributors.json`, who the About page credits, made from git by
+  `tools/contributors.sh` (`--check` says whether it is up to date).
 - `tools/mock-frigate/`: a stand-in Frigate (its API, event socket and
   go2rtc live video) over made-up cameras showing test patterns, for tests
   and screenshots. `tools/mock-frigate-media.sh` makes its video with ffmpeg.
