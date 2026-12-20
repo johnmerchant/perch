@@ -806,11 +806,10 @@ impl cxx_qt::Initialize for qobject::FrigateClient {
         crate::native::watch_network(network_changed);
         let qt_thread = self.qt_thread();
         instance::listen(move |request| match request {
-            instance::Request::Activate(token) => {
-                let _ = qt_thread
-                    .queue(move |this| this.activation_requested(QString::from(token.as_str())));
-                None
-            }
+            instance::Request::Activate(token) => qt_thread
+                .queue(move |this| this.activation_requested(QString::from(token.as_str())))
+                .is_ok()
+                .then(|| instance::ACTIVATED.to_owned()),
             instance::Request::Status { expanded } => {
                 let _ = qt_thread.queue(qobject::FrigateClient::tray_polled);
                 Some(tray::status(expanded))

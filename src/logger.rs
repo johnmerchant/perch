@@ -11,7 +11,11 @@ static LOGGER: Logger = Logger;
 
 /// The level named by `PERCH_LOG`'s value; `info` when unset or unknown.
 fn level(setting: Option<&str>) -> LevelFilter {
-    match setting.map(str::trim).map(str::to_ascii_lowercase).as_deref() {
+    match setting
+        .map(str::trim)
+        .map(str::to_ascii_lowercase)
+        .as_deref()
+    {
         Some("off") => LevelFilter::Off,
         Some("error") => LevelFilter::Error,
         Some("warn" | "warning") => LevelFilter::Warn,

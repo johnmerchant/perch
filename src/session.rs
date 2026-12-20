@@ -40,9 +40,26 @@ pub fn set_current(session: Option<Arc<Session>>) {
 }
 
 /// TLS for the WebSocket connections, through the system's OpenSSL and its
-/// certificates (so a homelab CA works); ureq is set up the same way.
-fn tls_connector() -> Result<native_tls::TlsConnector, native_tls::Error> {
-    native_tls::TlsConnector::new()
+/// certificates (so a homelab CA works); ureq is set up the same way. One
+/// for them all, made once: each live stream used to load the system's
+/// certificates again.
+fn tls_connector() -> Result<native_tls::TlsConnector, BoxError> {
+    static TLS: std::sync::OnceLock<Result<native_tls::TlsConnector, String>> =
+        std::sync::OnceLock::new();
+    TLS.get_or_init(|| native_tls::TlsConnector::new().map_err(|e| e.to_string()))
+        .clone()
+        .map_err(Into::into)
+}
+
+/// Set up OpenSSL before any other thread, or Qt, uses it. Made first,
+/// it is told not to tear itself down when the process exits
+/// (`OPENSSL_INIT_NO_ATEXIT`, as the openssl crate asks): otherwise a
+/// stream still running on another thread as Perch quits finds OpenSSL
+/// freed under it and crashes in libcrypto.
+pub fn init_tls() {
+    if let Err(e) = tls_connector() {
+        log::warn!("TLS is not available: {e}");
+    }
 }
 
 fn agent(connect: Duration, recv: Duration) -> ureq::Agent {
