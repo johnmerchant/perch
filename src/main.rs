@@ -10,6 +10,7 @@ mod model;
 mod native;
 mod proxy;
 mod request_object;
+mod servers;
 mod session;
 mod sync;
 mod tray;

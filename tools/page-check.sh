@@ -20,7 +20,8 @@ fi
 pages=("$@")
 [ ${#pages[@]} -gt 0 ] || pages=(live review review:detection camera history history:all
     playback event explore exports system system:storage system:logs ask askabout
-    share summary settings datepicker export notify collapsed:live)
+    share summary settings datepicker export notify collapsed:live
+    servers addserver)
 shots=${SHOTS:-target/page-check}
 port=${PORT:-5055}
 delay=${DELAY_MS:-8000}
@@ -51,7 +52,7 @@ serverUrl=http://127.0.0.1:$port
 gridVideo=true
 showTray=false
 CONF
-export PERCH_INSTANCE=-page-check QT_FORCE_STDERR_LOGGING=1
+export PERCH_INSTANCE=${PERCH_INSTANCE:--page-check} QT_FORCE_STDERR_LOGGING=1
 export QT_LOGGING_RULES='qml.debug=true;js.debug=true;default.debug=false'
 
 failed=0

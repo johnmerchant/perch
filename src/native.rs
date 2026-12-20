@@ -18,7 +18,11 @@ pub mod ffi {
     unsafe extern "C++" {
         include!("perch/cpp/app.h");
         fn run_app() -> i32;
+
+        /// Call `changed` whenever the network's reachability or medium
+        /// changes (Qt's `QNetworkInformation`), where Qt can tell.
+        fn watch_network(changed: fn());
     }
 }
 
-pub use ffi::run_app;
+pub use ffi::{run_app, watch_network};

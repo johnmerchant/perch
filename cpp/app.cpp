@@ -4,11 +4,25 @@
 #include <QtCore/QUrl>
 #include <QtQuick/QQuickWindow>
 #include <QtGui/QIcon>
+#include <QtNetwork/QNetworkInformation>
 #include <QtQml/QQmlApplicationEngine>
 #include <QtQuickControls2/QQuickStyle>
 #include <QtWidgets/QApplication>
 
 namespace perch {
+
+void watch_network(rust::Fn<void()> changed)
+{
+    if (!QNetworkInformation::loadBackendByFeatures(QNetworkInformation::Feature::Reachability))
+        return;
+    auto* info = QNetworkInformation::instance();
+    if (!info)
+        return;
+    QObject::connect(info, &QNetworkInformation::reachabilityChanged, info,
+                     [changed](QNetworkInformation::Reachability) { changed(); });
+    QObject::connect(info, &QNetworkInformation::transportMediumChanged, info,
+                     [changed](QNetworkInformation::TransportMedium) { changed(); });
+}
 
 std::int32_t run_app()
 {

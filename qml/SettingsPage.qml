@@ -8,13 +8,31 @@ FormCard.FormCardPage {
     id: page
     title: qsTr("Settings")
 
-    FormCard.FormHeader { title: qsTr("Account") }
+    FormCard.FormHeader { title: qsTr("Server") }
     FormCard.FormCard {
         FormCard.FormTextDelegate {
-            icon.name: "network-server"
-            text: App.client.serverUrl
-            description: App.client.username !== "" ? qsTr("Signed in as %1").arg(App.client.username)
-                                                    : qsTr("No login needed")
+            icon.name: App.client.away ? "network-wireless-hotspot" : "network-server"
+            text: App.client.serverName
+            description: (App.client.twoAddresses ? (App.client.away ? qsTr("Away from home, at %1") : qsTr("At home, at %1")) : "%1").arg(App.client.serverUrl)
+                + "\n" + (App.client.username !== "" ? qsTr("Signed in as %1").arg(App.client.username) : qsTr("No login needed"))
+        }
+        FormCard.FormDelegateSeparator {}
+        FormCard.FormButtonDelegate {
+            icon.name: "document-edit"
+            text: qsTr("Edit Server…")
+            description: qsTr("Its addresses, login and HTTP headers")
+            onClicked: App.window.showConnect()
+        }
+        FormCard.FormDelegateSeparator {}
+        FormCard.FormButtonDelegate {
+            icon.name: "list-add"
+            text: qsTr("Add Server…")
+            description: qsTr("Switch between servers from the foot of the sidebar")
+            onClicked: {
+                App.window.showConnect()
+                const connect = App.window.pageStack.currentItem as ConnectPage
+                connect.serverId = ""
+            }
         }
         FormCard.FormDelegateSeparator {}
         FormCard.FormButtonDelegate {

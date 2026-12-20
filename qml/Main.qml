@@ -120,7 +120,8 @@ Kirigami.ApplicationWindow {
     // alert as a notification. "ask:<question>" asks Frigate's AI,
     // "askabout" attaches the latest tracked object, "summary" summarises the
     // last day, "share" opens the Share menu for the latest snapshot and
-    // "collapsed:<section>" collapses the sidebar.
+    // "collapsed:<section>" collapses the sidebar. "servers" opens the
+    // server menu at the foot of the sidebar, "addserver" the page adding one.
     function _testPage(): void {
         const page = Array.from(App.client.testPage())
         if (page.length === 0) return
@@ -142,6 +143,8 @@ Kirigami.ApplicationWindow {
         else if (kind === "summary") { go("review"); (pageStack.currentItem as ReviewPage).summarize() }
         else if (kind === "collapsed") { go(arg || "live"); drawer.collapsed = true }
         else if (kind === "notify") testLatest(kind, "/api/review?limit=1&severity=alert")
+        else if (kind === "servers") { go("live"); serverSwitcher.menu.popup(serverSwitcher, 0, -serverSwitcher.menu.implicitHeight) }
+        else if (kind === "addserver") { showConnect(); const add = pageStack.currentItem as ConnectPage; add.serverId = "" }
         else go(kind)
     }
 
@@ -324,10 +327,7 @@ Kirigami.ApplicationWindow {
         id: fileMenu
         Controls.Menu {
             title: qsTr("&File")
-            Controls.MenuItem {
-                text: qsTr("Connect to Server…"); icon.name: "network-connect"
-                onTriggered: root.showConnect()
-            }
+            ServersMenu { title: qsTr("&Servers") }
             Controls.MenuItem {
                 text: qsTr("Open Frigate in Browser"); icon.name: "internet-web-browser"
                 enabled: App.connected
@@ -473,6 +473,13 @@ Kirigami.ApplicationWindow {
                     Controls.ToolTip.text: text; Controls.ToolTip.visible: hovered
                 }
             }
+        }
+
+        // The server in use, to switch to another.
+        footer: Controls.ToolBar {
+            position: Controls.ToolBar.Footer
+            visible: App.client.serverCount > 0
+            contentItem: ServerSwitcher { id: serverSwitcher; collapsed: drawer.collapsed }
         }
 
         actions: [

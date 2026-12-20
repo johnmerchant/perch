@@ -25,8 +25,22 @@ pub mod qobject {
     extern "RustQt" {
         #[qobject]
         #[qml_element]
+        /// The address in use: of the active server, home or away. Bound
+        /// to the old single-server setting, which becomes the first saved
+        /// server when there is no list yet.
         #[qproperty(QString, server_url, cxx_name = "serverUrl")]
         #[qproperty(QString, username)]
+        /// The saved servers' ids, in order; `serverField` tells the rest.
+        #[qproperty(QStringList, server_ids, cxx_name = "serverIds")]
+        #[qproperty(i32, server_count, cxx_name = "serverCount")]
+        /// The id of the server in use, or to connect to.
+        #[qproperty(QString, active_server, cxx_name = "activeServer")]
+        /// Its name, or its host.
+        #[qproperty(QString, server_name, cxx_name = "serverName")]
+        /// It has an away address as well as a home one...
+        #[qproperty(bool, two_addresses, cxx_name = "twoAddresses")]
+        /// ...and the away one is in use.
+        #[qproperty(bool, away)]
         #[qproperty(QString, version)]
         #[qproperty(QString, error)]
         #[qproperty(bool, busy)]
@@ -277,11 +291,48 @@ pub mod qobject {
         #[cxx_name = "withCameraMuted"]
         fn with_camera_muted(&self, muted: &QString, camera: &QString, on: bool) -> QString;
 
-        /// Connect to `serverUrl`, logging in with the password saved for
-        /// `username` if Frigate asks for one.
+        /// Connect to the active server, at whichever of its addresses
+        /// answers, logging in with the password saved for its user if
+        /// Frigate asks for one.
         #[qinvokable]
         #[cxx_name = "connectToServer"]
         fn connect_to_server(self: Pin<&mut Self>);
+
+        /// A saved server's `field`: name, title (its name or host),
+        /// local, remote, user, or headers (`Name: value` lines, from the
+        /// secret store). Empty for an unknown id.
+        #[qinvokable]
+        #[cxx_name = "serverField"]
+        fn server_field(&self, id: &QString, field: &QString) -> QString;
+
+        /// The host (and port) of an address.
+        #[qinvokable]
+        fn host(&self, url: &QString) -> QString;
+
+        /// Save a server (a new one when `id` is empty) and make it the
+        /// active one; its headers go to the secret store. The server's id,
+        /// or "" with `error` set if something is wrong.
+        #[qinvokable]
+        #[cxx_name = "saveServer"]
+        fn save_server(
+            self: Pin<&mut Self>,
+            id: &QString,
+            name: &QString,
+            local: &QString,
+            remote: &QString,
+            user: &QString,
+            headers: &QString,
+        ) -> QString;
+
+        /// Forget a server, its password and its headers.
+        #[qinvokable]
+        #[cxx_name = "removeServer"]
+        fn remove_server(self: Pin<&mut Self>, id: &QString);
+
+        /// Leave the server in use for another and connect to it.
+        #[qinvokable]
+        #[cxx_name = "switchServer"]
+        fn switch_server(self: Pin<&mut Self>, id: &QString);
 
         /// Log in as `username` and connect; `remember` saves the password
         /// in the desktop's secret store (KWallet).
@@ -454,7 +505,7 @@ pub mod qobject {
 }
 
 use crate::variant::{from_variant, string_list, to_variant};
-use crate::{events, frigate, instance, model, proxy, session, tray};
+use crate::{events, frigate, instance, model, proxy, servers, session, tray};
 use core::pin::Pin;
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{QString, QStringList, QUrl, QVariant};
@@ -471,6 +522,19 @@ static CANCELLED: std::sync::Mutex<std::collections::BTreeSet<i32>> =
 pub struct FrigateClientRust {
     server_url: QString,
     username: QString,
+    server_ids: QStringList,
+    server_count: i32,
+    active_server: QString,
+    server_name: QString,
+    two_addresses: bool,
+    away: bool,
+    list: servers::Servers,
+    /// There was a saved list when Perch started (or there is one now):
+    /// the old single-server setting is not moved into it again.
+    list_saved: bool,
+    /// Bumped by each request to check which address answers, so a burst
+    /// of them (a network change, a dropped socket) makes one check.
+    recheck_due: u64,
     version: QString,
     error: QString,
     busy: bool,
@@ -551,8 +615,14 @@ enum Outcome {
     Failed(String),
 }
 
-fn connect(base: &str, user: &str, password: Option<&str>) -> Outcome {
-    let s = Session::new(base, user);
+fn connect(
+    base: &str,
+    user: &str,
+    key: &str,
+    headers: Vec<(String, String)>,
+    password: Option<&str>,
+) -> Outcome {
+    let s = Session::new(base, user, key, headers);
     if let Some(pw) = password {
         match s.login(pw) {
             Ok(()) => {}
@@ -585,6 +655,36 @@ fn connect(base: &str, user: &str, password: Option<&str>) -> Outcome {
         }
         Ok((status, _)) => Outcome::Failed(format!("Frigate answered HTTP {status}.")),
         Err(e) => Outcome::Failed(format!("Could not reach Frigate: {e}")),
+    }
+}
+
+/// A server's custom headers, from the secret store; none asked for when
+/// it has none.
+fn server_headers(server: &servers::Server) -> Vec<(String, String)> {
+    if server.headers.is_empty() {
+        return Vec::new();
+    }
+    servers::parse_headers(&session::saved_headers(&server.id)).unwrap_or_default()
+}
+
+/// Which of a server's addresses to use: home, if it answers in a few
+/// seconds, else away, if that answers; home when neither does.
+fn pick_address(addresses: &[String], headers: &[(String, String)]) -> usize {
+    servers::choose(addresses, |i, a| {
+        let wait = std::time::Duration::from_secs(if i == 0 { 3 } else { 10 });
+        session::answers(a, headers, wait)
+    })
+}
+
+/// The client, for the network watcher: told when the network changes.
+static NETWORK_WATCHER: std::sync::Mutex<Option<cxx_qt::CxxQtThread<qobject::FrigateClient>>> =
+    std::sync::Mutex::new(None);
+
+/// The network changed (Qt's `QNetworkInformation`): check which of the
+/// server's addresses answers now.
+fn network_changed() {
+    if let Some(qt_thread) = crate::sync::lock(&NETWORK_WATCHER).as_ref() {
+        let _ = qt_thread.queue(qobject::FrigateClient::recheck_soon);
     }
 }
 
@@ -654,6 +754,12 @@ impl cxx_qt::Initialize for qobject::FrigateClient {
             .set_tray_recent(to_variant(&serde_json::json!([])));
         proxy::start();
         std::thread::spawn(prune_cache);
+        let (list, saved) = servers::load();
+        self.as_mut().rust_mut().list = list;
+        self.as_mut().rust_mut().list_saved = saved;
+        self.as_mut().publish_servers();
+        *crate::sync::lock(&NETWORK_WATCHER) = Some(self.qt_thread());
+        crate::native::watch_network(network_changed);
         let qt_thread = self.qt_thread();
         instance::listen(move |request| match request {
             instance::Request::Activate(token) => {
@@ -677,23 +783,29 @@ impl cxx_qt::Initialize for qobject::FrigateClient {
 
 impl qobject::FrigateClient {
     fn start_connect(mut self: Pin<&mut Self>, password: Option<String>, remember: bool) {
-        let base = self.server_url().to_string();
-        if base.trim().is_empty() {
+        self.as_mut().migrate_setting();
+        let Some(server) = self.rust().list.active().cloned() else {
             self.as_mut()
                 .set_error(QString::from("Enter the address of your Frigate server."));
             return;
-        }
-        let user = self.username().to_string();
+        };
+        let addresses = server.addresses();
+        self.as_mut().show_server(&server);
         self.as_mut().rust_mut().attempt += 1;
         let attempt = self.rust().attempt;
         self.as_mut().set_busy(true);
         self.as_mut().set_error(QString::default());
         let qt_thread = self.qt_thread();
         std::thread::spawn(move || {
-            let outcome = connect(&base, &user, password.as_deref());
+            let headers = server_headers(&server);
+            let chosen = pick_address(&addresses, &headers);
+            let base = addresses.get(chosen).cloned().unwrap_or_default();
+            let key = server.key();
+            let user = server.user.clone();
+            let outcome = connect(&base, &user, &key, headers, password.as_deref());
             let mut keyring_error = None;
             if let (Outcome::Connected { .. }, Some(pw), true) = (&outcome, &password, remember) {
-                if let Err(e) = session::save_password(&base, &user, pw) {
+                if let Err(e) = session::save_password(&key, &user, pw) {
                     keyring_error = Some(format!("Logged in, but the password was not saved: {e}"));
                 }
             }
@@ -702,6 +814,8 @@ impl qobject::FrigateClient {
                     return;
                 }
                 this.as_mut().set_busy(false);
+                this.as_mut().set_server_url(QString::from(base.as_str()));
+                this.as_mut().set_away(chosen > 0);
                 match outcome {
                     Outcome::Connected {
                         session,
@@ -737,11 +851,291 @@ impl qobject::FrigateClient {
         });
     }
 
+    /// The servers' ids and the active one, for QML.
+    fn publish_servers(mut self: Pin<&mut Self>) {
+        let ids: Vec<String> = self
+            .rust()
+            .list
+            .servers
+            .iter()
+            .map(|s| s.id.clone())
+            .collect();
+        let count = i32::try_from(ids.len()).unwrap_or(i32::MAX);
+        let active = self.rust().list.active.clone();
+        self.as_mut().set_server_ids(string_list(ids));
+        self.as_mut().set_server_count(count);
+        self.as_mut()
+            .set_active_server(QString::from(active.as_str()));
+        if let Some(server) = self.rust().list.active().cloned() {
+            self.as_mut().show_server(&server);
+        }
+    }
+
+    /// The active server's name, user and addresses, before (or without)
+    /// connecting; the address in use is settled when it connects.
+    fn show_server(mut self: Pin<&mut Self>, server: &servers::Server) {
+        self.as_mut()
+            .set_server_name(QString::from(server.title().as_str()));
+        self.as_mut()
+            .set_username(QString::from(server.user.as_str()));
+        self.as_mut()
+            .set_two_addresses(server.addresses().len() > 1);
+        if !*self.connected() {
+            self.as_mut()
+                .set_server_url(QString::from(server.key().as_str()));
+            self.as_mut().set_away(false);
+        }
+    }
+
+    /// Before Perch kept a list of servers, it had one address and user in
+    /// its settings (bound to `serverUrl` and `username`): with no list
+    /// saved yet, they become the first server.
+    fn migrate_setting(mut self: Pin<&mut Self>) {
+        let url = self.server_url().to_string();
+        let user = self.username().to_string();
+        let saved = self.rust().list_saved;
+        if self
+            .as_mut()
+            .rust_mut()
+            .list
+            .migrate(saved, &url, &user, servers::new_id())
+        {
+            self.as_mut().save_list();
+        }
+    }
+
+    fn save_list(mut self: Pin<&mut Self>) {
+        self.as_mut().rust_mut().list_saved = true;
+        if let Err(e) = servers::save(&self.rust().list) {
+            log::warn!("the server list was not saved: {e}");
+        }
+        self.as_mut().publish_servers();
+    }
+
+    /// Drop the session and everything learned from the server, as when
+    /// switching to another.
+    fn disconnect(mut self: Pin<&mut Self>) {
+        session::set_current(None);
+        self.as_mut().rust_mut().attempt += 1;
+        self.as_mut().rust_mut().outbox = None;
+        self.as_mut().set_busy(false);
+        self.as_mut().set_online(false);
+        self.as_mut().set_connected(false);
+        self.as_mut().set_needs_login(false);
+        self.as_mut().set_error(QString::default());
+        self.as_mut().set_away(false);
+        self.as_mut().set_version(QString::default());
+        self.as_mut().set_config_json(QString::default());
+        self.as_mut().set_cameras(QStringList::default());
+        self.as_mut().set_labels(QStringList::default());
+        self.as_mut().set_chat_available(false);
+        self.as_mut().set_descriptions_available(false);
+        self.as_mut().set_semantic_search(false);
+        self.as_mut().set_unreviewed_alerts(0);
+        self.as_mut().set_unreviewed_detections(0);
+        self.as_mut()
+            .set_camera_state(to_variant(&serde_json::json!({})));
+        self.as_mut().set_stats(to_variant(&serde_json::json!({})));
+        self.as_mut()
+            .set_recent_reviews(to_variant(&serde_json::json!([])));
+        self.as_mut()
+            .set_tray_recent(to_variant(&serde_json::json!([])));
+        self.as_mut().rust_mut().config = frigate::Config::default();
+        self.as_mut().rust_mut().state = frigate::CameraState::default();
+        self.as_mut().rust_mut().recent.clear();
+        self.as_mut().rust_mut().notified.clear();
+    }
+
+    pub fn server_field(&self, id: &QString, field: &QString) -> QString {
+        let Some(server) = self.rust().list.get(&id.to_string()) else {
+            return QString::default();
+        };
+        let value = match field.to_string().as_str() {
+            "name" => server.name.clone(),
+            "title" => server.title(),
+            "local" => server.local.clone(),
+            "remote" => server.remote.clone(),
+            "user" => server.user.clone(),
+            "headers" if !server.headers.is_empty() => session::saved_headers(&server.id),
+            _ => String::new(),
+        };
+        QString::from(value.as_str())
+    }
+
+    pub fn host(&self, url: &QString) -> QString {
+        QString::from(servers::host(&url.to_string()).as_str())
+    }
+
+    pub fn save_server(
+        mut self: Pin<&mut Self>,
+        id: &QString,
+        name: &QString,
+        local: &QString,
+        remote: &QString,
+        user: &QString,
+        headers: &QString,
+    ) -> QString {
+        self.as_mut().migrate_setting();
+        let local = local.to_string();
+        if local.trim().is_empty() {
+            self.as_mut()
+                .set_error(QString::from("Enter the address of your Frigate server."));
+            return QString::default();
+        }
+        let headers = match servers::parse_headers(&headers.to_string()) {
+            Ok(h) => h,
+            Err(e) => {
+                self.as_mut().set_error(QString::from(e.as_str()));
+                return QString::default();
+            }
+        };
+        let id = match id.to_string() {
+            id if id.is_empty() => servers::new_id(),
+            id => id,
+        };
+        let remote = remote.to_string();
+        let server = servers::Server {
+            id: id.clone(),
+            name: name.to_string().trim().to_owned(),
+            local: session::normalize_base(&local),
+            remote: if remote.trim().is_empty() {
+                String::new()
+            } else {
+                session::normalize_base(&remote)
+            },
+            user: user.to_string().trim().to_owned(),
+            headers: headers.iter().map(|(n, _)| n.clone()).collect(),
+        };
+        let old = self.rust().list.get(&id).cloned();
+        let had_headers = old.as_ref().is_some_and(|o| !o.headers.is_empty());
+        if had_headers || !headers.is_empty() {
+            if let Err(e) = session::save_headers(&id, &servers::headers_text(&headers)) {
+                let message = format!("The headers were not saved in the secret store: {e}");
+                self.as_mut().set_error(QString::from(message.as_str()));
+                return QString::default();
+            }
+        }
+        // A password saved for the old address or user goes with them.
+        if let Some(old) =
+            old.filter(|o| !o.user.is_empty() && (o.key() != server.key() || o.user != server.user))
+        {
+            if let Some(pw) = session::saved_password(&old.key(), &old.user) {
+                if !server.user.is_empty()
+                    && session::save_password(&server.key(), &server.user, &pw).is_ok()
+                {
+                    session::forget_password(&old.key(), &old.user);
+                }
+            }
+        }
+        let switching = self.rust().list.active != id;
+        self.as_mut().rust_mut().list.put(server);
+        if switching {
+            self.as_mut().disconnect();
+            self.as_mut().rust_mut().list.active.clone_from(&id);
+        }
+        self.as_mut().save_list();
+        QString::from(id.as_str())
+    }
+
+    pub fn remove_server(mut self: Pin<&mut Self>, id: &QString) {
+        let id = id.to_string();
+        let was_active = self.rust().list.active == id;
+        let Some(gone) = self.as_mut().rust_mut().list.remove(&id) else {
+            return;
+        };
+        session::forget_password(&gone.key(), &gone.user);
+        if !gone.headers.is_empty() {
+            let _ = session::save_headers(&gone.id, "");
+        }
+        if was_active {
+            self.as_mut().disconnect();
+            self.as_mut().set_server_url(QString::default());
+            self.as_mut().set_username(QString::default());
+            self.as_mut().set_server_name(QString::default());
+            self.as_mut().set_two_addresses(false);
+        }
+        self.as_mut().save_list();
+    }
+
+    pub fn switch_server(mut self: Pin<&mut Self>, id: &QString) {
+        let id = id.to_string();
+        if self.rust().list.get(&id).is_none()
+            || (self.rust().list.active == id && (*self.connected() || *self.busy()))
+        {
+            return;
+        }
+        self.as_mut().disconnect();
+        self.as_mut().rust_mut().list.active = id;
+        self.as_mut().save_list();
+        self.connect_to_server();
+    }
+
+    /// Check again, in a moment, which of the server's addresses answers:
+    /// the network changed, or the connection dropped.
+    fn recheck_soon(mut self: Pin<&mut Self>) {
+        if !*self.connected() || !*self.two_addresses() {
+            return;
+        }
+        self.as_mut().rust_mut().recheck_due += 1;
+        let due = self.rust().recheck_due;
+        let qt_thread = self.qt_thread();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(3));
+            let _ = qt_thread.queue(move |this| {
+                if this.rust().recheck_due == due {
+                    this.recheck_address();
+                }
+            });
+        });
+    }
+
+    /// Move the session to the address that answers now, if it is not the
+    /// one in use: the login carries over, and so does everything else.
+    fn recheck_address(self: Pin<&mut Self>) {
+        let (Some(server), Some(current)) =
+            (self.rust().list.active().cloned(), session::current())
+        else {
+            return;
+        };
+        let attempt = self.rust().attempt;
+        let qt_thread = self.qt_thread();
+        std::thread::spawn(move || {
+            let addresses = server.addresses();
+            let chosen = pick_address(&addresses, &server_headers(&server));
+            let Some(base) = addresses.get(chosen).cloned() else {
+                return;
+            };
+            if base == current.base {
+                return;
+            }
+            let _ = qt_thread.queue(move |mut this| {
+                let still = session::current().is_some_and(|c| Arc::ptr_eq(&c, &current));
+                if this.rust().attempt != attempt || !still {
+                    return;
+                }
+                log::info!(
+                    "switching to the server's {} address",
+                    if chosen > 0 { "away" } else { "home" }
+                );
+                let moved = current.moved(&base);
+                session::set_current(Some(moved.clone()));
+                this.as_mut().start_events(moved);
+                this.as_mut().set_server_url(QString::from(base.as_str()));
+                this.as_mut().set_away(chosen > 0);
+            });
+        });
+    }
+
     fn start_events(mut self: Pin<&mut Self>, session: Arc<Session>) {
         let qt_thread = self.qt_thread();
         let outbox = events::spawn(session, move |event| {
             let _ = qt_thread.queue(move |mut this| match event {
-                events::Event::Connected(up) => this.as_mut().set_online(up),
+                events::Event::Connected(up) => {
+                    this.as_mut().set_online(up);
+                    if !up {
+                        this.as_mut().recheck_soon();
+                    }
+                }
                 events::Event::Message { topic, payload } => {
                     this.as_mut().handle_event(&topic, &payload);
                 }
@@ -761,7 +1155,7 @@ impl qobject::FrigateClient {
     pub fn logout(mut self: Pin<&mut Self>, forget: bool) {
         if let Some(s) = session::current() {
             if forget {
-                session::forget_password(&s.base, &s.user);
+                session::forget_password(&s.key, &s.user);
             }
             std::thread::spawn(move || {
                 let _ = s.send("GET", "/api/logout", None, &[]);
