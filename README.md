@@ -47,8 +47,18 @@ The screenshots show test patterns from Perch's mock Frigate
   at 0.5× to 8×, can skip quiet stretches, and jumps between events
   (Space, comma and full stop); one camera, or all of them side by side
   from the same moment.
-- **Exports**: start an export from History or a review item; play, save,
-  rename and delete exports.
+- **Exports**: export any period of a camera (a day, from and to), after
+  checking how much of it the recordings cover, or start one from History
+  or a review item; play, save, rename and delete exports. With Frigate
+  0.18 or later, group them into cases: create, rename and delete cases,
+  file exports in one (or none), show one case or the unfiled exports, and
+  save every export of a case into a folder.
+- **Motion search** (Frigate 0.18 or later): on a camera, drag a box over
+  the part of its picture to watch, pick a day and times, and Frigate
+  searches the recordings for movement there. The moments it finds come in
+  as it searches, each with the recording's picture at that moment, and
+  play in History. Regions can be saved by name and reused; Settings lists
+  them.
 - **Ask**: when Frigate has a generative AI provider for chat, ask it about
   your cameras in plain language ("who came to the door this morning?"):
   answers stream in, with the tracked objects it found, and it can watch a
@@ -210,7 +220,9 @@ For screenshots and headless checks (for example under
   camera group in Live), `history[:name]`,
   `timeline[:small|medium|large]` (History an hour wide, previewing a
   frame), `playback`,
-  `event`, `popup` (the tray popup), `datepicker`, `export`, `fullscreen`,
+  `event`, `popup` (the tray popup), `datepicker`, `export`,
+  `exports:<case id>` (or `exports:unfiled`), `motionsearch` (or
+  `motionsearch:run`, which searches at once), `fullscreen`,
   `livevideo`, `signout`, `servers` (the server menu), `addserver`, or
   `notify` (sends the latest alert as a notification). `livevideo`,
   `signout`, `group` and `timeline` change saved settings, so run

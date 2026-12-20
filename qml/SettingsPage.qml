@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import QtQuick.Controls as Controls
 import org.kde.kirigamiaddons.formcard as FormCard
 import dev.johnmerchant.perch
 
@@ -142,6 +143,37 @@ FormCard.FormCardPage {
             onToggled: if (!App.client.setAutostart(checked)) {
                 checked = !checked
                 App.errorRaised(qsTr("Could not change the login item."))
+            }
+        }
+    }
+
+    MotionPresets { id: presets; json: App.settings.motionPresets }
+    FormCard.FormHeader { title: qsTr("Motion Search Regions") }
+    FormCard.FormCard {
+        FormCard.FormTextDelegate {
+            visible: presets.count === 0
+            icon.name: "select-rectangular"
+            text: qsTr("No saved regions")
+            description: qsTr("Save one from a camera's motion search, to search the same part of its picture again.")
+        }
+        Repeater {
+            model: presets.rows
+            FormCard.FormTextDelegate {
+                id: presetRow
+                required property int key
+                required property string name
+                required property string camera
+                icon.name: "select-rectangular"
+                text: presetRow.name
+                description: App.client.cameraName(presetRow.camera)
+                trailing: Controls.ToolButton {
+                    icon.name: "edit-delete"
+                    text: qsTr("Forget")
+                    display: Controls.AbstractButton.IconOnly
+                    onClicked: App.settings.motionPresets = presets.withoutPreset(presetRow.key)
+                    Controls.ToolTip.text: text
+                    Controls.ToolTip.visible: hovered
+                }
             }
         }
     }

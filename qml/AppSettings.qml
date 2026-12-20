@@ -33,4 +33,7 @@ Settings {
     property bool closeToTray: true
     property bool startHidden: false
     property bool showMenubar: true
+    // Motion search's saved regions: a JSON list of {name, camera, region},
+    // read and written by MotionPresets.
+    property string motionPresets: "[]"
 }

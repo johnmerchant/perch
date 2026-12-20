@@ -22,6 +22,8 @@ Kirigami.Page {
         auto: true
         path: "/api/review" + App.client.query({ cameras: page.camera, limit: 30 })
     }
+    // Only to know whether Frigate can search for motion.
+    MotionSearch { id: motionSearch; version: App.client.version }
     Connections {
         target: App.client
         function onReviewUpdate(u: var): void { if (u.after.camera === page.camera && u.type !== "update") reviewList.send() }
@@ -32,6 +34,12 @@ Kirigami.Page {
             icon.name: "view-history"
             text: qsTr("History")
             onTriggered: App.window.openHistory(page.camera, 0)
+        },
+        Kirigami.Action {
+            icon.name: "search"
+            text: qsTr("Motion Search")
+            visible: motionSearch.available
+            onTriggered: App.window.pageStack.push(Qt.resolvedUrl("MotionSearchPage.qml"), { camera: page.camera })
         },
         Kirigami.Action {
             icon.name: "camera-photo"
