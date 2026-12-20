@@ -125,6 +125,10 @@ functions (33 untyped), 32 arrow functions, 52 `property var`s, 5 loops and
   Perch runs: the System page's figures, rows and charts (as `data:` SVG
   images for an `Image`, so no drawing code in QML), and health
   notifications.
+- `MovementModel`: a list model of where tracked objects went (paths as
+  SVG path data for `QtQuick.Shapes`, labels with counts, hourly bars, a
+  tracked object's lifecycle), so delegates take typed roles as
+  `required property`s.
 
 A second pass typed every function that was left (32 of them) and moved
 the History grid's three loops over its tiles into `GridPlayback`.

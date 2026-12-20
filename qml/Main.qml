@@ -43,7 +43,7 @@ Kirigami.ApplicationWindow {
     readonly property var sections: ({
         live: "LivePage.qml", review: "ReviewPage.qml", explore: "ExplorePage.qml",
         history: "HistoryPage.qml", exports: "ExportsPage.qml", system: "SystemPage.qml",
-        ask: "AskPage.qml", people: "PeoplePage.qml",
+        ask: "AskPage.qml", people: "PeoplePage.qml", movement: "MovementPage.qml",
         settings: "SettingsPage.qml", about: "AboutPage.qml"
     })
 
@@ -101,6 +101,8 @@ Kirigami.ApplicationWindow {
             if (!d.length) return
             if (latest.kind === "playback") root.openReview(d[0])
             else if (latest.kind === "event") root.openEvent(d[0])
+            else if (latest.kind === "movementclip") root.go("movement", { camera: d[0].camera, playing: d[0].id, playingStart: d[0].start_time })
+            else if (latest.kind === "eventclip") root.pageStack.push(Qt.resolvedUrl("EventPage.qml"), { event: d[0], showClip: true, clipFrom: 30 })
             else if (latest.kind === "askabout") root.askAbout(d[0].id)
             else if (latest.kind === "similar") root.go("explore", { similarTo: d[0].id, range: 4 })
             else if (latest.kind === "share") root.share("/api/events/" + d[0].id + "/snapshot.jpg", d[0].camera + "-" + d[0].label + ".jpg", "image/jpeg")
@@ -112,7 +114,9 @@ Kirigami.ApplicationWindow {
         latest.sendTo("GET", path, undefined)
     }
     // Test hook: PERCH_PAGE opens a section ("review"), a camera
-    // ("camera:front"), its history ("history:front"), the latest review
+    // ("camera:front"), its history ("history:front"), where its objects
+    // went ("movement:front"; "movementclip" plays the latest object's clip
+    // there, "eventclip" its clip from 30 s in), the latest review
     // item ("playback") or tracked object ("event", or "event:car" for a
     // label), History's timeline an hour wide with "large" (or "medium",
     // "small") lanes and the preview of a frame ("timeline:<size>"), the
@@ -141,6 +145,7 @@ Kirigami.ApplicationWindow {
         else if (kind === "zoom") { openCamera(App.cameras[0]); (pageStack.currentItem as CameraPage).view.zoomPan.zoomBy(Number(arg) || 6) }
         else if (kind === "popout") { go("live"); App.cameraWindow.createObject(App.client, { camera: arg || App.cameras[0] }) }
         else if (kind === "group") { App.settings.liveGroup = arg; go("live") }
+        else if (kind === "movement") go("movement", { camera: arg || App.cameras[0] })
         else if (kind === "history") openHistory(arg === "all" ? "" : (arg || App.cameras[0]), Date.now() / 1000 - 1800)
         else if (kind === "timeline") {
             openHistory("", Date.now() / 1000 - 1800)
@@ -151,6 +156,7 @@ Kirigami.ApplicationWindow {
         }
         else if (kind === "playback") testLatest(kind, "/api/review?limit=1")
         else if (kind === "event") testLatest(kind, "/api/events?limit=1" + (arg ? "&labels=" + arg : ""))
+        else if (kind === "movementclip" || kind === "eventclip") testLatest(kind, "/api/events?limit=1")
         else if (kind === "datepicker") { go("history"); (pageStack.currentItem as HistoryPage).pickDate() }
         else if (kind === "system") go("system", { tab: arg || "overview" })
         else if (kind === "review") go("review", { severity: arg || "alert" })
@@ -407,6 +413,19 @@ Kirigami.ApplicationWindow {
                         text: App.client.cameraName(modelData)
                         icon.name: "camera-web"
                         onTriggered: root.openCamera(modelData)
+                    }
+                }
+            }
+            Controls.Menu {
+                title: qsTr("Movement")
+                enabled: App.connected
+                Repeater {
+                    model: App.cameras
+                    Controls.MenuItem {
+                        required property string modelData
+                        text: App.client.cameraName(modelData)
+                        icon.name: "draw-path"
+                        onTriggered: { root.go("movement", { camera: modelData }); root.showMain() }
                     }
                 }
             }

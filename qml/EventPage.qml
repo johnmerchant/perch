@@ -3,6 +3,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls as Controls
 import QtQuick.Layouts
+import QtQuick.Shapes
 import org.kde.kirigami as Kirigami
 import org.kde.kirigamiaddons.formcard as FormCard
 import dev.johnmerchant.perch
@@ -15,6 +16,11 @@ Kirigami.Page {
     title: App.client.labelName(event.label) + " · " + App.client.cameraName(event.camera)
 
     property bool showClip: false
+    property bool showPath: true
+    /// Where the clip starts playing (seconds in), when it opens.
+    property real clipFrom: -1
+    /// The lifecycle step pointed at: its box is shown on the snapshot.
+    property int pointedStep: -1
     readonly property var data_: event.data || {}
     readonly property real score: App.client.eventScore(event)
     readonly property string subLabel: App.client.subLabel(event)
@@ -28,6 +34,29 @@ Kirigami.Page {
         path: "/api/events/" + page.event.id
         onFinished: if (refresh.ok && refresh.result.id) page.event = refresh.result
     }
+    // Where it went: its path, and its lifecycle from Frigate's timeline.
+    MovementModel {
+        id: movement
+        view: "tracks"
+        object: page.event
+        colours: App.settings.labelColours
+        drawWidth: overlay.width
+        drawHeight: overlay.height
+    }
+    FrigateRequest {
+        id: timelineRequest
+        auto: true
+        path: "/api/timeline" + App.client.query({ source_id: page.event.id, limit: 500 })
+    }
+    MovementModel {
+        id: lifecycle
+        view: "lifecycle"
+        timeline: timelineRequest.ok ? timelineRequest.result : []
+        clipStart: page.event.start_time
+        drawWidth: overlay.width
+        drawHeight: overlay.height
+    }
+
     // Changes: each refreshes the event when it is done, or says why not.
     FrigateRequest {
         id: change
@@ -75,7 +104,17 @@ Kirigami.Page {
             icon.name: page.showClip ? "view-preview" : "media-playback-start"
             text: page.showClip ? qsTr("Snapshot") : qsTr("Play Clip")
             enabled: page.event.has_clip
-            onTriggered: page.showClip = !page.showClip
+            onTriggered: { page.clipFrom = -1; page.showClip = !page.showClip }
+        },
+        Kirigami.Action {
+            icon.name: "draw-path"
+            text: qsTr("Show Path")
+            checkable: true
+            checked: page.showPath
+            visible: movement.count > 0
+            enabled: !page.showClip
+            displayHint: Kirigami.DisplayHint.AlwaysHide
+            onToggled: page.showPath = checked
         },
         Kirigami.Action {
             icon.name: "view-history"
@@ -231,19 +270,111 @@ Kirigami.Page {
             Layout.fillHeight: true
             color: "black"
             Image {
+                id: snapshot
                 anchors.fill: parent
                 visible: !page.showClip
                 fillMode: Image.PreserveAspectFit
                 asynchronous: true
-                source: page.event.has_snapshot ? App.client.image("/api/events/" + page.event.id + "/snapshot.jpg?bbox=1")
+                // The whole frame (crop=0), so the path lands where it was.
+                source: page.event.has_snapshot ? App.client.image("/api/events/" + page.event.id + "/snapshot.jpg?bbox=1&crop=0")
                                                 : App.client.image("/api/events/" + page.event.id + "/thumbnail.webp")
             }
+            // The path over the snapshot as painted: first seen, the way it
+            // went, last seen.
+            Item {
+                id: overlay
+                anchors.centerIn: parent
+                width: snapshot.paintedWidth
+                height: snapshot.paintedHeight
+                visible: !page.showClip && page.event.has_snapshot
+                Repeater {
+                    model: page.showPath ? movement : null
+                    Item {
+                        id: trail
+                        required property string path
+                        required property string arrow
+                        required property color colour
+                        required property point startPoint
+                        required property point endPoint
+                        required property bool hasPath
+                        anchors.fill: parent
+                        visible: trail.hasPath
+                        Shape {
+                            anchors.fill: parent
+                            preferredRendererType: Shape.CurveRenderer
+                            ShapePath {
+                                strokeColor: Qt.rgba(0, 0, 0, 0.5)
+                                strokeWidth: 6
+                                fillColor: "transparent"
+                                capStyle: ShapePath.RoundCap
+                                joinStyle: ShapePath.RoundJoin
+                                PathSvg { path: trail.path }
+                            }
+                            ShapePath {
+                                strokeColor: trail.colour
+                                strokeWidth: 3
+                                fillColor: "transparent"
+                                capStyle: ShapePath.RoundCap
+                                joinStyle: ShapePath.RoundJoin
+                                PathSvg { path: trail.path }
+                            }
+                            ShapePath {
+                                strokeColor: Qt.rgba(0, 0, 0, 0.5)
+                                strokeWidth: 1
+                                fillColor: trail.colour
+                                PathSvg { path: trail.arrow }
+                            }
+                        }
+                        Rectangle {
+                            x: trail.startPoint.x - width / 2
+                            y: trail.startPoint.y - height / 2
+                            width: Kirigami.Units.gridUnit * 0.75
+                            height: width
+                            radius: width / 2
+                            color: Kirigami.Theme.positiveTextColor
+                            border.color: "white"
+                            border.width: 2
+                        }
+                        Rectangle {
+                            x: trail.endPoint.x - width / 2
+                            y: trail.endPoint.y - height / 2
+                            width: Kirigami.Units.gridUnit * 0.75
+                            height: width
+                            radius: width / 2
+                            color: Kirigami.Theme.negativeTextColor
+                            border.color: "white"
+                            border.width: 2
+                        }
+                    }
+                }
+                // The box of the lifecycle step pointed at.
+                Repeater {
+                    model: lifecycle
+                    Rectangle {
+                        id: stepBox
+                        required property int index
+                        required property rect box
+                        required property bool hasBox
+                        visible: stepBox.hasBox && stepBox.index === page.pointedStep
+                        x: stepBox.box.x
+                        y: stepBox.box.y
+                        width: stepBox.box.width
+                        height: stepBox.box.height
+                        color: "transparent"
+                        border.color: Kirigami.Theme.highlightColor
+                        border.width: 2
+                    }
+                }
+            }
             Loader {
+                id: clipLoader
                 anchors.fill: parent
                 active: page.showClip
                 sourceComponent: VideoView {
                     sources: [App.client.mediaUrl("/api/events/" + page.event.id + "/clip.mp4")]
-                    onFullscreenRequested: App.window.fullscreen(sources, false, 0, player.position)
+                    startTime: page.event.start_time
+                    startPosition: page.clipFrom
+                    onFullscreenRequested: App.window.fullscreen(sources, false, page.event.start_time, player.position)
                 }
             }
         }
@@ -310,6 +441,57 @@ Kirigami.Page {
                     FormCard.FormTextDelegate {
                         visible: !!page.event.retain_indefinitely
                         icon.name: "starred-symbolic"; text: qsTr("Kept forever")
+                    }
+                }
+
+                FormCard.FormHeader {
+                    title: qsTr("Tracking")
+                    visible: lifecycle.count > 0
+                }
+                FormCard.FormCard {
+                    visible: lifecycle.count > 0
+                    Repeater {
+                        model: lifecycle
+                        FormCard.FormButtonDelegate {
+                            id: step
+                            required property int index
+                            required property string kind
+                            required property real startTime
+                            required property real offset
+                            required property real score
+                            required property real area
+                            required property string zones
+                            required property string attribute
+                            readonly property string name: App.client.labelName(page.event.label)
+                            icon.name: step.kind === "visible" ? "view-visible"
+                                : step.kind === "entered_zone" ? "go-jump"
+                                : step.kind === "stationary" ? "media-playback-pause"
+                                : step.kind === "active" ? "media-playback-start"
+                                : step.kind === "gone" ? "view-hidden"
+                                : step.kind === "attribute" ? "tag"
+                                : "flag"
+                            text: step.kind === "visible" ? qsTr("%1 detected").arg(step.name)
+                                : step.kind === "entered_zone" ? qsTr("%1 entered %2").arg(step.name).arg(step.zones)
+                                : step.kind === "stationary" ? qsTr("%1 became stationary").arg(step.name)
+                                : step.kind === "active" ? qsTr("%1 moved again").arg(step.name)
+                                : step.kind === "gone" ? qsTr("%1 left").arg(step.name)
+                                : step.kind === "attribute" ? qsTr("%1 recognized as %2").arg(step.name).arg(App.client.labelName(step.attribute))
+                                : step.kind === "heard" ? qsTr("%1 heard").arg(step.name)
+                                : step.kind
+                            description: App.time(step.startTime)
+                                + (step.score >= 0 ? " · " + qsTr("score %1%").arg(Math.round(step.score * 100)) : "")
+                                + (step.area >= 0 ? " · " + qsTr("area %1%").arg((step.area * 100).toFixed(1)) : "")
+                            onHoveredChanged: page.pointedStep = hovered ? step.index : (page.pointedStep === step.index ? -1 : page.pointedStep)
+                            onClicked: {
+                                if (!page.event.has_clip) return
+                                const video = clipLoader.item as VideoView
+                                page.clipFrom = step.offset
+                                if (video) video.seekTo(step.offset)
+                                page.showClip = true
+                            }
+                            Controls.ToolTip.text: page.event.has_clip ? qsTr("Play from here") : ""
+                            Controls.ToolTip.visible: hovered && page.event.has_clip
+                        }
                     }
                 }
             }

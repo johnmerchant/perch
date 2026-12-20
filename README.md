@@ -38,14 +38,21 @@ The screenshots show test patterns from Perch's mock Frigate
   like another object ("Find Similar"), when Frigate has semantic search.
   Tiles show the score, how long it was followed and any plate, at a
   thumbnail size you choose. Snapshot, clip, details and AI descriptions;
-  show it in History, copy its ID, keep it forever (or stop), set a
-  sub-label, delete.
+  its path over the snapshot and its lifecycle (seen, entered a zone,
+  stopped, left, with score and size), each step playing the clip from
+  that moment; show it in History, copy its ID, keep it forever (or
+  stop), set a sub-label, delete.
 - **People**: when Frigate recognises faces, its face library: everyone it
   knows, with their face images and when and on which camera each was
   last seen; the faces it saw but could not name, to name (someone known,
   or someone new) or delete; add a picture from a file, rename, move an
   image to someone else, delete. Changes need a Frigate admin account;
   others see the library read-only or are told why not.
+- **Movement**: where a camera's tracked objects went on a day, drawn as
+  smooth paths over its latest picture in a colour per object (chosen in
+  Settings). Pick objects by label and hours on a chart of the day's
+  objects by hour; leave out ones that stayed put, like parked cars. Point
+  at a path or a row to pick it out; click to play its clip.
 - **History**: recordings on a timeline with a lane for every camera,
   zoomed from a whole day to minutes (1 h, 4 h, 8 h, 24 h, Ctrl+scroll or
   + and −) and scrolled across midnight into other days. Alerts and
@@ -239,7 +246,7 @@ For screenshots and headless checks (for example under
   zoomed in), `popout[:name]` (a camera's own window), `group:<name>` (a
   camera group in Live), `history[:name]`,
   `timeline[:small|medium|large]` (History an hour wide, previewing a
-  frame), `playback`,
+  frame), `movement[:name]`, `movementclip`, `eventclip`, `playback`,
   `event[:label]`, `popup` (the tray popup), `datepicker`, `export`,
   `exports:<case id>` (or `exports:unfiled`), `motionsearch` (or
   `motionsearch:run`, which searches at once), `fullscreen`,

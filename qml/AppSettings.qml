@@ -43,4 +43,6 @@ Settings {
     // Motion search's saved regions: a JSON list of {name, camera, region},
     // read and written by MotionPresets.
     property string motionPresets: "[]"
+    // Movement: colours chosen for labels, `label=#rrggbb` comma-separated
+    property string labelColours: ""
 }

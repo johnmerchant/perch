@@ -25,10 +25,13 @@ fn main() {
     println!("cargo::rerun-if-changed=qml");
     let mut files = Vec::new();
     qml_files(Path::new("qml"), &mut files);
-    let module = QmlModule::new("dev.johnmerchant.perch").qml_files(files.iter().map(|p| {
-        // App.qml holds the shared state: one instance, as a singleton.
-        QmlFile::from(p.clone()).singleton(p.file_name().is_some_and(|n| n == "App.qml"))
-    }));
+    // QtQml.Models: the list models' base class, for qmllint.
+    let module = QmlModule::new("dev.johnmerchant.perch")
+        .depend("QtQml.Models")
+        .qml_files(files.iter().map(|p| {
+            // App.qml holds the shared state: one instance, as a singleton.
+            QmlFile::from(p.clone()).singleton(p.file_name().is_some_and(|n| n == "App.qml"))
+        }));
 
     CxxQtBuilder::new_qml_module(module)
         .qrc_resources([
@@ -50,6 +53,7 @@ fn main() {
             "src/explore_object.rs",
             "src/faces_object.rs",
             "src/health_object.rs",
+            "src/movement_object.rs",
             "src/native.rs",
         ])
         .cpp_files(["cpp/app.cpp"])

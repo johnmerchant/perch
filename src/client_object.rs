@@ -20,6 +20,8 @@ pub mod qobject {
         type QVariant = cxx_qt_lib::QVariant;
         include!("cxx-qt-lib/qstringlist.h");
         type QStringList = cxx_qt_lib::QStringList;
+        include!("cxx-qt-lib/qcolor.h");
+        type QColor = cxx_qt_lib::QColor;
     }
 
     extern "RustQt" {
@@ -309,6 +311,28 @@ pub mod qobject {
         #[cxx_name = "withCameraMuted"]
         fn with_camera_muted(&self, muted: &QString, camera: &QString, on: bool) -> QString;
 
+        /// The colour a label's paths are drawn in: the one chosen in
+        /// `colours` (the setting, `label=#rrggbb` pairs), else its own.
+        #[qinvokable]
+        #[cxx_name = "labelColour"]
+        fn label_colour(&self, colours: &QString, label: &QString) -> QColor;
+
+        /// A colour has been chosen for `label` in `colours`.
+        #[qinvokable]
+        #[cxx_name = "labelColourChosen"]
+        fn label_colour_chosen(&self, colours: &QString, label: &QString) -> bool;
+
+        /// `colours` with `label`'s colour set, or back to its own when
+        /// `colour` is "".
+        #[qinvokable]
+        #[cxx_name = "withLabelColour"]
+        fn with_label_colour(
+            &self,
+            colours: &QString,
+            label: &QString,
+            colour: &QString,
+        ) -> QString;
+
         /// Connect to the active server, at whichever of its addresses
         /// answers, logging in with the password saved for its user if
         /// Frigate asks for one.
@@ -523,10 +547,10 @@ pub mod qobject {
 }
 
 use crate::variant::{from_variant, string_list, to_variant};
-use crate::{events, frigate, instance, model, proxy, servers, session, tray};
+use crate::{events, frigate, instance, model, movement, proxy, servers, session, tray};
 use core::pin::Pin;
 use cxx_qt::{CxxQtType, Threading};
-use cxx_qt_lib::{QString, QStringList, QUrl, QVariant};
+use cxx_qt_lib::{QColor, QString, QStringList, QUrl, QVariant};
 use serde_json::Value;
 use session::Session;
 use std::path::PathBuf;
@@ -1901,6 +1925,29 @@ impl qobject::FrigateClient {
 
     pub fn with_camera_muted(&self, muted: &QString, camera: &QString, on: bool) -> QString {
         QString::from(frigate::with_muted(&muted.to_string(), &camera.to_string(), on).as_str())
+    }
+
+    pub fn label_colour(&self, colours: &QString, label: &QString) -> QColor {
+        let hex = movement::colour(&colours.to_string(), &label.to_string());
+        QColor::try_from(hex.as_str()).unwrap_or_default()
+    }
+
+    pub fn label_colour_chosen(&self, colours: &QString, label: &QString) -> bool {
+        movement::chosen_colours(&colours.to_string()).contains_key(&label.to_string())
+    }
+
+    pub fn with_label_colour(
+        &self,
+        colours: &QString,
+        label: &QString,
+        colour: &QString,
+    ) -> QString {
+        let s = movement::with_colour(
+            &colours.to_string(),
+            &label.to_string(),
+            &colour.to_string(),
+        );
+        QString::from(s.as_str())
     }
 }
 

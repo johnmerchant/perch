@@ -164,6 +164,7 @@ fn build(started: f64, media: PathBuf, viewer: bool) -> State {
             _ => Value::Null,
         };
         let plate = (label == "car").then(|| PLATES[(n / 3) % PLATES.len()]);
+        let path = path_for(&mut rng, n, label, start, length);
         events.push(json!({
             "id": event_id, "camera": camera, "label": label, "sub_label": sub_label,
             "start_time": start, "end_time": start + length,
@@ -176,6 +177,7 @@ fn build(started: f64, media: PathBuf, viewer: bool) -> State {
                 "description": if alert { summary } else { "" },
                 "recognized_license_plate": plate,
                 "recognized_license_plate_score": plate.map(|_| 0.93),
+                "path_data": path,
             },
         }));
     }
@@ -264,6 +266,83 @@ fn build(started: f64, media: PathBuf, viewer: bool) -> State {
         viewer,
         media,
     }
+}
+
+/// Where a made-up object went, as Frigate records it in `data.path_data`:
+/// `[[x, y], time]`, the bottom centre of its box as a fraction of the
+/// frame, a point each time it has moved a little. Some objects stay put
+/// (a parked car), and a few have no path (as from an older Frigate).
+fn path_for(rng: &mut Rng, n: usize, label: &str, start: f64, length: f64) -> Value {
+    if n % 11 == 5 {
+        return Value::Null;
+    }
+    let round = |v: f64| (v * 10_000.0).round() / 10_000.0;
+    let (x0, y0) = (0.1 + rng.unit() * 0.8, 0.45 + rng.unit() * 0.5);
+    if n % 7 == 4 || label == "package" {
+        return json!([
+            [[round(x0), round(y0)], start],
+            [[round(x0 + 0.004), round(y0)], start + 1.0]
+        ]);
+    }
+    // Across the frame, bending on the way.
+    let (x1, y1) = (1.0 - x0 + (rng.unit() - 0.5) * 0.2, 0.4 + rng.unit() * 0.55);
+    let bend = (rng.unit() - 0.5) * 0.5;
+    let points = 4 + (rng.next() % 8) as usize;
+    let mut path = Vec::new();
+    for i in 0..points {
+        let k = i as f64 / (points - 1) as f64;
+        let x = x0 + (x1 - x0) * k;
+        let y = y0 + (y1 - y0) * k + bend * (k * std::f64::consts::PI).sin() * 0.5;
+        path.push(json!([
+            [round(x.clamp(0.0, 1.0)), round(y.clamp(0.0, 1.0))],
+            start + length * k * 0.9
+        ]));
+    }
+    Value::Array(path)
+}
+
+/// A tracked object's lifecycle, as `/api/timeline?source_id=` gives it:
+/// seen, into a zone, perhaps still, gone; boxes as fractions [x, y, w, h].
+fn timeline_for(event: &Value) -> Vec<Value> {
+    let start = event["start_time"].as_f64().unwrap_or(0.0);
+    let end = event["end_time"].as_f64().unwrap_or(start);
+    let path = event["data"]["path_data"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    let at = |k: f64| {
+        let i = ((path.len().max(1) - 1) as f64 * k).round() as usize;
+        let p = path.get(i).map_or((0.5, 0.8), |p| {
+            (
+                p[0][0].as_f64().unwrap_or(0.5),
+                p[0][1].as_f64().unwrap_or(0.8),
+            )
+        });
+        let (w, h) = (0.06 + k * 0.04, 0.18 + k * 0.08);
+        json!([p.0 - w / 2.0, (p.1 - h).max(0.0), w, h])
+    };
+    let entry = |kind: &str, k: f64, extra: Value| {
+        let mut data = json!({
+            "box": at(k), "label": event["label"], "sub_label": null,
+            "region": [0.2, 0.2, 0.5, 0.6], "attribute": "",
+            "score": 0.62 + k * 0.3, "computed_score": 0.6 + k * 0.3, "top_score": 0.92,
+        });
+        if let (Value::Object(d), Value::Object(e)) = (&mut data, extra) {
+            d.extend(e);
+        }
+        json!({"timestamp": start + (end - start) * k, "camera": event["camera"],
+               "source": "tracked_object", "source_id": event["id"],
+               "class_type": kind, "data": data})
+    };
+    let mut steps = vec![
+        entry("visible", 0.0, json!({})),
+        entry("entered_zone", 0.3, json!({"zones": event["zones"]})),
+    ];
+    if path.len() == 2 {
+        steps.push(entry("stationary", 0.5, json!({})));
+    }
+    steps.push(entry("gone", 1.0, json!({})));
+    steps
 }
 
 fn config() -> Value {
@@ -754,6 +833,17 @@ fn handle(state: &Mutex<State>, method: &str, url: &str, body: &str, range: Opti
         ),
         ("GET", ["api", "faces"]) => json_reply(&json!(s.faces)),
         (_, ["api", "faces", ..]) => faces(&mut s, method, &parts[2..], body),
+        ("GET", ["api", "timeline"]) => {
+            let ids = list_param(&q, "source_id").unwrap_or_default();
+            let mut steps: Vec<Value> = s
+                .events
+                .iter()
+                .filter(|e| e["id"].as_str().is_some_and(|id| ids.contains(id)))
+                .flat_map(timeline_for)
+                .collect();
+            steps.sort_by(|a, b| a["timestamp"].as_f64().unwrap_or(0.0).total_cmp(&b["timestamp"].as_f64().unwrap_or(0.0)));
+            json_reply(&page(steps, &q))
+        }
         ("GET", ["api", "exports"]) => {
             // Frigate names the case after the foreign key, `export_case`.
             let case = q.get("export_case_id").map(String::as_str);

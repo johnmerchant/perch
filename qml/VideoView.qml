@@ -30,6 +30,8 @@ Rectangle {
     property real contrast: 0
     property real saturation: 0
     readonly property bool adjusted: brightness !== 0 || contrast !== 0 || saturation !== 0
+    /// Where to start (seconds), once the video plays; -1 for the start.
+    property real startPosition: -1
 
     readonly property bool playing: media.playbackState === MediaPlayer.PlayingState
     readonly property bool hasVideo: media.hasVideo
@@ -83,6 +85,12 @@ Rectangle {
             } else {
                 view._error = message || qsTr("This video could not be played.")
             }
+        }
+        // A seek before playback has begun is lost: wait for it to move.
+        onPositionChanged: if (view.startPosition >= 0 && media.seekable && media.position > 0) {
+            const to = view.startPosition * 1000
+            view.startPosition = -1
+            media.position = to
         }
         onMediaStatusChanged: {
             if (mediaStatus === MediaPlayer.EndOfMedia && view.live)
