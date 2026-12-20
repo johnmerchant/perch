@@ -175,6 +175,12 @@ pub mod qobject {
         #[cxx_name = "liveUnplayable"]
         fn live_unplayable(&self, url: &QUrl) -> bool;
 
+        /// Why the live stream at `url` last failed to open; empty if it
+        /// has not.
+        #[qinvokable]
+        #[cxx_name = "liveProblem"]
+        fn live_problem(&self, url: &QUrl) -> QString;
+
         /// Recorded video between two times, best source first.
         #[qinvokable]
         #[cxx_name = "recordingSources"]
@@ -1707,6 +1713,10 @@ impl qobject::FrigateClient {
 
     pub fn live_unplayable(&self, url: &QUrl) -> bool {
         proxy::unplayable(&url.to_string())
+    }
+
+    pub fn live_problem(&self, url: &QUrl) -> QString {
+        QString::from(proxy::problem(&url.to_string()).as_str())
     }
 
     pub fn recording_sources(&self, camera: &QString, start: f64, end: f64) -> QStringList {

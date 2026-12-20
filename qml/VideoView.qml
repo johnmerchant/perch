@@ -87,7 +87,9 @@ Rectangle {
                 view._unplayable = App.client.liveUnplayable(media.source)
                 view._error = view._unplayable
                     ? qsTr("This camera's video can't be played here.") + " " + App.codecHelp
-                    : qsTr("Reconnecting…")
+                    : App.client.liveProblem(media.source) !== ""
+                        ? qsTr("Reconnecting… %1").arg(App.client.liveProblem(media.source))
+                        : qsTr("Reconnecting…")
                 retry.restart()
             } else {
                 view._error = view.unavailableText || message || qsTr("This video could not be played.")
