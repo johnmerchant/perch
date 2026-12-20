@@ -19,6 +19,8 @@ Controls.ItemDelegate {
     /// 0 not known, 1 online, 2 offline, 3 off: see LiveWall.status.
     readonly property int status: App.live.status(camera, App.live.revision)
     readonly property string activity: App.live.activity(camera, App.live.revision)
+    /// The live video is playing (not connecting or failed).
+    readonly property bool playingVideo: (videoLoader.item as VideoView)?.playing ?? false
 
     signal openRequested()
     signal historyRequested()
@@ -43,6 +45,7 @@ Controls.ItemDelegate {
             visible: !tile.video && tile.enabled_
         }
         Loader {
+            id: videoLoader
             anchors.fill: parent
             active: tile.video && tile.enabled_
             sourceComponent: VideoView {
@@ -101,6 +104,40 @@ Controls.ItemDelegate {
                         closable: false
                         checkable: false
                     }
+                }
+                // What the picture is: live video, or snapshots.
+                Rectangle {
+                    id: modeBadge
+                    readonly property bool live: tile.video && tile.playingVideo
+                    visible: tile.enabled_ && (live || !tile.video)
+                    implicitWidth: modeRow.implicitWidth + Kirigami.Units.smallSpacing * 2
+                    implicitHeight: modeRow.implicitHeight + Kirigami.Units.smallSpacing
+                    radius: implicitHeight / 2
+                    color: live ? Kirigami.Theme.negativeTextColor : Qt.rgba(0, 0, 0, 0.45)
+                    Row {
+                        id: modeRow
+                        anchors.centerIn: parent
+                        spacing: Kirigami.Units.smallSpacing / 2
+                        Kirigami.Icon {
+                            visible: !modeBadge.live
+                            source: "camera-photo"
+                            color: "white"
+                            isMask: true
+                            width: Kirigami.Units.iconSizes.small; height: width
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+                        Controls.Label {
+                            text: modeBadge.live ? qsTr("LIVE") : qsTr("Every %1 s").arg(App.settings.snapshotInterval)
+                            color: "white"
+                            font.pointSize: Kirigami.Theme.smallFont.pointSize
+                            font.bold: modeBadge.live
+                            anchors.verticalCenter: parent.verticalCenter
+                        }
+                    }
+                    Controls.ToolTip.text: modeBadge.live ? qsTr("Live video")
+                        : qsTr("A snapshot, refreshed every %1 seconds. Turn on Live Video to watch it live.").arg(App.settings.snapshotInterval)
+                    Controls.ToolTip.visible: modeHover.hovered
+                    HoverHandler { id: modeHover }
                 }
                 Rectangle {
                     visible: !!tile.state_.motion
