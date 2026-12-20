@@ -112,7 +112,9 @@ Kirigami.ApplicationWindow {
     }
     // Test hook: PERCH_PAGE opens a section ("review"), a camera
     // ("camera:front"), its history ("history:front"), the latest review
-    // item ("playback") or tracked object ("event"), the date picker, a System tab ("system:logs"), Review's
+    // item ("playback") or tracked object ("event"), History's timeline an
+    // hour wide with "large" (or "medium", "small") lanes and the preview
+    // of a frame ("timeline:<size>"), the date picker, a System tab ("system:logs"), Review's
     // detections ("review:detection"), the export dialog, full screen, the
     // live video grid ("livevideo", which saves that setting: run with a
     // scratch XDG_CONFIG_HOME) or the connect page after signing out
@@ -128,6 +130,13 @@ Kirigami.ApplicationWindow {
         const kind = page[0], arg = page[1]
         if (kind === "camera") openCamera(arg || App.cameras[0])
         else if (kind === "history") openHistory(arg === "all" ? "" : (arg || App.cameras[0]), Date.now() / 1000 - 1800)
+        else if (kind === "timeline") {
+            openHistory("", Date.now() / 1000 - 1800)
+            const history = pageStack.currentItem as HistoryPage
+            history.laneSize = arg || "large"
+            history.timelineView.zoomTo(3600)
+            history.timelineView.hover(App.cameras[0], Date.now() / 1000 - 1500)
+        }
         else if (kind === "playback") testLatest(kind, "/api/review?limit=1")
         else if (kind === "event") testLatest(kind, "/api/events?limit=1")
         else if (kind === "datepicker") { go("history"); (pageStack.currentItem as HistoryPage).pickDate() }

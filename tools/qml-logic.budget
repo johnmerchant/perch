@@ -18,8 +18,8 @@ qml/ExportsPage.qml function 1
 qml/ExportsPage.qml var 4
 qml/FullscreenVideo.qml var 1
 qml/HistoryPage.qml function 9
-qml/HistoryPage.qml arrow 4
-qml/HistoryPage.qml var 3
+qml/HistoryPage.qml arrow 3
+qml/HistoryPage.qml var 1
 qml/LiveImage.qml function 1
 qml/Main.qml function 31
 qml/Main.qml arrow 6
@@ -39,9 +39,7 @@ qml/ShareView.qml var 1
 qml/SystemPage.qml function 5
 qml/SystemPage.qml arrow 3
 qml/SystemPage.qml var 8
-qml/Timeline.qml function 1
 qml/Timeline.qml arrow 1
-qml/Timeline.qml var 4
 qml/VideoView.qml function 4
 qml/VideoView.qml arrow 1
 qml/VideoView.qml var 1

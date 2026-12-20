@@ -19,6 +19,7 @@ Rectangle {
     property alias player: media
     property alias muted: audio.muted
     property url fallbackImage
+    property real playbackRate: 1
 
     readonly property bool playing: media.playbackState === MediaPlayer.PlayingState
     readonly property bool hasVideo: media.hasVideo
@@ -42,6 +43,7 @@ Rectangle {
         // Through "" so that the same URL opens again (a live retry).
         media.source = ""
         media.source = sources.length > _index ? sources[_index] : ""
+        media.playbackRate = playbackRate
         if (media.source.toString() !== "" && autoPlay)
             media.play()
     }
@@ -76,6 +78,8 @@ Rectangle {
                 view._error = ""
         }
     }
+    // Kept across sources (set again on each in _open).
+    Binding { target: media; property: "playbackRate"; value: view.playbackRate }
     // A live stream tries again, keeping its message until video comes.
     Timer { id: retry; interval: 2000; onTriggered: { view._index = 0; view._open() } }
 
@@ -196,8 +200,8 @@ Rectangle {
             }
             Controls.ToolButton {
                 visible: !view.live
-                text: media.playbackRate === 1 ? "1×" : media.playbackRate + "×"
-                onClicked: media.playbackRate = media.playbackRate >= 8 ? 1 : media.playbackRate * 2
+                text: view.playbackRate + "×"
+                onClicked: view.playbackRate = view.playbackRate >= 8 ? 1 : view.playbackRate * 2
                 Controls.ToolTip.text: qsTr("Playback speed"); Controls.ToolTip.visible: hovered
             }
             Controls.ToolButton {

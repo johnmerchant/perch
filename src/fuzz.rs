@@ -4,7 +4,7 @@
 //! dependencies), so a failure reproduces.
 
 #![allow(clippy::many_single_char_names)]
-use crate::{chat_object, events, frigate, instance, model, proxy};
+use crate::{chat_object, events, frigate, instance, model, proxy, timeline};
 use serde_json::{json, Map, Value};
 
 const ROUNDS: usize = 3000;
@@ -327,5 +327,147 @@ fn muted_cameras_toggle() {
         let cam = format!("cam{}", r.below(6));
         assert!(frigate::muted(&frigate::with_muted(&list, &cam, true)).contains(&cam));
         assert!(!frigate::muted(&frigate::with_muted(&list, &cam, false)).contains(&cam));
+    }
+}
+
+/// A time somewhere around now, or something odd.
+fn time(r: &mut Rng) -> f64 {
+    match r.below(12) {
+        0 => f64::NAN,
+        1 => f64::INFINITY,
+        2 => -1.0,
+        3 => 0.0,
+        #[allow(clippy::cast_precision_loss)]
+        _ => 1.7e9 + (r.next() % 400_000) as f64 - 200_000.0,
+    }
+}
+
+#[test]
+#[allow(clippy::cast_precision_loss)]
+fn timeline_window_stays_in_bounds() {
+    use timeline::{Bounds, Window, MAX_SPAN, MIN_SPAN};
+    let mut r = rng();
+    let bounds = Bounds {
+        now: 1.7e9,
+        day_end: 1.7e9 + 20_000.0,
+    };
+    let ok = |w: Window| {
+        w.span >= MIN_SPAN
+            && w.span <= MAX_SPAN
+            && w.start >= 0.0
+            && w.end() <= bounds.limit(w.span) + 1e-6
+    };
+    for _ in 0..ROUNDS {
+        let mut w = Window {
+            start: time(&mut r),
+            span: (r.next() % 200_000) as f64,
+        }
+        .clamped(bounds);
+        assert!(ok(w), "{w:?}");
+        for _ in 0..8 {
+            let anchor = (r.next() % 1001) as f64 / 1000.0;
+            let before = w;
+            w = match r.below(5) {
+                0 => {
+                    let factor = (r.next() % 400) as f64 / 100.0;
+                    let z = w.zoomed(factor, anchor, bounds);
+                    // The anchored moment stays put unless a limit moved it.
+                    let at = before.start + anchor * before.span;
+                    let span = (before.span * factor).clamp(MIN_SPAN, MAX_SPAN);
+                    if factor > 0.0
+                        && (z.span - span).abs() < 1e-9
+                        && at - anchor * span <= bounds.limit(span) - span
+                        && at - anchor * span >= 0.0
+                    {
+                        assert!(
+                            (z.start + anchor * z.span - at).abs() < 1e-3,
+                            "{before:?} {z:?}"
+                        );
+                    }
+                    z
+                }
+                1 => w.panned(time(&mut r) - 1.7e9, bounds),
+                2 => w.followed(time(&mut r), time(&mut r), bounds),
+                3 => w.revealing(time(&mut r), bounds),
+                _ => w,
+            };
+            assert!(ok(w), "{before:?} -> {w:?}");
+        }
+    }
+}
+
+#[test]
+#[allow(clippy::cast_precision_loss)]
+fn timeline_ticks_and_cards_hold_together() {
+    use timeline::{Item, Window, DAY};
+    let mut r = rng();
+    for _ in 0..ROUNDS {
+        let w = Window {
+            start: time(&mut r),
+            span: (r.next() % 100_000) as f64 + 1.0,
+        };
+        let width = (r.next() % 4000) as f64;
+        let day = (w.start / DAY).floor() * DAY;
+        let ticks = timeline::ticks(w, width, &[day, day + DAY, day + 2.0 * DAY]);
+        assert!(ticks.len() <= 400);
+        assert!(ticks.windows(2).all(|p| p[0].time < p[1].time));
+        assert!(ticks.iter().all(|t| t.time >= w.start && t.time <= w.end()));
+
+        let items: Vec<Item> = (0..r.below(30))
+            .map(|i| {
+                let start = time(&mut r);
+                Item {
+                    id: i.to_string(),
+                    camera: "a".into(),
+                    start,
+                    end: if r.chance(5) {
+                        f64::NAN
+                    } else {
+                        start + (r.next() % 600) as f64
+                    },
+                    alert: r.chance(2),
+                    labels: vec![r.text()],
+                    zones: vec![],
+                    thumb: String::new(),
+                }
+            })
+            .collect();
+        let room = (r.next() % 1000) as f64;
+        let alerts = r.chance(2);
+        let detections = r.chance(2);
+        let shown: Vec<Item> = timeline::shown(&items, alerts, detections)
+            .cloned()
+            .collect();
+        let cards = timeline::cards(&shown, room);
+        // Every shown item is in exactly one card, and cards don't overlap.
+        let finite = shown.iter().filter(|i| i.start.is_finite()).count();
+        assert_eq!(cards.iter().map(|c| c.count).sum::<usize>(), finite);
+        assert!(cards
+            .windows(2)
+            .all(|p| p[1].start >= p[0].end.max(p[0].start + room)));
+        assert!(cards.iter().all(|c| c.end >= c.start));
+        let (a, d) = timeline::counts(&items, w);
+        assert!(a + d <= items.len());
+
+        let activity: Vec<(f64, f64)> = items.iter().map(|i| (i.start, i.end)).collect();
+        let position = time(&mut r);
+        if let Some(t) = timeline::quiet_skip(position, &activity, time(&mut r), time(&mut r)) {
+            assert!(t >= position + timeline::MIN_SKIP, "{position} -> {t}");
+        }
+    }
+}
+
+#[test]
+fn timeline_parsing_never_panics() {
+    let mut r = rng();
+    for _ in 0..ROUNDS {
+        let path = format!("/api/review/activity/motion?{}", r.text());
+        if let Some((from, to, scale)) = timeline::query_range(&path) {
+            let m = timeline::motion(&r.value(3), from, to, scale);
+            assert!(m.spans.windows(2).all(|p| p[0].1 < p[1].0));
+        }
+        let _ = timeline::previews_supported(&r.text());
+        let review: model::Review = model::from_value(&r.value(3));
+        let _ = timeline::Item::from_review(&review, &r.text(), 1.7e9);
     }
 }

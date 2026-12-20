@@ -13,6 +13,7 @@ mod request_object;
 mod servers;
 mod session;
 mod sync;
+mod timeline;
 mod tray;
 mod variant;
 
