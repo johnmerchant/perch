@@ -6,7 +6,7 @@
 %global debug_package %{nil}
 
 Name:           perch
-Version:        %{!?perch_version:0.1.8}%{?perch_version}
+Version:        %{!?perch_version:0.2.0}%{?perch_version}
 Release:        1%{?dist}
 Summary:        Desktop client for the Frigate NVR
 License:        GPL-3.0-or-later
@@ -101,6 +101,12 @@ appstreamcli validate --no-net %{buildroot}%{_datadir}/metainfo/dev.johnmerchant
 %{_datadir}/icons/hicolor/*/apps/dev.johnmerchant.Perch*
 
 %changelog
+* Sun Dec 20 2026 John Merchant <john@johnmerchant.dev> - 0.2.0-1
+- History timeline: zoom, event cards, scrub preview, speed, skip quiet
+- Live: activity, camera groups, arranging, zoom, pop-out windows
+- Movement, motion search, export cases, People, System health
+- Several servers with home and away addresses; a Snap
+
 * Sun Dec 20 2026 John Merchant <john@johnmerchant.dev> - 0.1.8-1
 - History's grid keeps its cameras together in Rust
 - Every page tested against a mock Frigate; screenshots in the metadata

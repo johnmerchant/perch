@@ -81,6 +81,20 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.2.0" date="2026-12-20">
+      <description>
+        <ul>
+          <li>History: a zoomable timeline with event cards, a preview while scrubbing, playback speed and skipping quiet stretches.</li>
+          <li>Live: latest activity on each camera, Frigate's camera groups, arranging the grid, zoom, picture adjustments and cameras in their own windows.</li>
+          <li>Movement: where tracked objects went, and each object's tracking details.</li>
+          <li>Motion search in a region, export cases, and exporting any period.</li>
+          <li>Explore filters and actions, license plates, and a People page for face recognition.</li>
+          <li>System: an overview with history charts, camera health, storage by camera, and notifications for offline cameras and low storage.</li>
+          <li>Several servers, each with home and away addresses and custom headers.</li>
+          <li>Faster page switching, steadier connections, and contributors in About.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.1.8" date="2026-12-20">
       <description>
         <ul>
