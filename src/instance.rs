@@ -204,8 +204,8 @@ mod tests {
             Some(Request::Status { expanded: true })
         );
         assert_eq!(
-            parse("command camera porch-cam\n"),
-            Some(Request::Command("camera".into(), "porch-cam".into()))
+            parse("command camera front_door\n"),
+            Some(Request::Command("camera".into(), "front_door".into()))
         );
         assert_eq!(
             parse("command review 1797398247.344265-ovyajp"),
