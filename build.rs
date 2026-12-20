@@ -44,6 +44,7 @@ fn main() {
             "src/chat_object.rs",
             "src/grid_object.rs",
             "src/timeline.rs",
+            "src/live_object.rs",
             "src/native.rs",
         ])
         .cpp_files(["cpp/app.cpp"])

@@ -228,6 +228,11 @@ fn config() -> Value {
     }
     json!({
         "cameras": cameras,
+        // Frigate's camera groups: cameras, a UI icon name, and an order.
+        "camera_groups": {
+            "outside": {"cameras": ["driveway", "backyard"], "icon": "LuTrees", "order": 1},
+            "entrances": {"cameras": ["front_door", "driveway"], "icon": "LuDoorOpen", "order": 0},
+        },
         "objects": {"track": ["person"]},
         "genai": {"provider": "ollama", "model": "llava"},
         "semantic_search": {"enabled": true},

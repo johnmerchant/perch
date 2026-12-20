@@ -124,11 +124,17 @@ Kirigami.ApplicationWindow {
     // last day, "share" opens the Share menu for the latest snapshot and
     // "collapsed:<section>" collapses the sidebar. "servers" opens the
     // server menu at the foot of the sidebar, "addserver" the page adding one.
+    // "zoom[:steps]" opens the first camera zoomed in, "popout[:camera]" a
+    // camera's own window, and "group:<name>" a camera group in Live (which
+    // saves that setting).
     function _testPage(): void {
         const page = Array.from(App.client.testPage())
         if (page.length === 0) return
         const kind = page[0], arg = page[1]
         if (kind === "camera") openCamera(arg || App.cameras[0])
+        else if (kind === "zoom") { openCamera(App.cameras[0]); (pageStack.currentItem as CameraPage).view.zoomPan.zoomBy(Number(arg) || 6) }
+        else if (kind === "popout") { go("live"); App.cameraWindow.createObject(App.client, { camera: arg || App.cameras[0] }) }
+        else if (kind === "group") { App.settings.liveGroup = arg; go("live") }
         else if (kind === "history") openHistory(arg === "all" ? "" : (arg || App.cameras[0]), Date.now() / 1000 - 1800)
         else if (kind === "timeline") {
             openHistory("", Date.now() / 1000 - 1800)

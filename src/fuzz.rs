@@ -4,7 +4,7 @@
 //! dependencies), so a failure reproduces.
 
 #![allow(clippy::many_single_char_names)]
-use crate::{chat_object, events, frigate, instance, model, proxy, timeline};
+use crate::{chat_object, events, frigate, instance, live, model, proxy, timeline};
 use serde_json::{json, Map, Value};
 
 const ROUNDS: usize = 3000;
@@ -21,6 +21,10 @@ impl Rng {
     }
     fn below(&mut self, n: usize) -> usize {
         usize::try_from(self.next() % (n as u64)).unwrap()
+    }
+    /// From 0 to 1.
+    fn unit(&mut self) -> f64 {
+        f64::from(u32::try_from(self.next() % 1_000_000).unwrap()) / 1e6
     }
     fn chance(&mut self, one_in: usize) -> bool {
         self.below(one_in) == 0
@@ -163,6 +167,13 @@ impl Rng {
             "payload",
             "message",
             "detail",
+            "camera_groups",
+            "camera_fps",
+            "wide",
+            "picture",
+            "brightness",
+            "contrast",
+            "saturation",
         ];
         if self.chance(8) {
             self.text()
@@ -469,5 +480,64 @@ fn timeline_parsing_never_panics() {
         let _ = timeline::previews_supported(&r.text());
         let review: model::Review = model::from_value(&r.value(3));
         let _ = timeline::Item::from_review(&review, &r.text(), 1.7e9);
+    }
+}
+
+#[test]
+fn live_grid_never_panics() {
+    let mut r = rng();
+    for _ in 0..ROUNDS {
+        let v = if r.chance(2) {
+            r.frigate_like()
+        } else {
+            r.value(4)
+        };
+        let config = frigate::Config::parse(&v.to_string());
+        let cameras = config.cameras();
+        let groups = live::groups(&v);
+        let group = groups.first().map(|g| g.name.clone()).unwrap_or_default();
+        let members = live::members(&cameras, &groups, &group);
+        // An arrangement from anything, and back the same.
+        let arrangement = live::Arrangement::parse(&r.value(3).to_string());
+        assert_eq!(
+            live::Arrangement::parse(&arrangement.to_json()),
+            arrangement
+        );
+        let order = arrangement.arranged(&group, &members);
+        assert_eq!(order.len(), members.len());
+        let columns = i32::try_from(r.below(6)).unwrap();
+        let cells = live::layout(&order, &arrangement.wide, columns);
+        for c in &cells {
+            assert!(c.col >= 0 && c.col + c.span <= columns.max(1));
+        }
+        if !order.is_empty() {
+            let from = r.below(order.len());
+            let to = live::drop_index(&cells, from, r.unit() * 6.0 - 3.0, r.unit() * 6.0 - 3.0);
+            if let Some(to) = to {
+                assert!(to < order.len());
+                assert_eq!(live::moved(&order, from, to).len(), order.len());
+            }
+        }
+        let mut activity = live::Activity::default();
+        for item in frigate::items(&v) {
+            activity.see(&item);
+        }
+        activity.see(&v["after"]);
+        let _ = activity.text("front_door", r.unit() * 1e6, "Motion");
+        let _ = live::status(&v, &v, "front_door");
+        // Zoom and pan stay inside the picture, whatever comes.
+        let mut view = live::View::default();
+        for _ in 0..5 {
+            let (w, h) = (r.unit() * 2000.0, r.unit() * 1000.0);
+            view = if r.chance(2) {
+                view.zoom_at(r.unit() * 20.0, r.unit() * w, r.unit() * h, w, h)
+            } else {
+                view.dragged(r.unit() * 4000.0 - 2000.0, r.unit() * 4000.0 - 2000.0, w, h)
+            };
+            assert!((1.0..=live::MAX_ZOOM).contains(&view.zoom));
+            let half = 0.5 / view.zoom;
+            assert!(view.cx >= half - 1e-9 && view.cx <= 1.0 - half + 1e-9);
+            assert!(view.cy >= half - 1e-9 && view.cy <= 1.0 - half + 1e-9);
+        }
     }
 }

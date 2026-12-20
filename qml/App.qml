@@ -28,6 +28,24 @@ QtObject {
         onErrorRaised: message => app.errorRaised(message)
     }
 
+    /// The Live grid's groups and arrangement, and each camera's latest
+    /// activity, status and picture adjustments.
+    readonly property LiveWall live: LiveWall {
+        configJson: app.client.configJson
+        connected: app.client.connected
+        stats: app.client.stats
+        cameraState: app.client.cameraState
+        recentReviews: app.client.recentReviews
+        motionText: qsTr("Motion")
+        group: app.settings.liveGroup
+        columns: app.settings.liveColumns
+        layout: app.settings.liveLayout
+        onLayoutChanged: app.settings.liveLayout = app.live.layout
+    }
+    /// A camera in a window of its own: `createObject(App.client, { camera })`
+    /// (owned by the client, so the garbage collector leaves it).
+    readonly property Component cameraWindow: Component { CameraWindow {} }
+
     /// The video codecs this system's FFmpeg decodes. Fedora's and
     /// openSUSE's own builds leave H.264 and H.265 out.
     property mediaFormat videoFormat
@@ -57,6 +75,8 @@ QtObject {
     // As JS arrays: tools see a QStringList as opaque.
     readonly property list<string> cameras: Array.from(client.cameras)
     readonly property list<string> labels: Array.from(client.labels)
+    readonly property list<string> liveGroups: Array.from(live.groups)
+    readonly property list<string> liveCameras: Array.from(live.members)
     readonly property bool chatAvailable: client.chatAvailable
     readonly property bool descriptionsAvailable: client.descriptionsAvailable
     readonly property bool semanticSearch: client.semanticSearch

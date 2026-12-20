@@ -14,6 +14,7 @@ Kirigami.Page {
     title: App.client.cameraName(camera)
     padding: 0
 
+    readonly property CameraView view: video
     readonly property var reviews: reviewList.ok ? reviewList.result : []
 
     FrigateRequest {
@@ -39,6 +40,11 @@ Kirigami.Page {
                 page.camera + "-" + Qt.formatDateTime(new Date(), "yyyyMMdd-HHmmss") + ".jpg")
         },
         Kirigami.Action {
+            icon.name: "window-new"
+            text: qsTr("Open in New Window")
+            onTriggered: App.cameraWindow.createObject(App.client, { camera: page.camera })
+        },
+        Kirigami.Action {
             icon.name: "view-fullscreen"
             text: qsTr("Full Screen")
             onTriggered: App.window.fullscreen([App.client.cameraLiveUrl(page.camera, App.settings.liveStream, true)], true, 0, 0)
@@ -53,17 +59,22 @@ Kirigami.Page {
         }
     ]
 
+    Shortcut {
+        sequences: [StandardKey.Cancel]
+        enabled: page.isCurrentPage
+        onActivated: App.window.pageStack.pop()
+    }
+
     RowLayout {
         anchors.fill: parent
         spacing: 0
 
-        VideoView {
+        CameraView {
             id: video
             Layout.fillWidth: true
             Layout.fillHeight: true
-            sources: [App.client.cameraLiveUrl(page.camera, App.settings.liveStream, true)]
-            live: true
-            fallbackImage: App.client.image("/api/" + page.camera + "/latest.webp?h=720")
+            camera: page.camera
+            shortcutsEnabled: page.isCurrentPage
             onFullscreenRequested: App.window.fullscreen([App.client.cameraLiveUrl(page.camera, App.settings.liveStream, true)], true, 0, 0)
         }
 
@@ -103,6 +114,36 @@ Kirigami.Page {
                     Feature { text: qsTr("Detections"); feature: "review_detections"; key: "detections" }
                     FormCard.FormDelegateSeparator { visible: App.client.hasPtz(page.camera) }
                     Feature { text: qsTr("PTZ autotracking"); feature: "ptz_autotracker"; key: "autotracking"; visible: App.client.hasPtz(page.camera) }
+                }
+
+                FormCard.FormHeader { title: qsTr("Picture") }
+                FormCard.FormCard {
+                    component Adjustment: FormCard.AbstractFormDelegate {
+                        id: adjustment
+                        property string kind
+                        background: null
+                        contentItem: ColumnLayout {
+                            spacing: 0
+                            Controls.Label { text: adjustment.text }
+                            Controls.Slider {
+                                Layout.fillWidth: true
+                                from: -1
+                                to: 1
+                                value: App.live.adjustment(page.camera, adjustment.kind, App.live.revision)
+                                onMoved: App.live.setAdjustment(page.camera, adjustment.kind, value)
+                            }
+                        }
+                    }
+                    Adjustment { text: qsTr("Brightness"); kind: "brightness" }
+                    Adjustment { text: qsTr("Contrast"); kind: "contrast" }
+                    Adjustment { text: qsTr("Saturation"); kind: "saturation" }
+                    FormCard.FormButtonDelegate {
+                        icon.name: "edit-reset"
+                        text: qsTr("Reset Picture")
+                        description: qsTr("Kept for this camera on this computer")
+                        enabled: App.live.adjusted(page.camera, App.live.revision)
+                        onClicked: App.live.resetAdjustments(page.camera)
+                    }
                 }
 
                 FormCard.FormHeader { title: qsTr("This Desktop") }

@@ -1,13 +1,25 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
+import QtQuick.Controls as Controls
 import org.kde.kirigami as Kirigami
 import dev.johnmerchant.perch
 
-// Every camera at a glance.
+// Every camera at a glance, or one of Frigate's camera groups. Drag a tile
+// to move it; the order is kept for each group. Where each tile goes is
+// worked out by App.live.
 Kirigami.ScrollablePage {
     id: page
     title: qsTr("Live")
+
+    // A choice of how many columns.
+    component ColumnsChoice: Kirigami.Action {
+        property int count
+        text: count === 0 ? qsTr("Automatic") : qsTr("%n Column(s)", "", count)
+        checkable: true
+        checked: App.settings.liveColumns === count
+        onTriggered: App.settings.liveColumns = count
+    }
 
     actions: [
         // A setting, kept between runs (also in View and in Settings).
@@ -18,30 +30,85 @@ Kirigami.ScrollablePage {
             checkable: true
             checked: App.settings.gridVideo
             onToggled: App.settings.gridVideo = checked
+        },
+        Kirigami.Action {
+            icon.name: "view-grid"
+            text: qsTr("Columns")
+            ColumnsChoice { count: 0 }
+            ColumnsChoice { count: 1 }
+            ColumnsChoice { count: 2 }
+            ColumnsChoice { count: 3 }
+            ColumnsChoice { count: 4 }
+        },
+        Kirigami.Action {
+            icon.name: "view-sort-ascending"
+            text: qsTr("Frigate's Order")
+            tooltip: qsTr("Put this group's cameras back in the order Frigate has them")
+            displayHint: Kirigami.DisplayHint.AlwaysHide
+            onTriggered: App.live.resetOrder()
         }
     ]
 
-    GridView {
-        id: grid
-        readonly property int columns: Math.max(1, Math.floor(width / (Kirigami.Units.gridUnit * 22)))
-        cellWidth: Math.floor(width / columns)
-        cellHeight: Math.floor(cellWidth * 9 / 16)
-        model: App.cameras
-        keyNavigationEnabled: true
-        currentIndex: -1
+    // Frigate's camera groups, when it has any.
+    header: Controls.ToolBar {
+        visible: App.liveGroups.length > 0
+        Controls.TabBar {
+            id: groups
+            anchors.left: parent.left
+            currentIndex: App.liveGroups.indexOf(App.live.group) + 1
+            Controls.TabButton {
+                text: qsTr("All Cameras")
+                width: implicitWidth
+                onClicked: App.settings.liveGroup = ""
+            }
+            Repeater {
+                model: App.liveGroups
+                Controls.TabButton {
+                    required property string modelData
+                    text: App.live.groupTitle(modelData)
+                    width: implicitWidth
+                    onClicked: App.settings.liveGroup = modelData
+                }
+            }
+        }
+    }
 
-        delegate: Item {
-            id: cell
-            required property string modelData
-            required property int index
-            width: grid.cellWidth
-            height: grid.cellHeight
-            CameraTile {
-                anchors { fill: parent; margins: Kirigami.Units.smallSpacing }
-                camera: cell.modelData
-                focus: grid.currentIndex === cell.index
-                onOpenRequested: App.window.openCamera(cell.modelData)
-                onHistoryRequested: App.window.openHistory(cell.modelData, 0)
+    Item {
+        id: wall
+        readonly property int columns: App.live.columnCount(width, Kirigami.Units.gridUnit * 22)
+        readonly property real cellWidth: Math.floor(width / columns)
+        readonly property real cellHeight: Math.floor(cellWidth * 9 / 16)
+        implicitHeight: App.live.rows(columns, App.live.revision) * cellHeight
+
+        Repeater {
+            model: App.liveCameras
+            delegate: Item {
+                id: cell
+                required property string modelData
+                readonly property rect place: App.live.placement(modelData, wall.columns, App.live.revision)
+                x: place.x * wall.cellWidth + (drag.active ? drag.activeTranslation.x : 0)
+                y: place.y * wall.cellHeight + (drag.active ? drag.activeTranslation.y : 0)
+                width: place.width * wall.cellWidth
+                height: wall.cellHeight
+                z: drag.active ? 1 : 0
+                Behavior on x { enabled: !drag.active; NumberAnimation { duration: Kirigami.Units.longDuration; easing.type: Easing.OutCubic } }
+                Behavior on y { enabled: !drag.active; NumberAnimation { duration: Kirigami.Units.longDuration; easing.type: Easing.OutCubic } }
+
+                CameraTile {
+                    anchors { fill: parent; margins: Kirigami.Units.smallSpacing }
+                    camera: cell.modelData
+                    opacity: drag.active ? 0.8 : 1
+                    onOpenRequested: App.window.openCamera(cell.modelData)
+                    onHistoryRequested: App.window.openHistory(cell.modelData, 0)
+                }
+                // Drag to rearrange: the others make room as it moves.
+                DragHandler {
+                    id: drag
+                    target: null
+                    cursorShape: active ? Qt.ClosedHandCursor : Qt.ArrowCursor
+                    onActiveChanged: drag.active ? App.live.beginDrag(cell.modelData) : App.live.endDrag()
+                    onActiveTranslationChanged: if (drag.active) App.live.dragTo(drag.activeTranslation.x / wall.cellWidth, drag.activeTranslation.y / wall.cellHeight, wall.columns)
+                }
             }
         }
     }
@@ -49,9 +116,9 @@ Kirigami.ScrollablePage {
     Kirigami.PlaceholderMessage {
         anchors.centerIn: parent
         width: parent.width - Kirigami.Units.gridUnit * 4
-        visible: grid.count === 0
+        visible: App.liveCameras.length === 0
         icon.name: "camera-web"
         text: qsTr("No cameras")
-        explanation: qsTr("Frigate has no cameras on its dashboard.")
+        explanation: App.live.group === "" ? qsTr("Frigate has no cameras on its dashboard.") : qsTr("This group has no cameras.")
     }
 }

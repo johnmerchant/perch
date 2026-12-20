@@ -2,6 +2,7 @@ import QtQuick
 import QtQuick.Controls as Controls
 import QtQuick.Layouts
 import QtMultimedia
+import QtQuick.Effects
 import org.kde.kirigami as Kirigami
 import dev.johnmerchant.perch
 
@@ -20,14 +21,26 @@ Rectangle {
     property alias muted: audio.muted
     property url fallbackImage
     property real playbackRate: 1
+    /// Digital zoom: the picture is shown as `point * zoom + (panX, panY)`.
+    property real zoom: 1
+    property real panX: 0
+    property real panY: 0
+    /// Picture adjustments, each -1 to 1 (MultiEffect's).
+    property real brightness: 0
+    property real contrast: 0
+    property real saturation: 0
+    readonly property bool adjusted: brightness !== 0 || contrast !== 0 || saturation !== 0
 
     readonly property bool playing: media.playbackState === MediaPlayer.PlayingState
     readonly property bool hasVideo: media.hasVideo
     readonly property real wallClock: startTime + media.position / 1000
 
     signal fullscreenRequested()
+    /// Double-clicked while zoomed in.
+    signal zoomResetRequested()
 
     color: "black"
+    clip: zoom > 1
 
     property int _index: 0
     property string _error: ""
@@ -83,19 +96,37 @@ Rectangle {
     // A live stream tries again, keeping its message until video comes.
     Timer { id: retry; interval: 2000; onTriggered: { view._index = 0; view._open() } }
 
-    Image {
+    // The picture, zoomed and adjusted.
+    Item {
         anchors.fill: parent
-        fillMode: Image.PreserveAspectFit
-        visible: !media.hasVideo && view.fallbackImage.toString() !== ""
-        source: visible ? view.fallbackImage : ""
-        cache: false
-        asynchronous: true
-    }
+        transform: [
+            Scale { xScale: view.zoom; yScale: view.zoom },
+            Translate { x: view.panX; y: view.panY }
+        ]
 
-    VideoOutput {
-        id: output
-        anchors.fill: parent
-        fillMode: VideoOutput.PreserveAspectFit
+        Image {
+            anchors.fill: parent
+            fillMode: Image.PreserveAspectFit
+            visible: !media.hasVideo && view.fallbackImage.toString() !== ""
+            source: visible ? view.fallbackImage : ""
+            cache: false
+            asynchronous: true
+        }
+
+        VideoOutput {
+            id: output
+            anchors.fill: parent
+            fillMode: VideoOutput.PreserveAspectFit
+            visible: !view.adjusted
+        }
+        MultiEffect {
+            anchors.fill: output
+            source: view.adjusted ? output : null
+            visible: view.adjusted
+            brightness: view.brightness
+            contrast: view.contrast
+            saturation: view.saturation
+        }
     }
 
     Controls.BusyIndicator {
@@ -128,7 +159,7 @@ Rectangle {
     HoverHandler { id: hover }
     TapHandler {
         acceptedButtons: Qt.LeftButton
-        onDoubleTapped: view.fullscreenRequested()
+        onDoubleTapped: view.zoom > 1 ? view.zoomResetRequested() : view.fullscreenRequested()
         onTapped: if (!view.live) (view.playing ? media.pause() : media.play())
     }
 

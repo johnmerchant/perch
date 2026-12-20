@@ -18,6 +18,11 @@ Settings {
     property bool historySkipQuiet: false
     property real historyZoom: 86400 // seconds shown
     property string historyLanes: "medium" // small, medium or large
+    // The Live grid: the camera group shown ("" for all), columns (0 for
+    // as many as fit), and the arrangement (see LiveWall.layout).
+    property string liveGroup: ""
+    property int liveColumns: 0
+    property string liveLayout: ""
     // Notifications
     property bool notifyAlerts: true
     property bool notifyDetections: false
