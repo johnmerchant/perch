@@ -22,7 +22,7 @@ pages=("$@")
     timeline timeline:small playback event movement explore exports system system:cameras
     system:storage system:logs ask askabout share summary settings datepicker export notify
     collapsed:live
-    servers addserver zoom popout group:outside exports:deliveries01 motionsearch:run
+    servers addserver zoom popout group:outside columns:2 exports:deliveries01 motionsearch:run
     event:car similar people people:first people:unknown)
 shots=${SHOTS:-target/page-check}
 port=${PORT:-5055}

@@ -425,13 +425,48 @@ pub struct Sample {
 /// A sample from a stats snapshot (from `/api/stats` or one entry of
 /// `/api/stats/history`); None without `service.last_updated`.
 pub fn sample(stats: &Value) -> Option<Sample> {
-    let time = number(&stats["service"]["last_updated"])?;
+    let time = taken(stats)?;
     Some(Sample {
         time,
         cpu: system_usage(stats).0,
         detector: detector_summary(stats).0,
         gpu: processor_summary(stats).0,
     })
+}
+
+/// Frigate takes a stats snapshot this often (`FREQUENCY_STATS_POINTS`);
+/// `/api/stats` answers with the latest.
+pub const SNAPSHOT_EVERY: f64 = 15.0;
+
+/// How long to wait before reading the stats again, given when Frigate
+/// took the ones just read (`service.last_updated`) and the time now: until
+/// just after its next snapshot, so what is shown is never more than a
+/// moment old. A whole period when its time is unknown or far off.
+pub fn next_read(last_updated: Option<f64>, now: f64) -> std::time::Duration {
+    let wait = last_updated.map_or(SNAPSHOT_EVERY, |t| t + SNAPSHOT_EVERY + 1.0 - now);
+    // A clock that disagrees with Frigate's by more than a period, or
+    // stats that are not refreshing: the usual period.
+    let wait = if (0.5..=SNAPSHOT_EVERY + 1.0).contains(&wait) {
+        wait
+    } else {
+        SNAPSHOT_EVERY
+    };
+    std::time::Duration::from_secs_f64(wait)
+}
+
+/// When Frigate took a stats snapshot (`service.last_updated`).
+pub fn taken(stats: &Value) -> Option<f64> {
+    number(&stats["service"]["last_updated"])
+}
+
+/// `new` is a later snapshot than `old` (one with no time is never later,
+/// unless there is nothing yet).
+pub fn is_newer(new: &Value, old: &Value) -> bool {
+    match (taken(new), taken(old)) {
+        (Some(n), Some(o)) => n > o,
+        (Some(_), None) => true,
+        (None, _) => old.is_null(),
+    }
 }
 
 /// The last `HISTORY_SPAN` of samples, oldest first, each time once.
@@ -953,5 +988,29 @@ mod tests {
         // Off, and nothing known.
         assert_eq!(m.storage(Some(1.0), 0.0), None);
         assert_eq!(m.storage(None, 20.0 * gb), None);
+    }
+
+    #[test]
+    fn reads_just_after_frigates_next_snapshot() {
+        let secs = |d: std::time::Duration| d.as_secs_f64();
+        // Taken 4 s ago: the next is in 11 s, read a second after.
+        assert!((secs(next_read(Some(996.0), 1_000.0)) - 12.0).abs() < 1e-9);
+        // Taken just now: a whole period (and a second).
+        assert!((secs(next_read(Some(1_000.0), 1_000.0)) - 16.0).abs() < 1e-9);
+        // Unknown, stale (not refreshing), or from a clock far ahead.
+        assert!((secs(next_read(None, 1_000.0)) - 15.0).abs() < 1e-9);
+        assert!((secs(next_read(Some(900.0), 1_000.0)) - 15.0).abs() < 1e-9);
+        assert!((secs(next_read(Some(1_100.0), 1_000.0)) - 15.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn newer_snapshots_only() {
+        let at = |t: f64| json!({"service": {"last_updated": t}});
+        assert!(is_newer(&at(2.0), &at(1.0)));
+        assert!(!is_newer(&at(1.0), &at(1.0)));
+        assert!(!is_newer(&at(1.0), &at(2.0)));
+        assert!(is_newer(&at(1.0), &Value::Null));
+        assert!(is_newer(&json!({}), &Value::Null));
+        assert!(!is_newer(&json!({}), &at(1.0)));
     }
 }

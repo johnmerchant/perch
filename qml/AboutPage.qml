@@ -14,7 +14,8 @@ FormCard.AboutPage {
         bugAddress: "https://github.com/johnmerchant/perch/issues",
         version: Qt.application.version || "0.1.0",
         otherText: App.client.version ? qsTr("Connected to Frigate %1").arg(App.client.version) : "",
-        authors: [{ name: "John Merchant", task: qsTr("Author"), emailAddress: "", webAddress: "", avatarUrl: "" }],
+        // From git (tools/contributors.sh), built in.
+        authors: App.client.aboutPeople(qsTr("Author"), qsTr("Contributor")),
         credits: [],
         translators: [],
         licenses: [{ name: "GNU General Public License v3 or later", text: App.client.licenseText(), spdx: "GPL-3.0-or-later" }],

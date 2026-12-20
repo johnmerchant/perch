@@ -9,7 +9,7 @@
 //!   fragmented MP4, bridged from go2rtc's MSE WebSocket.
 
 use crate::session;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::io::Read;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -30,6 +30,42 @@ static DECODES_H265: AtomicBool = AtomicBool::new(true);
 /// Streams go2rtc could not send in any codec offered: they need a codec
 /// this system cannot decode.
 static UNPLAYABLE: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+/// Why each live stream last failed to open, until it opens.
+static PROBLEMS: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
+
+/// Note why `stream` failed to open, logging it when the reason is new
+/// (the player retries, and the log needn't repeat every time).
+fn failed(stream: &str, why: &str) {
+    let mut problems = crate::sync::lock(&PROBLEMS);
+    if problems.get(stream).map(String::as_str) != Some(why) {
+        log::warn!("live video {stream}: {why}");
+        problems.insert(stream.to_owned(), why.to_owned());
+    }
+}
+
+/// Why the live stream at `url` (a `live_url`) last failed to open, in
+/// words for the tile; empty when it has not failed.
+pub fn problem(url: &str) -> String {
+    let Some((_, stream)) = url.split_once("/live/") else {
+        return String::new();
+    };
+    crate::sync::lock(&PROBLEMS)
+        .get(&percent_decode(stream))
+        .map(String::as_str)
+        .map(explain)
+        .unwrap_or_default()
+}
+
+/// A WebSocket failure as the tile says it.
+fn explain(why: &str) -> String {
+    if why.contains("401") || why.contains("403") {
+        format!("Frigate refused the live stream ({why})")
+    } else if why.contains("404") {
+        format!("Frigate has no such live stream ({why})")
+    } else {
+        why.to_owned()
+    }
+}
 
 /// Which video codecs the media player can decode.
 pub fn set_video_codecs(h264: bool, h265: bool) {
@@ -225,6 +261,9 @@ fn live(request: tiny_http::Request, stream: &str) -> Result<(), session::BoxErr
     let mut ws = match s.websocket(&path) {
         Ok(ws) => ws,
         Err(e) => {
+            // Frigate (go2rtc) could not be reached for it: the player
+            // tries again, backing off, and the tile says why.
+            failed(stream, &e.to_string());
             request.respond(Response::from_string(e.to_string()).with_status_code(502))?;
             return Ok(());
         }
@@ -245,6 +284,9 @@ fn live(request: tiny_http::Request, stream: &str) -> Result<(), session::BoxErr
                 let v: serde_json::Value = serde_json::from_str(&t).unwrap_or_default();
                 if v["type"] == "mse" {
                     crate::sync::lock(&UNPLAYABLE).remove(stream);
+                    if crate::sync::lock(&PROBLEMS).remove(stream).is_some() {
+                        log::info!("live video {stream}: playing again");
+                    }
                     break;
                 }
                 log::debug!("live {stream}: {t}");
@@ -253,6 +295,7 @@ fn live(request: tiny_http::Request, stream: &str) -> Result<(), session::BoxErr
                     if message.to_lowercase().contains("codec") {
                         crate::sync::lock(&UNPLAYABLE).insert(stream.to_owned());
                     }
+                    failed(stream, &format!("go2rtc: {message}"));
                     request.respond(Response::from_string(message).with_status_code(415))?;
                     let _ = ws.close(None);
                     return Ok(());
@@ -280,8 +323,8 @@ fn live(request: tiny_http::Request, stream: &str) -> Result<(), session::BoxErr
         loop {
             match ws.read() {
                 Ok(tungstenite::Message::Binary(data)) => {
-                    if tx.send(data.to_vec()).is_err() {
-                        break; // the player hung up
+                    if !hand_on(&tx, data.to_vec()) {
+                        break; // the player hung up, or stopped reading
                     }
                 }
                 Ok(tungstenite::Message::Text(t)) => {
@@ -311,6 +354,30 @@ fn live(request: tiny_http::Request, stream: &str) -> Result<(), session::BoxErr
         .collect();
     request.respond(Response::new(StatusCode(200), headers, reader, None, None))?;
     Ok(())
+}
+
+/// How long a live bridge waits for a player that has stopped reading
+/// (paused, or stuck) before it lets go of Frigate's stream.
+const STALLED: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Pass a chunk to the player; false once it has hung up or not taken
+/// anything for `STALLED`, so no bridge holds a stream open for nobody.
+fn hand_on(tx: &mpsc::SyncSender<Vec<u8>>, data: Vec<u8>) -> bool {
+    let since = std::time::Instant::now();
+    let mut data = data;
+    loop {
+        match tx.try_send(data) {
+            Ok(()) => return true,
+            Err(mpsc::TrySendError::Disconnected(_)) => return false,
+            Err(mpsc::TrySendError::Full(back)) => {
+                if since.elapsed() >= STALLED {
+                    return false;
+                }
+                data = back;
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        }
+    }
 }
 
 pub(crate) fn percent_encode(s: &str) -> String {
@@ -348,6 +415,30 @@ pub(crate) fn percent_decode(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bridge_lets_go_of_a_player_that_hung_up() {
+        let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(1);
+        assert!(hand_on(&tx, vec![1]));
+        drop(rx);
+        assert!(!hand_on(&tx, vec![2]));
+    }
+
+    #[test]
+    fn a_live_stream_says_why_it_failed_until_it_plays() {
+        let url = live_url("problem cam");
+        assert_eq!(problem(&url), "");
+        failed("problem cam", "HTTP error: 401 Unauthorized");
+        assert!(
+            problem(&url).starts_with("Frigate refused"),
+            "{}",
+            problem(&url)
+        );
+        failed("problem cam", "IO error: connection refused");
+        assert_eq!(problem(&url), "IO error: connection refused");
+        crate::sync::lock(&PROBLEMS).remove("problem cam");
+        assert_eq!(problem(&url), "");
+    }
 
     #[test]
     fn decodes_percent_before_any_character() {

@@ -47,12 +47,24 @@ Kirigami.ApplicationWindow {
         settings: "SettingsPage.qml", about: "AboutPage.qml"
     })
 
+    // Live is made once and kept, across servers too, as the page in view
+    // always was: coming back to it is quick, and leaving it no longer
+    // waits for its players to be torn down (they pause while it is
+    // hidden). The page stack gives it back here when it is cleared,
+    // rather than destroying it.
+    Loader {
+        id: keptLive
+        asynchronous: true
+        visible: false
+        source: "LivePage.qml"
+    }
+
     function go(name: string, props: var): void {
         if (!App.connected)
             return
         section = name
         pageStack.clear()
-        pageStack.push(Qt.resolvedUrl(sections[name]), props || {})
+        pageStack.push(name === "live" && keptLive.item ? keptLive.item : Qt.resolvedUrl(sections[name]), props || {})
     }
     function showConnect(): void {
         section = ""
@@ -145,6 +157,7 @@ Kirigami.ApplicationWindow {
         else if (kind === "zoom") { openCamera(App.cameras[0]); (pageStack.currentItem as CameraPage).view.zoomPan.zoomBy(Number(arg) || 6) }
         else if (kind === "popout") { go("live"); App.cameraWindow.createObject(App.client, { camera: arg || App.cameras[0] }) }
         else if (kind === "group") { App.settings.liveGroup = arg; go("live") }
+        else if (kind === "columns") { go("live"); App.settings.liveColumns = Number(arg) }
         else if (kind === "movement") go("movement", { camera: arg || App.cameras[0] })
         else if (kind === "history") openHistory(arg === "all" ? "" : (arg || App.cameras[0]), Date.now() / 1000 - 1800)
         else if (kind === "timeline") {
@@ -793,6 +806,7 @@ Kirigami.ApplicationWindow {
         id: healthMonitor
         configJson: App.client.configJson
         cameraState: App.client.cameraState
+        pushedStats: App.client.stats
         notifyOffline: App.settings.notifyCameraOffline
         lowStorageGb: App.settings.notifyLowStorage ? App.settings.lowStorageGb : 0
         paused: root.paused

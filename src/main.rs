@@ -1,3 +1,4 @@
+mod about;
 mod cases;
 mod chat_object;
 mod client_object;
@@ -14,6 +15,7 @@ mod health_object;
 mod instance;
 mod live;
 mod live_object;
+mod logger;
 mod model;
 mod motion;
 mod motion_object;
@@ -36,9 +38,11 @@ fn main() {
     if let Some(code) = tray::cli(&args) {
         std::process::exit(code);
     }
+    logger::init();
     if !instance::claim() {
         return; // the running copy shows its window instead
     }
+    session::init_tls();
     client_object::migrate_autostart();
     std::process::exit(native::run_app());
 }

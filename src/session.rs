@@ -40,9 +40,26 @@ pub fn set_current(session: Option<Arc<Session>>) {
 }
 
 /// TLS for the WebSocket connections, through the system's OpenSSL and its
-/// certificates (so a homelab CA works); ureq is set up the same way.
-fn tls_connector() -> Result<native_tls::TlsConnector, native_tls::Error> {
-    native_tls::TlsConnector::new()
+/// certificates (so a homelab CA works); ureq is set up the same way. One
+/// for them all, made once: each live stream used to load the system's
+/// certificates again.
+fn tls_connector() -> Result<native_tls::TlsConnector, BoxError> {
+    static TLS: std::sync::OnceLock<Result<native_tls::TlsConnector, String>> =
+        std::sync::OnceLock::new();
+    TLS.get_or_init(|| native_tls::TlsConnector::new().map_err(|e| e.to_string()))
+        .clone()
+        .map_err(Into::into)
+}
+
+/// Set up OpenSSL before any other thread, or Qt, uses it. Made first,
+/// it is told not to tear itself down when the process exits
+/// (`OPENSSL_INIT_NO_ATEXIT`, as the openssl crate asks): otherwise a
+/// stream still running on another thread as Perch quits finds OpenSSL
+/// freed under it and crashes in libcrypto.
+pub fn init_tls() {
+    if let Err(e) = tls_connector() {
+        log::warn!("TLS is not available: {e}");
+    }
 }
 
 fn agent(connect: Duration, recv: Duration) -> ureq::Agent {
@@ -254,10 +271,7 @@ impl Session {
                     http::HeaderValue::from_str(v)?,
                 );
             }
-            let addr = std::net::ToSocketAddrs::to_socket_addrs(&(host.as_str(), port))?
-                .next()
-                .ok_or("could not resolve the server")?;
-            let tcp = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(10))?;
+            let tcp = connect_any(&host, port)?;
             tcp.set_read_timeout(Some(Duration::from_secs(30)))?;
             let connector = if tls {
                 Some(tungstenite::Connector::NativeTls(tls_connector()?))
@@ -275,6 +289,26 @@ impl Session {
             }
         }
     }
+}
+
+/// Connect to the first of `host`'s addresses that answers, in the
+/// resolver's order (as HTTP requests do): a name with an IPv6 and an IPv4
+/// address still works when one of them does not.
+fn connect_any(host: &str, port: u16) -> Result<std::net::TcpStream, BoxError> {
+    let addrs: Vec<_> = std::net::ToSocketAddrs::to_socket_addrs(&(host, port))?.collect();
+    let wait = if addrs.len() > 1 {
+        Duration::from_secs(5)
+    } else {
+        Duration::from_secs(10)
+    };
+    let mut last = None;
+    for addr in &addrs {
+        match std::net::TcpStream::connect_timeout(addr, wait) {
+            Ok(tcp) => return Ok(tcp),
+            Err(e) => last = Some(e),
+        }
+    }
+    Err(last.map_or_else(|| "could not resolve the server".into(), Into::into))
 }
 
 #[derive(Debug)]
@@ -453,6 +487,61 @@ mod tests {
         );
         // Any answer counts as answering, even a refusal.
         assert!(answers(&base, &[], Duration::from_secs(5)));
+        server.join().unwrap();
+    }
+
+    /// Frigate on its authenticated port: a login hands out a token as a
+    /// cookie, and a WebSocket opens only with it (401 otherwise).
+    fn signed_in_only() -> (String, std::thread::JoinHandle<()>) {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let port = server.server_addr().to_ip().unwrap().port();
+        let handle = std::thread::spawn(move || {
+            for _ in 0..3 {
+                let Ok(req) = server.recv() else { return };
+                if req.url() == "/api/login" {
+                    let cookie =
+                        tiny_http::Header::from_bytes("Set-Cookie", "frigate_token=tok; Path=/")
+                            .unwrap();
+                    let _ = req.respond(tiny_http::Response::empty(200).with_header(cookie));
+                    continue;
+                }
+                let header = |name: &'static str| -> String {
+                    req.headers()
+                        .iter()
+                        .find(|h| h.field.equiv(name))
+                        .map(|h| h.value.as_str().to_owned())
+                        .unwrap_or_default()
+                };
+                let (bearer, key) = (header("authorization"), header("sec-websocket-key"));
+                if bearer != "Bearer tok" {
+                    let _ = req.respond(tiny_http::Response::empty(401));
+                    continue;
+                }
+                let accept = tungstenite::handshake::derive_accept_key(key.as_bytes());
+                let response = tiny_http::Response::empty(101)
+                    .with_header(tiny_http::Header::from_bytes("Upgrade", "websocket").unwrap())
+                    .with_header(tiny_http::Header::from_bytes("Connection", "Upgrade").unwrap())
+                    .with_header(
+                        tiny_http::Header::from_bytes("Sec-WebSocket-Accept", accept).unwrap(),
+                    );
+                let mut stream = req.upgrade("websocket", response);
+                let _ = stream.flush();
+            }
+        });
+        (format!("http://127.0.0.1:{port}"), handle)
+    }
+
+    #[test]
+    fn a_websocket_opens_with_the_session_token() {
+        let (base, server) = signed_in_only();
+        let session = Session::new(&base, "user", &base, Vec::new());
+        // Before logging in, refused: the reason says so.
+        let refused = session.websocket("/live/mse/api/ws?src=front").unwrap_err();
+        assert!(refused.to_string().contains("401"), "{refused}");
+        // The stand-in takes any password: one made up for the run.
+        let password = format!("{:x}", std::process::id());
+        session.login(&password).unwrap();
+        assert!(session.websocket("/live/mse/api/ws?src=front").is_ok());
         server.join().unwrap();
     }
 

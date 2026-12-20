@@ -3,11 +3,13 @@
 //! show test patterns. Nothing here is anyone's real data.
 //!
 //!   cargo run --manifest-path tools/mock-frigate/Cargo.toml -- [--port 5055] [--media DIR]
-//!       [--require-header 'Name: value'] [--viewer]
+//!       [--require-header 'Name: value'] [--viewer] [--auth]
 //!
 //! `--require-header` refuses (403) any request without that header, as a
 //! proxy in front of Frigate that wants an access token would. `--viewer`
-//! answers as Frigate does an account that is not an admin.
+//! answers as Frigate does an account that is not an admin. `--auth` wants a
+//! login, as Frigate's authenticated port does: everything but `/api/login`,
+//! WebSockets included, answers 401 without the token it hands out.
 //!
 //! The media (colour-bar video, HLS recordings, snapshots) is made with
 //! ffmpeg into DIR on first run (`tools/mock-frigate-media.sh`). Times are
@@ -1261,11 +1263,23 @@ fn live_socket(request: tiny_http::Request, media: &Path, src: &str) {
     }
 }
 
+/// The mock's session token, as `/api/login` hands it out, in a Bearer or
+/// the `frigate_token` cookie.
+fn signed_in(headers: &[tiny_http::Header]) -> bool {
+    headers.iter().any(|h| {
+        let value = h.value.as_str();
+        (h.field.equiv("Authorization") && value == "Bearer mock")
+            || (h.field.equiv("Cookie")
+                && value.split(';').any(|c| c.trim() == "frigate_token=mock"))
+    })
+}
+
 fn main() {
     let mut args = std::env::args().skip(1);
     let mut port = 5055u16;
     let mut required: Option<(String, String)> = None;
     let mut viewer = false;
+    let mut auth = false;
     let mut media = PathBuf::from(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../target/mock-frigate"
@@ -1280,9 +1294,12 @@ fn main() {
                 required = Some((n.trim().to_owned(), v.trim().to_owned()));
             }
             "--viewer" => viewer = true,
+            // As Frigate on its authenticated port: everything but the
+            // login wants the session token, as a cookie or a Bearer.
+            "--auth" => auth = true,
             _ => {
                 eprintln!(
-                    "usage: mock_frigate [--port N] [--media DIR] [--require-header 'Name: value'] [--viewer]"
+                    "usage: mock_frigate [--port N] [--media DIR] [--require-header 'Name: value'] [--viewer] [--auth]"
                 );
                 std::process::exit(2);
             }
@@ -1317,6 +1334,10 @@ fn main() {
             let url = request.url().to_owned();
             let method = request.method().as_str().to_owned();
             let (path, q) = split_url(&url);
+            if auth && path != "/api/login" && !signed_in(request.headers()) {
+                let _ = request.respond(tiny_http::Response::empty(401));
+                return;
+            }
             if path == "/ws" {
                 return events_socket(request);
             }

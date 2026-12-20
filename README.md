@@ -22,8 +22,10 @@ The screenshots show test patterns from Perch's mock Frigate
 - **Live**: every camera in a grid (snapshots or live video), or one of
   Frigate's camera groups; each tile shows whether the camera is streaming
   and its latest activity ("Person · 2 min ago"), kept current from
-  Frigate's event socket. Drag tiles to arrange each group, make a
-  panoramic camera wide (two columns), and pick the number of columns.
+  Frigate's event socket, and a badge says whether it is live video (a
+  red LIVE) or a snapshot and how often it is taken. Drag tiles to arrange
+  each group, make a panoramic camera wide (two columns), and pick the
+  number of columns.
   A camera view with low-latency live video from go2rtc, digital zoom and
   pan (Ctrl and the wheel or a pinch, up to 8×; +, − and 0 on the
   keyboard), brightness, contrast and saturation kept per camera, the
@@ -60,7 +62,8 @@ The screenshots show test patterns from Perch's mock Frigate
   count, where they crowd), over grey bars of motion; small, medium or
   large lanes; filters for alerts, detections and motion, with the
   window's counts. Hovering or dragging along a lane previews the recorded
-  frame there; letting go plays from it. Playback goes straight through
+  frame there, just above the controls, keeping the last frame until the
+  next is in; letting go plays from it. Playback goes straight through
   at 0.5× to 8×, can skip quiet stretches, and jumps between events
   (Space, comma and full stop); one camera, or all of them side by side
   from the same moment.
@@ -93,6 +96,8 @@ The screenshots show test patterns from Perch's mock Frigate
   while it runs; each camera's health (online or offline, camera,
   detection and skipped frame rates, process CPU); recordings by camera;
   disks; version and updates, service logs, and restarting Frigate.
+  Every figure follows Frigate's stats as it takes them (every 15 s),
+  updated in place.
   Optional notifications when a camera has been offline for a minute (and
   when it is back) and when space for recordings runs low.
 - **Tray and notifications**: on Plasma, a system tray applet with a
@@ -189,7 +194,8 @@ isn't first on `PATH`.
   Frigate, logging in again when the token expires.
 - `src/servers.rs`: the saved servers (`servers.json` beside the
   settings), which address to use, and custom headers.
-- `src/events.rs`: Frigate's event websocket (reviews, camera state, stats).
+- `src/events.rs`: Frigate's event websocket (reviews, camera state, stats),
+  kept alive with pings and reconnected at once when it drops.
 - `src/proxy.rs`: a local HTTP server, private to the app, that streams
   recordings and go2rtc's live MSE video to Qt Multimedia.
 - `src/client_object.rs`: the `FrigateClient` QML element, which runs all of
@@ -215,7 +221,9 @@ isn't first on `PATH`.
   window, navigation, tray and notifications. Files stay in one directory:
   cxx-qt names compiled QML by file name. Logic belongs in Rust, not here:
   see [docs/qml.md](docs/qml.md), which CI enforces with `tools/qml-logic.sh`.
-- `data/`: desktop file, icons, and the KNotifications event file.
+- `data/`: desktop file, icons, and the KNotifications event file; and
+  `contributors.json`, who the About page credits, made from git by
+  `tools/contributors.sh` (`--check` says whether it is up to date).
 - `tools/mock-frigate/`: a stand-in Frigate (its API, event socket and
   go2rtc live video) over made-up cameras showing test patterns, for tests
   and screenshots. `tools/mock-frigate-media.sh` makes its video with ffmpeg.
@@ -244,7 +252,8 @@ For screenshots and headless checks (for example under
   `people[:first|unknown]`, `settings`, `about`), `similar` (objects like
   the latest one), `camera[:name]`, `zoom[:steps]` (the first camera,
   zoomed in), `popout[:name]` (a camera's own window), `group:<name>` (a
-  camera group in Live), `history[:name]`,
+  camera group in Live), `columns:<0-4>` (Live, then that many columns),
+  `history[:name]`,
   `timeline[:small|medium|large]` (History an hour wide, previewing a
   frame), `movement[:name]`, `movementclip`, `eventclip`, `playback`,
   `event[:label]`, `popup` (the tray popup), `datepicker`, `export`,
@@ -252,13 +261,15 @@ For screenshots and headless checks (for example under
   `motionsearch:run`, which searches at once), `fullscreen`,
   `livevideo`, `signout`, `servers` (the server menu), `addserver`, or
   `notify` (sends the latest alert as a notification). `livevideo`,
-  `signout`, `group` and `timeline` change saved settings, so run
+  `signout`, `group`, `columns` and `timeline` change saved settings, so run
   them with a scratch `XDG_CONFIG_HOME`.
 - `PERCH_INSTANCE` names a separate copy, so a test can run beside the
   user's own Perch (one copy runs per user otherwise).
 - `PERCH_SCREENSHOT=file.png` saves the window after
   `PERCH_SCREENSHOT_DELAY` milliseconds and quits; other open windows go
   beside it as `file-1.png` and so on.
+- `PERCH_LOG` sets how much Perch says on standard error: `error`, `warn`,
+  `info` (the default) or `debug`; `trace` adds the libraries' own.
 
 ## License
 

@@ -38,6 +38,9 @@ pub mod qobject {
         /// The event socket's camera state (`FrigateClient.cameraState`),
         /// for cameras turned off since.
         #[qproperty(QVariant, camera_state, READ, WRITE = set_camera_state, NOTIFY, cxx_name = "cameraState")]
+        /// Stats Frigate pushed on the event socket (`FrigateClient.stats`):
+        /// taken as they come when newer than the last read.
+        #[qproperty(QVariant, pushed_stats, READ, WRITE = set_pushed_stats, NOTIFY, cxx_name = "pushedStats")]
         /// Say when a camera is offline for a minute, and back.
         #[qproperty(bool, notify_offline, cxx_name = "notifyOffline")]
         /// Say when free space for recordings falls below this (GB); 0 for
@@ -71,6 +74,9 @@ pub mod qobject {
 
         #[cxx_name = "setCameraState"]
         fn set_camera_state(self: Pin<&mut Self>, value: QVariant);
+
+        #[cxx_name = "setPushedStats"]
+        fn set_pushed_stats(self: Pin<&mut Self>, value: QVariant);
 
         /// Read the stats and storage again now.
         #[qinvokable]
@@ -109,7 +115,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-/// How often to read the stats: Frigate refreshes them this often.
+/// How often to read the stats when Frigate does not say when it took
+/// them: it refreshes them this often.
 const STATS_EVERY: Duration = Duration::from_secs(15);
 /// Read recordings by camera every this many stats.
 const STORAGE_EVERY: u32 = 20;
@@ -118,6 +125,7 @@ const STORAGE_EVERY: u32 = 20;
 pub struct FrigateHealthRust {
     config_json: QString,
     camera_state: QVariant,
+    pushed_stats: QVariant,
     notify_offline: bool,
     low_storage_gb: i32,
     paused: bool,
@@ -177,7 +185,7 @@ impl cxx_qt::Initialize for qobject::FrigateHealth {
                 loop {
                     let connected = session::current();
                     // Until connected, look again soon.
-                    let every = if connected.is_some() {
+                    let mut every = if connected.is_some() {
                         STATS_EVERY
                     } else {
                         Duration::from_secs(1)
@@ -198,6 +206,8 @@ impl cxx_qt::Initialize for qobject::FrigateHealth {
                             }
                         }
                         if let Some(stats) = fetch("/api/stats") {
+                            // Next, just after Frigate's next snapshot.
+                            every = health::next_read(health::taken(&stats), now());
                             readings.push(Reading::Stats(stats));
                         }
                         if tick.is_multiple_of(STORAGE_EVERY) {
@@ -245,6 +255,15 @@ impl qobject::FrigateHealth {
         self.as_mut().rust_mut().camera_state = value;
         self.as_mut().camera_state_changed();
         self.cameras_changed_by_user();
+    }
+
+    pub fn set_pushed_stats(mut self: Pin<&mut Self>, value: QVariant) {
+        let stats = from_variant(&value);
+        self.as_mut().rust_mut().pushed_stats = value;
+        self.as_mut().pushed_stats_changed();
+        if stats.as_object().is_some_and(|o| !o.is_empty()) {
+            self.take(Reading::Stats(stats));
+        }
     }
 
     fn cameras_changed_by_user(mut self: Pin<&mut Self>) {
@@ -300,6 +319,10 @@ impl qobject::FrigateHealth {
                 }
             }
             Reading::Stats(stats) => {
+                // The same snapshot again (read, then pushed): nothing new.
+                if !health::is_newer(&stats, &self.rust().latest) {
+                    return;
+                }
                 if let Some(s) = health::sample(&stats) {
                     self.as_mut().rust_mut().series.push(s);
                 }

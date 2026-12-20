@@ -91,18 +91,61 @@ pub fn parse(line: &str) -> Option<Request> {
     }
 }
 
+/// What the running copy answers to "activate", so a new copy can tell it
+/// from one that is exiting (which answers nothing).
+pub const ACTIVATED: &str = "ok";
+
 /// True if this is the only copy; otherwise the running one has been asked
 /// to show itself.
 pub fn claim() -> bool {
     let Ok(addr) = address() else { return true };
-    if let Ok(l) = UnixListener::bind_addr(&addr) {
-        *crate::sync::lock(&LISTENER) = Some(l);
-        true
-    } else {
-        // Pass on the launcher's activation token, so the running copy may
-        // raise its window on Wayland. No answer: a stale name; carry on.
-        let token = std::env::var("XDG_ACTIVATION_TOKEN").unwrap_or_default();
-        ask(&format!("activate {token}")).is_none()
+    // Pass on the launcher's activation token, so the running copy may
+    // raise its window on Wayland.
+    let token = std::env::var("XDG_ACTIVATION_TOKEN").unwrap_or_default();
+    claim_with(
+        || match UnixListener::bind_addr(&addr) {
+            Ok(l) => {
+                *crate::sync::lock(&LISTENER) = Some(l);
+                true
+            }
+            Err(_) => false,
+        },
+        || ask(&format!("activate {token}")),
+        Duration::from_secs(5),
+    )
+}
+
+/// The rules of `claim`, given a way to take the name and to ask whoever
+/// holds it: a copy that says it showed itself wins; one that answers
+/// nothing may be exiting (started again right after it was stopped), so
+/// keep trying for the name for up to `wait`, asking it only once.
+fn claim_with(
+    mut bind: impl FnMut() -> bool,
+    mut ask: impl FnMut() -> Option<String>,
+    wait: Duration,
+) -> bool {
+    let deadline = std::time::Instant::now() + wait;
+    // Some copy took the request but did not say it showed itself: an
+    // exiting one, or an older Perch that never answers.
+    let mut asked = false;
+    loop {
+        if bind() {
+            return true;
+        }
+        if !asked {
+            match ask() {
+                Some(answer) if answer == ACTIVATED => return false,
+                Some(_) => asked = true,
+                // Nothing listens, yet the name is taken: about to be free.
+                None => {}
+            }
+        }
+        if std::time::Instant::now() >= deadline {
+            // Still taken: a copy that got the request runs on; with no
+            // copy answering at all, run anyway.
+            return !asked;
+        }
+        std::thread::sleep(Duration::from_millis(100));
     }
 }
 
@@ -161,8 +204,8 @@ mod tests {
             Some(Request::Status { expanded: true })
         );
         assert_eq!(
-            parse("command camera porch-cam\n"),
-            Some(Request::Command("camera".into(), "porch-cam".into()))
+            parse("command camera front_door\n"),
+            Some(Request::Command("camera".into(), "front_door".into()))
         );
         assert_eq!(
             parse("command review 1797398247.344265-ovyajp"),
@@ -175,6 +218,50 @@ mod tests {
             parse("command open"),
             Some(Request::Command("open".into(), String::new()))
         );
+    }
+
+    #[test]
+    fn a_running_copy_that_answers_keeps_its_place() {
+        let mut asks = 0;
+        let claimed = claim_with(
+            || false,
+            || {
+                asks += 1;
+                Some(ACTIVATED.to_owned())
+            },
+            Duration::from_secs(5),
+        );
+        assert!(!claimed);
+        assert_eq!(asks, 1);
+    }
+
+    #[test]
+    fn an_exiting_copy_hands_over() {
+        // Started right after the old copy was stopped: the name is taken
+        // for a moment, and the old copy no longer answers.
+        let mut tries = 0;
+        let mut asks = 0;
+        let claimed = claim_with(
+            || {
+                tries += 1;
+                tries > 3
+            },
+            || {
+                asks += 1;
+                Some(String::new())
+            },
+            Duration::from_secs(5),
+        );
+        assert!(claimed);
+        assert_eq!(asks, 1, "asked once, not once per try");
+    }
+
+    #[test]
+    fn an_older_copy_that_never_answers_keeps_its_place() {
+        let claimed = claim_with(|| false, || Some(String::new()), Duration::from_millis(300));
+        assert!(!claimed);
+        // Nobody listening at all, and the name never frees: run anyway.
+        assert!(claim_with(|| false, || None, Duration::from_millis(300)));
     }
 
     #[test]

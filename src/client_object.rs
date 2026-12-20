@@ -175,6 +175,12 @@ pub mod qobject {
         #[cxx_name = "liveUnplayable"]
         fn live_unplayable(&self, url: &QUrl) -> bool;
 
+        /// Why the live stream at `url` last failed to open; empty if it
+        /// has not.
+        #[qinvokable]
+        #[cxx_name = "liveProblem"]
+        fn live_problem(&self, url: &QUrl) -> QString;
+
         /// Recorded video between two times, best source first.
         #[qinvokable]
         #[cxx_name = "recordingSources"]
@@ -482,6 +488,12 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "licenseText"]
         fn license_text(&self) -> QString;
+
+        /// Who made Perch, for the About page's authors: the author, then
+        /// each contributor, with these tasks (see `about`).
+        #[qinvokable]
+        #[cxx_name = "aboutPeople"]
+        fn about_people(&self, author_task: &QString, contributor_task: &QString) -> QVariant;
 
         /// What the Plasma tray applet shows (see `perch --tray-status`), as
         /// JSON: connection, cameras, unreviewed alerts, recent reviews.
@@ -806,11 +818,10 @@ impl cxx_qt::Initialize for qobject::FrigateClient {
         crate::native::watch_network(network_changed);
         let qt_thread = self.qt_thread();
         instance::listen(move |request| match request {
-            instance::Request::Activate(token) => {
-                let _ = qt_thread
-                    .queue(move |this| this.activation_requested(QString::from(token.as_str())));
-                None
-            }
+            instance::Request::Activate(token) => qt_thread
+                .queue(move |this| this.activation_requested(QString::from(token.as_str())))
+                .is_ok()
+                .then(|| instance::ACTIVATED.to_owned()),
             instance::Request::Status { expanded } => {
                 let _ = qt_thread.queue(qobject::FrigateClient::tray_polled);
                 Some(tray::status(expanded))
@@ -1433,6 +1444,13 @@ impl qobject::FrigateClient {
         QString::from(include_str!("../LICENSE"))
     }
 
+    pub fn about_people(&self, author_task: &QString, contributor_task: &QString) -> QVariant {
+        to_variant(&crate::about::people(
+            &author_task.to_string(),
+            &contributor_task.to_string(),
+        ))
+    }
+
     pub fn set_tray_state(&self, json: &QString) {
         tray::set_state(json.to_string());
     }
@@ -1695,6 +1713,10 @@ impl qobject::FrigateClient {
 
     pub fn live_unplayable(&self, url: &QUrl) -> bool {
         proxy::unplayable(&url.to_string())
+    }
+
+    pub fn live_problem(&self, url: &QUrl) -> QString {
+        QString::from(proxy::problem(&url.to_string()).as_str())
     }
 
     pub fn recording_sources(&self, camera: &QString, start: f64, end: f64) -> QStringList {
