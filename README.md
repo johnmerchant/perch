@@ -22,8 +22,10 @@ The screenshots show test patterns from Perch's mock Frigate
 - **Live**: every camera in a grid (snapshots or live video), or one of
   Frigate's camera groups; each tile shows whether the camera is streaming
   and its latest activity ("Person · 2 min ago"), kept current from
-  Frigate's event socket. Drag tiles to arrange each group, make a
-  panoramic camera wide (two columns), and pick the number of columns.
+  Frigate's event socket, and a badge says whether it is live video (a
+  red LIVE) or a snapshot and how often it is taken. Drag tiles to arrange
+  each group, make a panoramic camera wide (two columns), and pick the
+  number of columns.
   A camera view with low-latency live video from go2rtc, digital zoom and
   pan (Ctrl and the wheel or a pinch, up to 8×; +, − and 0 on the
   keyboard), brightness, contrast and saturation kept per camera, the
@@ -60,7 +62,8 @@ The screenshots show test patterns from Perch's mock Frigate
   count, where they crowd), over grey bars of motion; small, medium or
   large lanes; filters for alerts, detections and motion, with the
   window's counts. Hovering or dragging along a lane previews the recorded
-  frame there; letting go plays from it. Playback goes straight through
+  frame there, just above the controls, keeping the last frame until the
+  next is in; letting go plays from it. Playback goes straight through
   at 0.5× to 8×, can skip quiet stretches, and jumps between events
   (Space, comma and full stop); one camera, or all of them side by side
   from the same moment.
@@ -93,6 +96,8 @@ The screenshots show test patterns from Perch's mock Frigate
   while it runs; each camera's health (online or offline, camera,
   detection and skipped frame rates, process CPU); recordings by camera;
   disks; version and updates, service logs, and restarting Frigate.
+  Every figure follows Frigate's stats as it takes them (every 15 s),
+  updated in place.
   Optional notifications when a camera has been offline for a minute (and
   when it is back) and when space for recordings runs low.
 - **Tray and notifications**: on Plasma, a system tray applet with a
