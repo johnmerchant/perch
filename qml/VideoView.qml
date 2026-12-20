@@ -20,6 +20,9 @@ Rectangle {
     property alias player: media
     property alias muted: audio.muted
     property url fallbackImage
+    /// Said instead of the player's error when a recording can't be
+    /// opened (as where a camera recorded nothing).
+    property string unavailableText
     property real playbackRate: 1
     /// Digital zoom: the picture is shown as `point * zoom + (panX, panY)`.
     property real zoom: 1
@@ -83,7 +86,7 @@ Rectangle {
                     : qsTr("Reconnecting…")
                 retry.restart()
             } else {
-                view._error = message || qsTr("This video could not be played.")
+                view._error = view.unavailableText || message || qsTr("This video could not be played.")
             }
         }
         // A seek before playback has begun is lost: wait for it to move.
@@ -95,14 +98,26 @@ Rectangle {
         onMediaStatusChanged: {
             if (mediaStatus === MediaPlayer.EndOfMedia && view.live)
                 retry.restart()
-            if (mediaStatus === MediaPlayer.BufferedMedia || mediaStatus === MediaPlayer.LoadedMedia)
+            if (mediaStatus === MediaPlayer.BufferedMedia || mediaStatus === MediaPlayer.LoadedMedia) {
                 view._error = ""
+                retry.interval = 2000
+            }
         }
     }
     // Kept across sources (set again on each in _open).
     Binding { target: media; property: "playbackRate"; value: view.playbackRate }
-    // A live stream tries again, keeping its message until video comes.
-    Timer { id: retry; interval: 2000; onTriggered: { view._index = 0; view._open() } }
+    // A live stream tries again, keeping its message until video comes:
+    // after 2 seconds, then waiting twice as long each time up to half a
+    // minute, so a camera that stays unreachable is not asked every moment.
+    Timer {
+        id: retry
+        interval: 2000
+        onTriggered: {
+            view._index = 0
+            view._open()
+            interval = Math.min(interval * 2, 30000)
+        }
+    }
 
     // The picture, zoomed and adjusted.
     Item {

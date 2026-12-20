@@ -225,6 +225,9 @@ fn live(request: tiny_http::Request, stream: &str) -> Result<(), session::BoxErr
     let mut ws = match s.websocket(&path) {
         Ok(ws) => ws,
         Err(e) => {
+            // Frigate (go2rtc) could not be reached for it: the player
+            // tries again, backing off.
+            log::debug!("live {stream}: {e}");
             request.respond(Response::from_string(e.to_string()).with_status_code(502))?;
             return Ok(());
         }

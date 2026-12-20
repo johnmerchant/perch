@@ -194,6 +194,7 @@ Kirigami.Page {
                     Layout.preferredHeight: 1
                     controlsVisible: false
                     muted: true
+                    unavailableText: qsTr("No recording here")
                     playbackRate: App.settings.historySpeed
                     fallbackImage: page.playStart > 0 ? "" : App.client.mediaUrl("/api/" + modelData + "/latest.webp?height=360")
                     sources: page.playStart > 0
@@ -243,6 +244,7 @@ Kirigami.Page {
             visible: !page.all
             Layout.fillWidth: true
             Layout.fillHeight: true
+            unavailableText: qsTr("No recording here")
             sources: page.playStart > 0 && !page.all
                      ? App.client.recordingSources(page.camera, page.playStart, Math.min(page.playStart + page.window, Date.now() / 1000))
                      : []
