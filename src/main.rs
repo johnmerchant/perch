@@ -14,6 +14,7 @@ mod health_object;
 mod instance;
 mod live;
 mod live_object;
+mod logger;
 mod model;
 mod motion;
 mod motion_object;
@@ -36,6 +37,7 @@ fn main() {
     if let Some(code) = tray::cli(&args) {
         std::process::exit(code);
     }
+    logger::init();
     if !instance::claim() {
         return; // the running copy shows its window instead
     }

@@ -189,7 +189,8 @@ isn't first on `PATH`.
   Frigate, logging in again when the token expires.
 - `src/servers.rs`: the saved servers (`servers.json` beside the
   settings), which address to use, and custom headers.
-- `src/events.rs`: Frigate's event websocket (reviews, camera state, stats).
+- `src/events.rs`: Frigate's event websocket (reviews, camera state, stats),
+  kept alive with pings and reconnected at once when it drops.
 - `src/proxy.rs`: a local HTTP server, private to the app, that streams
   recordings and go2rtc's live MSE video to Qt Multimedia.
 - `src/client_object.rs`: the `FrigateClient` QML element, which runs all of
@@ -259,6 +260,8 @@ For screenshots and headless checks (for example under
 - `PERCH_SCREENSHOT=file.png` saves the window after
   `PERCH_SCREENSHOT_DELAY` milliseconds and quits; other open windows go
   beside it as `file-1.png` and so on.
+- `PERCH_LOG` sets how much Perch says on standard error: `error`, `warn`,
+  `info` (the default) or `debug`; `trace` adds the libraries' own.
 
 ## License
 

@@ -254,10 +254,7 @@ impl Session {
                     http::HeaderValue::from_str(v)?,
                 );
             }
-            let addr = std::net::ToSocketAddrs::to_socket_addrs(&(host.as_str(), port))?
-                .next()
-                .ok_or("could not resolve the server")?;
-            let tcp = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(10))?;
+            let tcp = connect_any(&host, port)?;
             tcp.set_read_timeout(Some(Duration::from_secs(30)))?;
             let connector = if tls {
                 Some(tungstenite::Connector::NativeTls(tls_connector()?))
@@ -275,6 +272,26 @@ impl Session {
             }
         }
     }
+}
+
+/// Connect to the first of `host`'s addresses that answers, in the
+/// resolver's order (as HTTP requests do): a name with an IPv6 and an IPv4
+/// address still works when one of them does not.
+fn connect_any(host: &str, port: u16) -> Result<std::net::TcpStream, BoxError> {
+    let addrs: Vec<_> = std::net::ToSocketAddrs::to_socket_addrs(&(host, port))?.collect();
+    let wait = if addrs.len() > 1 {
+        Duration::from_secs(5)
+    } else {
+        Duration::from_secs(10)
+    };
+    let mut last = None;
+    for addr in &addrs {
+        match std::net::TcpStream::connect_timeout(addr, wait) {
+            Ok(tcp) => return Ok(tcp),
+            Err(e) => last = Some(e),
+        }
+    }
+    Err(last.map_or_else(|| "could not resolve the server".into(), Into::into))
 }
 
 #[derive(Debug)]
