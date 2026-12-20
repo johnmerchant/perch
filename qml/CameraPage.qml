@@ -42,6 +42,12 @@ Kirigami.Page {
             onTriggered: App.window.pageStack.push(Qt.resolvedUrl("MotionSearchPage.qml"), { camera: page.camera })
         },
         Kirigami.Action {
+            icon.name: "draw-path"
+            text: qsTr("Movement")
+            tooltip: qsTr("Where tracked objects went today")
+            onTriggered: App.window.pageStack.push(Qt.resolvedUrl("MovementPage.qml"), { camera: page.camera })
+        },
+        Kirigami.Action {
             icon.name: "camera-photo"
             text: qsTr("Save Snapshot")
             onTriggered: App.window.saveFile("/api/" + page.camera + "/latest.jpg",

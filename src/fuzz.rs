@@ -6,7 +6,7 @@
 #![allow(clippy::many_single_char_names)]
 use crate::{
     cases, chat_object, events, explore_object, faces_object, frigate, health, instance, live,
-    model, motion, period, proxy, timeline,
+    model, motion, movement, movement_object, period, proxy, timeline,
 };
 use serde_json::{json, Map, Value};
 
@@ -177,6 +177,13 @@ impl Rng {
             "brightness",
             "contrast",
             "saturation",
+            "label",
+            "path_data",
+            "class_type",
+            "timestamp",
+            "box",
+            "score",
+            "has_clip",
         ];
         if self.chance(8) {
             self.text()
@@ -761,4 +768,70 @@ fn server_stats_never_panic() {
     let values = health::series(&history.to_value()["cpu"]);
     let svg = health::chart_svg(&values, 100.0, 100.0, 20.0, "#000000");
     assert!(!svg.contains("NaN") && !svg.contains("inf"), "{svg}");
+}
+
+#[test]
+fn movement_never_panics() {
+    let mut r = rng();
+    let sizes = [0.0, -1.0, 640.0, f64::NAN, f64::INFINITY, f64::MAX];
+    for _ in 0..ROUNDS {
+        // Events with paths that are nearly right, and anything at all.
+        let mut event = json!({"id": "a", "label": "person", "start_time": 3600.0,
+            "data": {"path_data": [[[0.1, 0.2], 3600.0], [[0.5, 0.5], 3601.0]]}});
+        for _ in 0..r.below(4) {
+            let slot = match r.below(4) {
+                0 => "/data/path_data",
+                1 => "/data/path_data/0",
+                2 => "/data/path_data/0/0",
+                _ => "/start_time",
+            };
+            let new = r.value(3);
+            if let Some(v) = event.pointer_mut(slot) {
+                *v = new;
+            }
+        }
+        let events = Value::Array(vec![event, r.value(3), r.frigate_like()]);
+        let tracks = movement::tracks(&events);
+        let timeline = if r.chance(2) {
+            json!([{"timestamp": r.number(), "class_type": r.text(),
+                    "data": {"box": r.value(2), "score": r.number(), "zones": r.value(2)}}])
+        } else {
+            r.value(3)
+        };
+        let size = (sizes[r.below(sizes.len())], sizes[r.below(sizes.len())]);
+        let colours = r.text();
+        for view in ["tracks", "labels", "hours", "lifecycle"] {
+            #[allow(clippy::cast_possible_wrap, clippy::cast_possible_truncation)]
+            let hours = Some((r.below(30) as i32 - 3, r.below(30) as i32 - 3));
+            let filter = movement::Filter {
+                day: if r.chance(2) { 0.0 } else { 1.0 },
+                hidden: std::iter::once(r.text()).collect(),
+                hours,
+                hide_stationary: r.chance(2),
+            };
+            let built = movement_object::build(&movement_object::Inputs {
+                view,
+                tracks: &tracks,
+                timeline: &timeline,
+                clip_start: sizes[r.below(sizes.len())],
+                filter,
+                colours: &colours,
+                size,
+                now: 3600.0,
+            });
+            let p = (sizes[r.below(sizes.len())], sizes[r.below(sizes.len())]);
+            let _ = movement::nearest(&built.drawn, p, 10.0);
+        }
+        for t in &tracks {
+            assert!(t
+                .points
+                .iter()
+                .all(|p| (0.0..=1.0).contains(&p.x) && (0.0..=1.0).contains(&p.y)));
+            let _ = movement::position_at(&t.points, sizes[r.below(sizes.len())]);
+        }
+        let label = r.text();
+        let set = movement::with_colour(&colours, &label, &r.text());
+        let _ = movement::colour(&set, &label);
+        assert!(movement::valid_colour(&movement::colour(&set, &r.text())).is_some());
+    }
 }

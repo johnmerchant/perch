@@ -17,6 +17,8 @@ mod live_object;
 mod model;
 mod motion;
 mod motion_object;
+mod movement;
+mod movement_object;
 mod native;
 mod period;
 mod proxy;

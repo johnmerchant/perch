@@ -2,6 +2,9 @@ pragma ComponentBehavior: Bound
 
 import QtQuick
 import QtQuick.Controls as Controls
+import QtQuick.Dialogs
+import QtQuick.Layouts
+import org.kde.kirigami as Kirigami
 import org.kde.kirigamiaddons.formcard as FormCard
 import dev.johnmerchant.perch
 
@@ -139,6 +142,58 @@ FormCard.FormCardPage {
             value: App.settings.snapshotInterval
             onValueChanged: App.settings.snapshotInterval = value
         }
+    }
+
+    FormCard.FormHeader { title: qsTr("Object Colours") }
+    FormCard.FormCard {
+        FormCard.FormTextDelegate {
+            text: qsTr("The colours of objects' paths in Movement")
+            textItem.opacity: 0.7
+        }
+        Repeater {
+            model: App.labels
+            FormCard.AbstractFormDelegate {
+                id: labelColour
+                required property string modelData
+                readonly property bool chosen: App.client.labelColourChosen(App.settings.labelColours, modelData)
+                text: App.client.labelName(modelData)
+                onClicked: {
+                    colourDialog.label = labelColour.modelData
+                    colourDialog.selectedColor = App.client.labelColour(App.settings.labelColours, labelColour.modelData)
+                    colourDialog.open()
+                }
+                contentItem: RowLayout {
+                    spacing: Kirigami.Units.largeSpacing
+                    Rectangle {
+                        implicitWidth: Kirigami.Units.iconSizes.smallMedium
+                        implicitHeight: implicitWidth
+                        radius: Kirigami.Units.cornerRadius
+                        color: App.client.labelColour(App.settings.labelColours, labelColour.modelData)
+                        border.color: Qt.alpha(Kirigami.Theme.textColor, 0.3)
+                    }
+                    Controls.Label {
+                        Layout.fillWidth: true
+                        text: labelColour.text
+                        elide: Text.ElideRight
+                    }
+                    Controls.ToolButton {
+                        visible: labelColour.chosen
+                        icon.name: "edit-undo"
+                        text: qsTr("Reset")
+                        display: Controls.AbstractButton.IconOnly
+                        onClicked: App.settings.labelColours = App.client.withLabelColour(App.settings.labelColours, labelColour.modelData, "")
+                        Controls.ToolTip.text: qsTr("Back to its own colour")
+                        Controls.ToolTip.visible: hovered
+                    }
+                }
+            }
+        }
+    }
+    ColorDialog {
+        id: colourDialog
+        property string label
+        title: qsTr("Colour for %1").arg(App.client.labelName(colourDialog.label))
+        onAccepted: App.settings.labelColours = App.client.withLabelColour(App.settings.labelColours, colourDialog.label, colourDialog.selectedColor.toString())
     }
 
     FormCard.FormHeader { title: qsTr("System Tray and Startup") }
