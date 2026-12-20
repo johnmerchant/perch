@@ -311,38 +311,94 @@ fn config() -> Value {
     })
 }
 
-fn stats(state: &State) -> Value {
+/// Whether the backyard camera is down at `t`: it drops out for two and a
+/// half minutes in every ten, starting 30 seconds after the mock starts, so
+/// Perch's offline path (and its one-minute wait) gets exercised.
+fn backyard_down(state: &State, t: f64) -> bool {
+    let into = (t - state.started - 30.0).rem_euclid(600.0);
+    t - state.started >= 30.0 && into < 150.0
+}
+
+/// Frigate's `/api/stats` as it was at `t`: figures that drift (CPU, GPU,
+/// temperatures, inference speed), and the backyard camera dropping out on
+/// a schedule.
+fn stats_at(state: &State, t: f64) -> Value {
+    // Frigate refreshes its stats every 15 seconds.
+    let t = (t / 15.0).floor() * 15.0;
+    let wave = |period: f64, phase: f64| ((t / period) + phase).sin();
     let mut cameras = serde_json::Map::new();
     let mut cpu = serde_json::Map::new();
+    let system_cpu = 28.0 + 12.0 * wave(180.0, 0.0) + 5.0 * wave(41.0, 1.0);
+    cpu.insert(
+        "frigate.full_system".into(),
+        json!({"cpu": format!("{system_cpu:.1}"), "mem": format!("{:.1}", 46.0 + 3.0 * wave(600.0, 0.5))}),
+    );
     for (i, (name, ..)) in CAMERAS.iter().enumerate() {
         let pid = 1000 + i as u64 * 10;
+        let down = *name == "backyard" && backyard_down(state, t);
+        let fps = |v: f64| if down { 0.0 } else { v };
         cameras.insert(
             (*name).to_owned(),
-            json!({"camera_fps": 15.0, "process_fps": 5.0, "detection_fps": 0.4 * i as f64,
-                   "skipped_fps": 0.0, "pid": pid, "capture_pid": pid + 1, "ffmpeg_pid": pid + 2,
-                   "audio_dBFS": 0}),
+            json!({"camera_fps": fps(5.0), "process_fps": fps(5.0),
+                   "detection_fps": fps(((0.4 * i as f64 + 0.3 * wave(60.0, i as f64)) * 100.0).round().abs() / 100.0),
+                   "skipped_fps": fps(if i == 1 { 0.2 } else { 0.0 }), "detection_enabled": true,
+                   "pid": pid, "capture_pid": if down { Value::Null } else { json!(pid + 1) },
+                   "ffmpeg_pid": pid + 2, "audio_rms": 0.0, "audio_dBFS": 0,
+                   "connection_quality": if down { "unusable" } else { "excellent" },
+                   "expected_fps": 5, "reconnects_last_hour": i64::from(down), "stalls_last_hour": 0}),
         );
+        cpu.insert(pid.to_string(), json!({"cpu": "3.5", "mem": "1.1"}));
         cpu.insert((pid + 1).to_string(), json!({"cpu": "1.2", "mem": "0.4"}));
         cpu.insert((pid + 2).to_string(), json!({"cpu": "4.8", "mem": "0.9"}));
     }
     cpu.insert("200".into(), json!({"cpu": "6.1", "mem": "1.7"}));
+    let gpu = 22.0 + 10.0 * wave(240.0, 2.0);
+    let recordings_used = 1_812_345.0 + (t - state.started) / 60.0;
+    let total = 1_907_729.0;
     json!({
         "cameras": cameras,
-        "detectors": {"coral": {"inference_speed": 8.4, "pid": 200, "detection_start": 0.0}},
-        "gpu_usages": {"amd-vaapi": {"gpu": "11.0%", "mem": "7.5%", "enc": "", "dec": "9.0%"}},
+        "detectors": {"coral": {"inference_speed": ((8.4 + 1.6 * wave(90.0, 0.3)) * 100.0).round() / 100.0,
+                                "pid": 200, "detection_start": 0.0, "temperature": ((48.0 + 3.0 * wave(300.0, 0.0)) * 10.0).round() / 10.0,
+                                "cpu": "6.1", "mem": "1.7"}},
+        "gpu_usages": {"NVIDIA GeForce GTX 1650": {
+            "vendor": "nvidia", "gpu": format!("{gpu:.2}%"), "mem": "31.4%", "enc": "0.0%",
+            "dec": format!("{:.2}%", gpu * 0.8), "temp": format!("{:.1}", 54.0 + 4.0 * wave(240.0, 2.4)),
+        }},
         "cpu_usages": cpu,
-        "processes": {},
+        "processes": {"go2rtc": {"pid": 300, "cpu": "2.0", "mem": "0.5"}},
+        "camera_fps": 15.0, "process_fps": 15.0, "skipped_fps": 0.0, "detection_fps": 0.7,
         "service": {
-            "uptime": (now() - state.started) as i64 + 3 * 86_400,
+            "uptime": (t - state.started) as i64 + 3 * 86_400,
             "version": "0.17.0-mock", "latest_version": "0.17.0",
-            "last_updated": now() as i64,
+            "last_updated": t as i64,
             "storage": {
-                "/media/frigate/recordings": {"total": 1_907_729.0, "used": 812_345.0, "free": 1_095_384.0, "mount_type": "ext4"},
-                "/media/frigate/clips": {"total": 1_907_729.0, "used": 22_110.0, "free": 1_095_384.0, "mount_type": "ext4"},
+                "/media/frigate/recordings": {"total": total, "used": recordings_used, "free": total - recordings_used, "mount_type": "ext4"},
+                "/media/frigate/clips": {"total": total, "used": 22_110.0, "free": total - recordings_used, "mount_type": "ext4"},
                 "/tmp/cache": {"total": 1000.0, "used": 42.0, "free": 958.0, "mount_type": "tmpfs"},
+                "/dev/shm": {"total": 512.0, "used": 120.3, "free": 391.7, "mount_type": "tmpfs",
+                             "available": 462.0, "camera_frame_size": 2.9, "shm_frame_count": 50, "min_shm": 108},
             },
         },
     })
+}
+
+fn stats(state: &State) -> Value {
+    stats_at(state, now())
+}
+
+/// `/api/stats/history`: Frigate keeps its last 80 snapshots, 15 seconds
+/// apart (no earlier than the mock's start, less a few minutes so there is
+/// something to chart).
+fn stats_history(state: &State) -> Value {
+    let end = now();
+    let first = (end - 79.0 * 15.0).max(state.started - 600.0);
+    let mut out = Vec::new();
+    let mut t = first;
+    while t <= end {
+        out.push(stats_at(state, t));
+        t += 15.0;
+    }
+    Value::Array(out)
 }
 
 // ---- Requests ---------------------------------------------------------------
@@ -539,13 +595,17 @@ fn handle(state: &Mutex<State>, method: &str, url: &str, body: &str, range: Opti
         }
         ("GET" | "POST", ["api", "logout" | "restart"]) => ok(),
         ("GET", ["api", "stats"]) => json_reply(&stats(&s)),
+        ("GET", ["api", "stats", "history"]) => json_reply(&stats_history(&s)),
+        // Keyed by friendly name, as Frigate does; the share is of the
+        // recordings disk's total, and absent where there are none.
         ("GET", ["api", "recordings", "storage"]) => json_reply(&Value::Object(
             CAMERAS
                 .iter()
                 .enumerate()
                 .map(|(i, c)| {
-                    let usage = 120_000.0 + 90_000.0 * i as f64;
-                    (c.0.to_owned(), json!({"usage": usage, "usage_percent": usage / 8123.45, "bandwidth": 1500.0 + 400.0 * i as f64}))
+                    let usage = 300_000.0 + 200_000.0 * i as f64;
+                    (c.1.to_owned(), json!({"usage": usage, "usage_percent": usage / 1_907_729.0 * 100.0,
+                                            "bandwidth": 1500.0 + 400.0 * i as f64}))
                 })
                 .collect(),
         )),

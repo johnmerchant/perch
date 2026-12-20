@@ -5,8 +5,8 @@
 
 #![allow(clippy::many_single_char_names)]
 use crate::{
-    cases, chat_object, events, explore_object, faces_object, frigate, instance, live, model,
-    motion, period, proxy, timeline,
+    cases, chat_object, events, explore_object, faces_object, frigate, health, instance, live,
+    model, motion, period, proxy, timeline,
 };
 use serde_json::{json, Map, Value};
 
@@ -183,6 +183,32 @@ impl Rng {
         } else {
             KEYS[self.below(KEYS.len())].to_owned()
         }
+    }
+
+    /// `template` with random parts swapped in.
+    fn mutate(&mut self, mut v: Value) -> Value {
+        for _ in 0..self.below(8) {
+            let mut path = String::new();
+            let mut at = &v;
+            for _ in 0..self.below(5) {
+                let Value::Object(m) = at else { break };
+                let Some(k) = m.keys().nth(self.below(m.len().max(1))) else {
+                    break;
+                };
+                path.push('/');
+                path.push_str(&k.replace('~', "~0").replace('/', "~1"));
+                at = &m[k];
+            }
+            let new = if self.chance(3) {
+                self.number()
+            } else {
+                self.value(2)
+            };
+            if let Some(slot) = v.pointer_mut(&path) {
+                *slot = new;
+            }
+        }
+        v
     }
 
     /// A Frigate-shaped object with random parts swapped in.
@@ -683,4 +709,56 @@ fn explore_and_faces_never_panic() {
             }
         }
     }
+}
+
+#[test]
+fn server_stats_never_panic() {
+    let mut r = rng();
+    let template = json!({
+        "cameras": {"front": {"camera_fps": 5.0, "process_fps": "5", "detection_fps": 1,
+                              "skipped_fps": 0, "pid": 10, "capture_pid": "11", "ffmpeg_pid": 12,
+                              "audio_dBFS": -40, "connection_quality": "fair"}},
+        "detectors": {"coral": {"inference_speed": 8.0, "pid": 30, "temperature": 50}},
+        "gpu_usages": {"gpu": {"gpu": "40%", "mem": "-%", "temp": "None"}},
+        "npu_usages": {"npu": {"npu": 3.0, "mem": "-%"}},
+        "cpu_usages": {"frigate.full_system": {"cpu": "20", "mem": "40"}, "11": {"cpu": "1"}},
+        "service": {"uptime": 5, "version": "0.18.4", "latest_version": "0.18.4", "last_updated": 100,
+                    "storage": {health::RECORD_DIR: {"total": 100.0, "used": 50.0, "free": 50.0}}},
+    });
+    let mut history = health::History::default();
+    let mut monitor = health::Monitor::default();
+    for i in 0..ROUNDS {
+        let stats = if r.chance(4) {
+            r.value(4)
+        } else {
+            r.mutate(template.clone())
+        };
+        let config = if r.chance(2) {
+            r.frigate_like()
+        } else {
+            r.value(3)
+        };
+        let cameras = health::Cameras::new(&config, &r.value(3));
+        let since = std::collections::BTreeMap::new();
+        let rows = health::camera_rows(&stats, &cameras, &since, 0.0);
+        let _ = health::overview(&stats, &rows);
+        let answer =
+            r.mutate(json!({"Front": {"usage": 10.0, "bandwidth": 2.0}, "back": {"usage": null}}));
+        let _ = health::storage(&answer, &stats, &cameras);
+        if let Some(s) = health::sample(&stats) {
+            history.push(s);
+        }
+        let offline = health::offline_cameras(&stats, &cameras);
+        #[allow(clippy::cast_precision_loss)]
+        let now = i as f64;
+        let _ = monitor.cameras(now, &offline, r.chance(2));
+        let _ = monitor.storage(health::recordings_space(&stats).map(|s| s.0), 1.0);
+        // Charts of anything are drawable: never NaN or infinite.
+        let series = health::series(&r.value(2));
+        let svg = health::chart_svg(&series, 0.0, 100.0, 20.0, "#000000");
+        assert!(!svg.contains("NaN") && !svg.contains("inf"), "{svg}");
+    }
+    let values = health::series(&history.to_value()["cpu"]);
+    let svg = health::chart_svg(&values, 100.0, 100.0, 20.0, "#000000");
+    assert!(!svg.contains("NaN") && !svg.contains("inf"), "{svg}");
 }

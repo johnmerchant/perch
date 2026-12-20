@@ -29,6 +29,11 @@ Settings {
     property bool notifyAlerts: true
     property bool notifyDetections: false
     property bool notifyConnection: true
+    // Server health: a camera offline for a minute (and back), and free
+    // space for recordings below lowStorageGb.
+    property bool notifyCameraOffline: true
+    property bool notifyLowStorage: false
+    property int lowStorageGb: 50
     property string mutedCameras: "" // comma-separated
     // Tray and window
     property bool showTray: true

@@ -33,8 +33,8 @@ qml/SettingsPage.qml arrow 1
 qml/ShareDialog.qml function 1
 qml/ShareDialog.qml arrow 1
 qml/ShareView.qml var 1
-qml/SystemPage.qml function 5
-qml/SystemPage.qml arrow 3
+qml/SystemPage.qml function 3
+qml/SystemPage.qml arrow 1
 qml/SystemPage.qml var 8
 qml/Timeline.qml arrow 1
 qml/VideoView.qml function 4

@@ -7,15 +7,22 @@ import org.kde.kirigami as Kirigami
 import org.kde.kirigamiaddons.formcard as FormCard
 import dev.johnmerchant.perch
 
-// How Frigate is doing: services, detectors, cameras, storage and logs.
+// How Frigate is doing: load, detectors, GPUs, cameras, storage and logs.
+// FrigateHealth (in the main window) reads Frigate's stats while Perch
+// runs and works out everything shown here.
 Kirigami.ScrollablePage {
     id: page
     title: qsTr("System")
 
     property string tab: "overview"
-    // The event socket's stats, newer than the first answer once they come.
-    readonly property var stats: App.client.stats || (statsRequest.ok ? statsRequest.result : null)
-    readonly property var storage: storageRequest.ok ? storageRequest.result : ({})
+    readonly property FrigateHealth health: App.window.health
+    /// See health::overview; figures Frigate lacks are -1.
+    readonly property var o: health.overview
+    /// See health::storage.
+    readonly property var storage: health.storage
+    readonly property string chartSpan: health.history.minutes >= 60
+        ? qsTr("Last %1 h %2 min").arg(Math.floor(health.history.minutes / 60)).arg(health.history.minutes % 60)
+        : health.history.minutes > 0 ? qsTr("Last %1 min").arg(health.history.minutes) : qsTr("Collecting…")
     property string logService: "frigate"
     // Frigate reads logs from files under /dev/shm; installs that log to the
     // journal instead answer with an error message.
@@ -23,11 +30,6 @@ Kirigami.ScrollablePage {
         : logRequest.ok && logRequest.result.lines ? logRequest.result.lines.join("\n")
         : qsTr("Frigate has no logs to show: %1").arg(logRequest.error || qsTr("unknown error"))
 
-    function loadStats(): void { statsRequest.send() }
-    function loadStorage(): void { storageRequest.send() }
-    function loadLogs(): void { logRequest.send() }
-    FrigateRequest { id: statsRequest; auto: true; path: "/api/stats" }
-    FrigateRequest { id: storageRequest; auto: true; path: "/api/recordings/storage" }
     FrigateRequest { id: logRequest; auto: page.tab === "logs"; path: page.tab === "logs" ? "/api/logs/" + page.logService + "?start=-300" : "" }
     FrigateRequest {
         id: restart
@@ -37,7 +39,7 @@ Kirigami.ScrollablePage {
     actions: [
         Kirigami.Action {
             icon.name: "view-refresh"; text: qsTr("Refresh")
-            onTriggered: { page.loadStats(); page.loadStorage(); if (page.tab === "logs") page.loadLogs() }
+            onTriggered: { page.health.refresh(); if (page.tab === "logs") logRequest.send() }
         },
         Kirigami.Action {
             icon.name: "system-reboot"; text: qsTr("Restart Frigate…")
@@ -66,17 +68,15 @@ Kirigami.ScrollablePage {
         }
     }
 
-    readonly property var service: stats && stats.service ? stats.service : ({})
-
     function uptime(s: real): string {
-        if (!s) return "—"
+        if (s < 0) return "—"
         const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60)
         return d > 0 ? qsTr("%1 d %2 h").arg(d).arg(h) : qsTr("%1 h %2 min").arg(h).arg(m)
     }
-    function usageFor(pid: int): string {
-        const u = stats && stats.cpu_usages && pid ? stats.cpu_usages[String(pid)] : null
-        return u ? qsTr("CPU %1% · memory %2%").arg(u.cpu).arg(u.mem) : ""
-    }
+    /// A percentage, or a dash where Frigate has none (-1).
+    function percent(v: real): string { return v >= 0 ? qsTr("%1%").arg(Math.round(v)) : "—" }
+    /// A temperature, or "" where Frigate has none.
+    function celsius(v: real): string { return v >= 0 ? qsTr("%1 °C").arg(Math.round(v)) : "" }
 
     ColumnLayout {
         spacing: 0
@@ -86,16 +86,91 @@ Kirigami.ScrollablePage {
             visible: page.tab === "overview"
             Layout.fillWidth: true
             spacing: 0
+
+            Kirigami.InlineMessage {
+                Layout.fillWidth: true
+                Layout.margins: Kirigami.Units.largeSpacing
+                Layout.bottomMargin: 0
+                visible: page.o.camerasOffline > 0
+                type: Kirigami.MessageType.Warning
+                text: qsTr("Offline: %1").arg(page.o.offlineNames)
+                actions: Kirigami.Action { text: qsTr("Cameras"); icon.name: "camera-web"; onTriggered: page.tab = "cameras" }
+            }
+
+            GridLayout {
+                id: cards
+                Layout.fillWidth: true
+                Layout.margins: Kirigami.Units.largeSpacing
+                columns: Math.max(1, Math.floor(width / (Kirigami.Units.gridUnit * 13)))
+                columnSpacing: Kirigami.Units.largeSpacing
+                rowSpacing: Kirigami.Units.largeSpacing
+                uniformCellWidths: true
+
+                HealthCard {
+                    title: qsTr("CPU")
+                    iconName: "cpu"
+                    value: page.percent(page.o.cpu)
+                    detail: page.o.mem >= 0 ? qsTr("Memory %1 · %2").arg(page.percent(page.o.mem)).arg(page.chartSpan) : page.chartSpan
+                    health: page.health
+                    series: "cpu"
+                    chartMax: 100
+                }
+                HealthCard {
+                    title: page.o.detectorCount > 1 ? qsTr("Detectors") : qsTr("Detector")
+                    iconName: "system-search"
+                    value: page.o.detectorSpeed >= 0 ? qsTr("%1 ms").arg(page.o.detectorSpeed.toFixed(1)) : "—"
+                    detail: page.o.detectorTemperature >= 0
+                        ? qsTr("Inference · %1 · %2").arg(page.celsius(page.o.detectorTemperature)).arg(page.chartSpan)
+                        : qsTr("Inference · %1").arg(page.chartSpan)
+                    health: page.health
+                    series: "detector"
+                }
+                HealthCard {
+                    visible: page.o.hasGpu
+                    title: qsTr("GPU")
+                    iconName: "video-card"
+                    value: page.percent(page.o.gpu)
+                    detail: page.o.gpuTemperature >= 0
+                        ? qsTr("%1 · %2").arg(page.celsius(page.o.gpuTemperature)).arg(page.chartSpan) : page.chartSpan
+                    health: page.health
+                    series: "gpu"
+                    chartMax: 100
+                }
+                HealthCard {
+                    title: qsTr("Storage")
+                    iconName: "drive-harddisk"
+                    value: page.o.free >= 0 ? qsTr("%1 free").arg(App.bytes(page.o.free)) : "—"
+                    id: storageCard
+                    detail: storageCard.warning ? qsTr("Below your limit of %1 GB").arg(App.settings.lowStorageGb)
+                        : page.o.total >= 0 ? qsTr("Recordings disk of %1").arg(App.bytes(page.o.total)) : ""
+                    warning: App.settings.notifyLowStorage && page.o.free >= 0 && page.o.free < App.settings.lowStorageGb * 1024
+                    fraction: page.o.total >= 0 ? page.o.usedFraction : -1
+                    showClickFeedback: true
+                    onClicked: page.tab = "storage"
+                }
+                HealthCard {
+                    title: qsTr("Cameras")
+                    iconName: "camera-web"
+                    value: qsTr("%1 of %2 online").arg(page.o.camerasOnline).arg(page.o.camerasTotal - page.o.camerasOff)
+                    detail: page.o.camerasOffline > 0 ? qsTr("Offline: %1").arg(page.o.offlineNames)
+                        : page.o.camerasOff > 0 ? qsTr("%n turned off", "", page.o.camerasOff)
+                        : qsTr("All receiving frames")
+                    warning: page.o.camerasOffline > 0
+                    showClickFeedback: true
+                    onClicked: page.tab = "cameras"
+                }
+            }
+
             FormCard.FormHeader { title: qsTr("Frigate") }
             FormCard.FormCard {
-                FormCard.FormTextDelegate { text: qsTr("Version"); description: page.service.version || App.client.version }
-                FormCard.FormDelegateSeparator { visible: !!page.service.latest_version && page.service.latest_version !== page.service.version }
+                FormCard.FormTextDelegate { text: qsTr("Version"); description: page.o.version || App.client.version }
+                FormCard.FormDelegateSeparator { visible: page.o.updateAvailable }
                 FormCard.FormTextDelegate {
-                    visible: !!page.service.latest_version && page.service.latest_version !== "disabled" && page.service.latest_version !== page.service.version
-                    icon.name: "update-none"; text: qsTr("Update available"); description: page.service.latest_version || ""
+                    visible: page.o.updateAvailable
+                    icon.name: "update-none"; text: qsTr("Update available"); description: page.o.latestVersion
                 }
                 FormCard.FormDelegateSeparator {}
-                FormCard.FormTextDelegate { text: qsTr("Up for"); description: page.uptime(page.service.uptime) }
+                FormCard.FormTextDelegate { text: qsTr("Up for"); description: page.uptime(page.o.uptime) }
                 FormCard.FormDelegateSeparator {}
                 FormCard.FormTextDelegate { text: qsTr("Server"); description: App.client.serverUrl }
                 FormCard.FormDelegateSeparator {}
@@ -105,34 +180,40 @@ Kirigami.ScrollablePage {
                     icon.name: App.client.online ? "network-connect" : "network-disconnect"
                 }
             }
-            FormCard.FormHeader { title: qsTr("Detectors") }
+            FormCard.FormHeader { title: qsTr("Detectors"); visible: detectorRepeater.count > 0 }
             FormCard.FormCard {
+                visible: detectorRepeater.count > 0
                 Repeater {
-                    model: page.stats && page.stats.detectors ? Object.keys(page.stats.detectors) : []
+                    id: detectorRepeater
+                    model: page.o.detectors
                     FormCard.FormTextDelegate {
-                        required property string modelData
-                        readonly property var d: page.stats.detectors[modelData]
+                        required property var modelData
                         icon.name: "cpu"
-                        text: modelData
-                        description: qsTr("Inference %1 ms").arg((d.inference_speed || 0).toFixed(1))
-                                     + (page.usageFor(d.pid) ? " · " + page.usageFor(d.pid) : "")
+                        text: modelData.name
+                        description: [qsTr("Inference %1 ms").arg(modelData.speed >= 0 ? modelData.speed.toFixed(1) : "—"),
+                                      modelData.temperature >= 0 ? page.celsius(modelData.temperature) : "",
+                                      modelData.cpu >= 0 ? qsTr("CPU %1").arg(page.percent(modelData.cpu)) : "",
+                                      modelData.mem >= 0 ? qsTr("memory %1").arg(page.percent(modelData.mem)) : ""]
+                                     .filter(Boolean).join(" · ")
                     }
                 }
             }
-            FormCard.FormHeader { title: qsTr("GPUs"); visible: gpuRepeater.count > 0 }
+            FormCard.FormHeader { title: qsTr("GPUs and NPUs"); visible: gpuRepeater.count > 0 }
             FormCard.FormCard {
                 visible: gpuRepeater.count > 0
                 Repeater {
                     id: gpuRepeater
-                    model: page.stats && page.stats.gpu_usages ? Object.keys(page.stats.gpu_usages) : []
+                    model: page.o.processors
                     FormCard.FormTextDelegate {
-                        required property string modelData
-                        readonly property var g: page.stats.gpu_usages[modelData]
+                        required property var modelData
                         icon.name: "video-card"
-                        text: modelData
-                        description: [g.gpu ? qsTr("GPU %1").arg(g.gpu) : "", g.mem ? qsTr("memory %1").arg(g.mem) : "",
-                                      g.enc ? qsTr("encoder %1").arg(g.enc) : "", g.dec ? qsTr("decoder %1").arg(g.dec) : ""]
-                                     .filter(x => x).join(" · ")
+                        text: modelData.name
+                        description: [modelData.usage >= 0 ? (modelData.kind === "npu" ? qsTr("NPU %1") : qsTr("GPU %1")).arg(page.percent(modelData.usage)) : "",
+                                      modelData.mem >= 0 ? qsTr("memory %1").arg(page.percent(modelData.mem)) : "",
+                                      modelData.enc >= 0 ? qsTr("encoder %1").arg(page.percent(modelData.enc)) : "",
+                                      modelData.dec >= 0 ? qsTr("decoder %1").arg(page.percent(modelData.dec)) : "",
+                                      page.celsius(modelData.temperature)]
+                                     .filter(Boolean).join(" · ") || qsTr("Frigate reports no figures for it")
                     }
                 }
             }
@@ -144,28 +225,45 @@ Kirigami.ScrollablePage {
             Layout.fillWidth: true
             spacing: 0
             Repeater {
-                model: page.stats && page.stats.cameras ? Object.keys(page.stats.cameras) : []
+                model: page.health.cameras
                 ColumnLayout {
                     id: cam
-                    required property string modelData
-                    readonly property var c: page.stats.cameras[modelData]
+                    required property var modelData
+                    readonly property bool online: modelData.state === "online"
+                    readonly property bool offline: modelData.state === "offline"
                     Layout.fillWidth: true
                     spacing: 0
-                    FormCard.FormHeader { title: App.client.cameraName(cam.modelData) }
+                    FormCard.FormHeader { title: cam.modelData.name }
                     FormCard.FormCard {
                         FormCard.FormTextDelegate {
-                            text: qsTr("Frames")
-                            description: qsTr("Camera %1 fps · processed %2 fps · detections %3 fps · skipped %4 fps")
-                                .arg(cam.c.camera_fps).arg(cam.c.process_fps).arg(cam.c.detection_fps).arg(cam.c.skipped_fps)
+                            icon.name: cam.online ? "network-connect" : cam.offline ? "network-disconnect" : "system-suspend"
+                            text: cam.online ? qsTr("Online") : cam.offline ? qsTr("Offline") : qsTr("Turned off")
+                            textItem.color: cam.offline ? Kirigami.Theme.negativeTextColor : Kirigami.Theme.textColor
+                            description: cam.offline
+                                ? (cam.modelData.offlineFor >= 60 ? qsTr("No frames from the camera for %1").arg(App.duration(cam.modelData.offlineFor))
+                                                                  : qsTr("No frames from the camera"))
+                                : cam.online ? (cam.modelData.quality !== "" ? qsTr("Connection: %1").arg(cam.modelData.quality) : "")
+                                : qsTr("Turned off in Frigate")
                         }
                         FormCard.FormDelegateSeparator {}
-                        FormCard.FormTextDelegate { text: qsTr("Capture"); description: page.usageFor(cam.c.capture_pid) || "—" }
-                        FormCard.FormDelegateSeparator {}
-                        FormCard.FormTextDelegate { text: qsTr("FFmpeg"); description: page.usageFor(cam.c.ffmpeg_pid) || "—" }
-                        FormCard.FormDelegateSeparator { visible: cam.c.audio_dBFS !== undefined && cam.c.audio_dBFS !== 0 }
                         FormCard.FormTextDelegate {
-                            visible: cam.c.audio_dBFS !== undefined && cam.c.audio_dBFS !== 0
-                            text: qsTr("Audio level"); description: qsTr("%1 dBFS").arg(cam.c.audio_dBFS)
+                            text: qsTr("Frames")
+                            description: qsTr("Camera %1 fps · detections %2 fps · skipped %3 fps · processed %4 fps")
+                                .arg(cam.modelData.cameraFps).arg(cam.modelData.detectionFps)
+                                .arg(cam.modelData.skippedFps).arg(cam.modelData.processFps)
+                            textItem.color: cam.modelData.skippedFps > 0 ? Kirigami.Theme.neutralTextColor : Kirigami.Theme.textColor
+                        }
+                        FormCard.FormDelegateSeparator {}
+                        FormCard.FormTextDelegate {
+                            text: qsTr("CPU")
+                            description: qsTr("Capture %1 · FFmpeg %2 · detection %3")
+                                .arg(page.percent(cam.modelData.captureCpu)).arg(page.percent(cam.modelData.ffmpegCpu))
+                                .arg(page.percent(cam.modelData.detectCpu))
+                        }
+                        FormCard.FormDelegateSeparator { visible: cam.modelData.hasAudio }
+                        FormCard.FormTextDelegate {
+                            visible: cam.modelData.hasAudio
+                            text: qsTr("Audio level"); description: qsTr("%1 dBFS").arg(cam.modelData.audio)
                         }
                     }
                 }
@@ -177,36 +275,96 @@ Kirigami.ScrollablePage {
             visible: page.tab === "storage"
             Layout.fillWidth: true
             spacing: 0
-            FormCard.FormHeader { title: qsTr("Disks") }
+            FormCard.FormHeader { title: qsTr("Recordings by Camera") }
             FormCard.FormCard {
+                FormCard.FormTextDelegate {
+                    visible: !page.health.storageKnown
+                    text: qsTr("Not available")
+                    description: qsTr("Frigate shows recordings by camera to admins only.")
+                }
+                FormCard.AbstractFormDelegate {
+                    visible: page.health.storageKnown
+                    background: null
+                    contentItem: ColumnLayout {
+                        spacing: Kirigami.Units.smallSpacing
+                        Controls.Label {
+                            text: qsTr("%1 of recordings · %2 per hour").arg(App.bytes(page.storage.usage)).arg(App.bytes(page.storage.bandwidth))
+                            font.bold: true
+                        }
+                        // Each camera's share of the recordings, side by side.
+                        Row {
+                            id: shares
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: Kirigami.Units.gridUnit * 0.75
+                            Repeater {
+                                model: page.storage.rows
+                                Rectangle {
+                                    required property var modelData
+                                    required property int index
+                                    width: shares.width * modelData.share
+                                    height: shares.height
+                                    color: Qt.hsla((index * 0.17 + 0.55) % 1, 0.55, 0.55, 1)
+                                }
+                            }
+                        }
+                        Controls.Label {
+                            visible: page.storage.hoursLeft >= 0
+                            text: qsTr("The free space holds about %1 more at this rate; Frigate then removes the oldest.")
+                                .arg(App.duration(page.storage.hoursLeft * 3600))
+                            wrapMode: Text.Wrap
+                            Layout.fillWidth: true
+                            opacity: 0.7; font: Kirigami.Theme.smallFont
+                        }
+                    }
+                }
                 Repeater {
-                    model: page.service.storage ? Object.keys(page.service.storage) : []
+                    model: page.health.storageKnown ? page.storage.rows : []
                     FormCard.AbstractFormDelegate {
-                        id: disk
-                        required property string modelData
-                        readonly property var s: page.service.storage[modelData]
+                        id: share
+                        required property var modelData
+                        required property int index
                         background: null
                         contentItem: ColumnLayout {
-                            Controls.Label { text: disk.modelData; font.bold: true }
-                            Controls.ProgressBar { Layout.fillWidth: true; from: 0; to: disk.s.total || 1; value: disk.s.used || 0 }
+                            RowLayout {
+                                Rectangle {
+                                    implicitWidth: Kirigami.Units.gridUnit * 0.6
+                                    implicitHeight: implicitWidth
+                                    radius: implicitWidth / 2
+                                    color: Qt.hsla((share.index * 0.17 + 0.55) % 1, 0.55, 0.55, 1)
+                                }
+                                Controls.Label { text: share.modelData.name; Layout.fillWidth: true }
+                                Controls.Label { text: App.bytes(share.modelData.usage) }
+                            }
+                            Controls.ProgressBar { Layout.fillWidth: true; from: 0; to: 1; value: share.modelData.ofLargest }
                             Controls.Label {
-                                text: qsTr("%1 used of %2 · %3 free").arg(App.bytes(disk.s.used)).arg(App.bytes(disk.s.total)).arg(App.bytes(disk.s.free))
+                                text: share.modelData.ofDisk >= 0
+                                    ? qsTr("%1% of recordings · %2 per hour · %3% of the disk")
+                                        .arg(Math.round(share.modelData.share * 100)).arg(App.bytes(share.modelData.bandwidth))
+                                        .arg((share.modelData.ofDisk * 100).toFixed(1))
+                                    : qsTr("%1% of recordings · %2 per hour")
+                                        .arg(Math.round(share.modelData.share * 100)).arg(App.bytes(share.modelData.bandwidth))
                                 opacity: 0.7; font: Kirigami.Theme.smallFont
                             }
                         }
                     }
                 }
             }
-            FormCard.FormHeader { title: qsTr("Recordings by Camera") }
+            FormCard.FormHeader { title: qsTr("Disks") }
             FormCard.FormCard {
                 Repeater {
-                    model: Object.keys(page.storage).filter(k => typeof page.storage[k] === "object")
-                    FormCard.FormTextDelegate {
-                        required property string modelData
-                        readonly property var s: page.storage[modelData]
-                        text: App.client.cameraName(modelData)
-                        description: qsTr("%1 · %2 per hour · %3% of recordings")
-                            .arg(App.bytes(s.usage || 0)).arg(App.bytes(s.bandwidth || 0)).arg((s.usage_percent || 0).toFixed(1))
+                    model: page.o.disks
+                    FormCard.AbstractFormDelegate {
+                        id: disk
+                        required property var modelData
+                        background: null
+                        contentItem: ColumnLayout {
+                            Controls.Label { text: disk.modelData.path; font.bold: true }
+                            Controls.ProgressBar { Layout.fillWidth: true; from: 0; to: 1; value: disk.modelData.fraction }
+                            Controls.Label {
+                                text: qsTr("%1 used of %2 · %3 free").arg(App.bytes(disk.modelData.used)).arg(App.bytes(disk.modelData.total)).arg(App.bytes(disk.modelData.free))
+                                opacity: 0.7; font: Kirigami.Theme.smallFont
+                            }
+                        }
                     }
                 }
             }

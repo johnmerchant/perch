@@ -9,6 +9,8 @@ mod frigate;
 #[cfg(test)]
 mod fuzz;
 mod grid_object;
+mod health;
+mod health_object;
 mod instance;
 mod live;
 mod live_object;

@@ -767,6 +767,50 @@ Kirigami.ApplicationWindow {
             }
         }
     }
+    // Server health, read from Frigate while Perch runs: for the System
+    // page, and to say when a camera is offline for a minute (and back) or
+    // storage runs low. Rust decides when (health::Monitor).
+    readonly property FrigateHealth health: FrigateHealth {
+        id: healthMonitor
+        configJson: App.client.configJson
+        cameraState: App.client.cameraState
+        notifyOffline: App.settings.notifyCameraOffline
+        lowStorageGb: App.settings.notifyLowStorage ? App.settings.lowStorageGb : 0
+        paused: root.paused
+        onNotice: {
+            const kind = healthMonitor.noticeKind, camera = healthMonitor.noticeCamera
+            const title = kind === "offline" ? qsTr("%1 is offline").arg(camera)
+                : kind === "online" ? qsTr("%1 is back online").arg(camera)
+                : qsTr("Storage for recordings is low")
+            const text = kind === "offline" ? qsTr("Frigate has had no frames from it for a minute.")
+                : kind === "online" ? ""
+                : qsTr("%1 free. Frigate removes the oldest recordings when it runs out.").arg(App.bytes(healthMonitor.noticeFree))
+            const note = healthNotification.createObject(root, {
+                title: title, text: text, tab: kind === "storage" ? "storage" : "cameras",
+                iconName: kind === "offline" ? "network-disconnect" : kind === "online" ? "network-connect" : "drive-harddisk"
+            }) as Notification
+            note.sendEvent()
+            root.rememberNotification({ title: title, text: text, severity: "connection" })
+        }
+    }
+    Component {
+        id: healthNotification
+        Notification {
+            id: hn
+            property string tab
+            componentName: "perch"
+            eventId: "health"
+            autoDelete: true
+            defaultAction: NotificationAction {
+                label: qsTr("Open System")
+                onActivated: {
+                    App.client.setActivationToken(hn.xdgActivationToken)
+                    root.go("system", { tab: hn.tab })
+                    root.showMain()
+                }
+            }
+        }
+    }
     Component {
         id: connectionNotification
         Notification {
