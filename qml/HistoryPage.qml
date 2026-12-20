@@ -169,6 +169,7 @@ Kirigami.Page {
     }
 
     ColumnLayout {
+        id: body
         anchors.fill: parent
         spacing: 0
 
@@ -275,6 +276,7 @@ Kirigami.Page {
         }
 
         Controls.ToolBar {
+            id: footerBar
             Layout.fillWidth: true
             position: Controls.ToolBar.Footer
             contentItem: ColumnLayout {
@@ -490,6 +492,60 @@ Kirigami.Page {
                     labels: true
                 }
             }
+        }
+    }
+
+    // The recorded frame under the pointer while it scrubs a lane: over the
+    // video just above the toolbar, beside the pointer, so it hides neither
+    // the controls nor the lanes. Two pictures take turns: the last frame
+    // stays until the next has loaded, so it never blanks or spins.
+    Kirigami.ShadowedRectangle {
+        id: scrubPreview
+        property bool aFront: true
+        readonly property Image front: aFront ? previewA : previewB
+        readonly property url frame: tl.previewShown
+        onFrameChanged: if (frame.toString() !== "") (aFront ? previewB : previewA).source = frame
+        visible: tl.previewCamera !== "" && tl.previewTime > 0 && frame.toString() !== ""
+                 && front.status === Image.Ready
+        width: Kirigami.Units.gridUnit * 12
+        height: width * 9 / 16 + caption.implicitHeight + Kirigami.Units.smallSpacing * 3
+        x: Math.max(0, Math.min(body.width - width,
+            axis.mapToItem(body, 0, 0).x + (tl.previewTime - tl.start) * tl.scale - width / 2))
+        y: footerBar.y - height - Kirigami.Units.smallSpacing
+        z: 1
+        radius: Kirigami.Units.cornerRadius
+        color: Kirigami.Theme.backgroundColor
+        shadow.size: Kirigami.Units.largeSpacing
+        shadow.color: Qt.rgba(0, 0, 0, 0.3)
+        Rectangle {
+            id: picture
+            x: Kirigami.Units.smallSpacing; y: x
+            width: parent.width - x * 2
+            height: width * 9 / 16
+            color: "black"
+            Image {
+                id: previewA
+                anchors.fill: parent
+                fillMode: Image.PreserveAspectFit
+                asynchronous: true
+                visible: scrubPreview.aFront
+                onStatusChanged: if (status === Image.Ready && !scrubPreview.aFront) scrubPreview.aFront = true
+            }
+            Image {
+                id: previewB
+                anchors.fill: parent
+                fillMode: Image.PreserveAspectFit
+                asynchronous: true
+                visible: !scrubPreview.aFront
+                onStatusChanged: if (status === Image.Ready && scrubPreview.aFront) scrubPreview.aFront = false
+            }
+        }
+        Controls.Label {
+            id: caption
+            anchors { left: picture.left; right: picture.right; top: picture.bottom; topMargin: Kirigami.Units.smallSpacing }
+            text: App.client.cameraName(tl.previewCamera) + " · " + App.time(tl.previewTime)
+            elide: Text.ElideRight
+            font: Kirigami.Theme.smallFont
         }
     }
 }

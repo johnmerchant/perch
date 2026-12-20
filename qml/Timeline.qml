@@ -1,13 +1,13 @@
 pragma ComponentBehavior: Bound
 
 import QtQuick
-import QtQuick.Controls as Controls
 import org.kde.kirigami as Kirigami
 import dev.johnmerchant.perch
 
 // One camera's lane on History's timeline: motion as grey bars, review
-// items as cards with their thumbnails (thin coloured spans when small),
-// and, while the pointer is over it, the recorded frame at that moment.
+// items as cards with their thumbnails (thin coloured spans when small);
+// the pointer over it previews the recorded frame there (HistoryPage
+// shows it).
 // Click or drag and let go to play from there; the wheel pans, Ctrl+wheel
 // zooms. `timeline` (Rust) says where everything goes.
 Item {
@@ -92,38 +92,5 @@ Item {
         height: line.height
         color: Kirigami.Theme.textColor
         opacity: 0.6
-    }
-
-    // The recorded frame there, above the lane.
-    Controls.Popup {
-        id: preview
-        visible: line.timeline.previewCamera === line.camera && line.timeline.previewTime > 0
-        closePolicy: Controls.Popup.NoAutoClose
-        x: Math.max(0, Math.min(line.width - width, (line.timeline.previewTime - line.timeline.start) * line.timeline.scale - width / 2))
-        y: -height - Kirigami.Units.smallSpacing
-        padding: Kirigami.Units.smallSpacing
-        contentItem: Column {
-            spacing: Kirigami.Units.smallSpacing
-            Rectangle {
-                width: Kirigami.Units.gridUnit * 14
-                height: width * 9 / 16
-                color: "black"
-                Image {
-                    id: frame
-                    anchors.fill: parent
-                    source: line.timeline.previewShown
-                    fillMode: Image.PreserveAspectFit
-                    asynchronous: true
-                }
-                Controls.BusyIndicator {
-                    anchors.centerIn: parent
-                    running: frame.status !== Image.Ready
-                }
-            }
-            Controls.Label {
-                text: App.client.cameraName(line.camera) + " · " + App.time(line.timeline.previewTime)
-                font: Kirigami.Theme.smallFont
-            }
-        }
     }
 }
