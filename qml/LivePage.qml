@@ -75,7 +75,7 @@ Kirigami.ScrollablePage {
 
     Item {
         id: wall
-        readonly property int columns: App.live.columnCount(width, Kirigami.Units.gridUnit * 22)
+        readonly property int columns: App.live.columnCount(App.live.columns, width, Kirigami.Units.gridUnit * 22)
         readonly property real cellWidth: Math.floor(width / columns)
         readonly property real cellHeight: Math.floor(cellWidth * 9 / 16)
         implicitHeight: App.live.rows(columns, App.live.revision) * cellHeight

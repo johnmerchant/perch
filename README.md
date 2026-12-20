@@ -245,7 +245,8 @@ For screenshots and headless checks (for example under
   `people[:first|unknown]`, `settings`, `about`), `similar` (objects like
   the latest one), `camera[:name]`, `zoom[:steps]` (the first camera,
   zoomed in), `popout[:name]` (a camera's own window), `group:<name>` (a
-  camera group in Live), `history[:name]`,
+  camera group in Live), `columns:<0-4>` (Live, then that many columns),
+  `history[:name]`,
   `timeline[:small|medium|large]` (History an hour wide, previewing a
   frame), `movement[:name]`, `movementclip`, `eventclip`, `playback`,
   `event[:label]`, `popup` (the tray popup), `datepicker`, `export`,
@@ -253,7 +254,7 @@ For screenshots and headless checks (for example under
   `motionsearch:run`, which searches at once), `fullscreen`,
   `livevideo`, `signout`, `servers` (the server menu), `addserver`, or
   `notify` (sends the latest alert as a notification). `livevideo`,
-  `signout`, `group` and `timeline` change saved settings, so run
+  `signout`, `group`, `columns` and `timeline` change saved settings, so run
   them with a scratch `XDG_CONFIG_HOME`.
 - `PERCH_INSTANCE` names a separate copy, so a test can run beside the
   user's own Perch (one copy runs per user otherwise).

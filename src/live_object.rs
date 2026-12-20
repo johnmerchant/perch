@@ -84,10 +84,12 @@ pub mod qobject {
         #[cxx_name = "groupTitle"]
         fn group_title(&self, group: &QString) -> QString;
 
-        /// Columns for a grid `width` wide with tiles at least `min_width`.
+        /// Columns for a grid `width` wide with tiles at least `min_width`,
+        /// given the choice (`columns`, passed in so that a binding follows
+        /// it: read inside, the grid kept its old layout).
         #[qinvokable]
         #[cxx_name = "columnCount"]
-        fn column_count(&self, width: f64, min_width: f64) -> i32;
+        fn column_count(&self, chosen: i32, width: f64, min_width: f64) -> i32;
 
         /// Where `camera`'s tile goes, in cells: x column, y row, width
         /// columns. A tile being dragged keeps its place (QML moves it).
@@ -458,8 +460,8 @@ impl qobject::LiveWall {
         QString::from(frigate::title_words(&group.to_string()).as_str())
     }
 
-    pub fn column_count(&self, width: f64, min_width: f64) -> i32 {
-        live::column_count(*self.columns(), width, min_width)
+    pub fn column_count(&self, chosen: i32, width: f64, min_width: f64) -> i32 {
+        live::column_count(chosen, width, min_width)
     }
 
     fn cells(&self, order: &[String], columns: i32) -> Vec<live::Cell> {

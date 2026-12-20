@@ -517,6 +517,20 @@ mod tests {
         assert_eq!(column_count(9, 100.0, 300.0), 4);
     }
 
+    #[test]
+    fn choosing_columns_changes_the_layout() {
+        let order: Vec<String> = ["a", "b", "c", "d"].map(String::from).to_vec();
+        let wide = BTreeSet::from(["a".to_owned()]);
+        let rows_for =
+            |chosen: i32| rows(&layout(&order, &wide, column_count(chosen, 2000.0, 300.0)));
+        // Automatic fits six columns: one row. One column: a row each.
+        assert_eq!(rows_for(0), 1);
+        assert_eq!(rows_for(1), 4);
+        // Two: the wide tile takes a row, the others share two.
+        assert_eq!(rows_for(2), 3);
+        assert_eq!(rows_for(4), 2);
+    }
+
     fn cell(col: i32, row: i32, span: i32) -> Cell {
         Cell { col, row, span }
     }
