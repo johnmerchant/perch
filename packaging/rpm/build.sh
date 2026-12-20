@@ -19,6 +19,16 @@ mkdir -p "$top/SOURCES" "$top/SPECS" dist
 # openSUSE mirror when its download servers are down.
 if command -v zypper >/dev/null; then
     zypper_refresh
+    # Tumbleweed's image and its repositories can be a snapshot apart (either
+    # way round), and then the -devel packages conflict with the libraries
+    # installed: move the image to the repositories' snapshot first.
+    if grep -q '^ID="\{0,1\}opensuse-tumbleweed' /etc/os-release; then
+        for wait in 10 30 0; do
+            zypper --non-interactive dist-upgrade --no-recommends --allow-downgrade && break
+            [ "$wait" = 0 ] && exit 1
+            sleep "$wait"
+        done
+    fi
     pkg_install rpm-build tar gzip curl
     # zypper has no builddep for a local spec; install the BuildRequires
     # rpmspec reads out of it.

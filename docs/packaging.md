@@ -79,6 +79,7 @@ Versions as of December 2026.
 | openSUSE Leap 16.0 | 6.9.1 | 6.16 | 1.9.0 | `.rpm` |
 | AlmaLinux, Rocky, RHEL 10 (with EPEL) | 6.10.1 | 6.30 | 1.13.1 | `.rpm` (`.el10`) |
 | Arch Linux | 6.12.1 | 6.33 | 1.16.2 | `.pkg.tar.zst`, AUR `PKGBUILD` |
+| Any distribution with snapd | KDE neon SDK | | | Snap (`core24`, `kde-neon-6`) |
 | Any distribution with Flatpak | 6.11.3 | 6.32 | 1.16.2 | Flatpak (KDE runtime 6.11) |
 
 **Gaps:**
@@ -108,6 +109,9 @@ Versions as of December 2026.
   enabled to install.
 - **Debian testing** moves under the package, so its `.deb` is rebuilt with
   each release and may need a new release when testing changes a library.
+- **The Snap** is built and smoke-tested in CI and attached to releases, but
+  isn't on the Snap Store yet (see Cutting a release), so it doesn't update
+  itself.
 - **No AppImage.** Built from Nix, it has to carry Mesa and LLVM (over
   800 MB); built the usual way, it needs an old distribution with KDE
   Frameworks 6, which doesn't exist. The Flatpak covers the same ground.
@@ -232,6 +236,46 @@ flatpak-builder --user --install --install-deps-from=flathub --force-clean \
 Install a bundle with `flatpak install --user dev.johnmerchant.Perch.flatpak`; it
 fetches the KDE runtime from Flathub.
 
+### Snap: `snap/snapcraft.yaml`
+
+- `core24`, strict confinement, with the `kde-neon-6` extension: Qt, KDE
+  Frameworks, Kirigami Addons, qqc2-desktop-style and Qt Multimedia come from
+  the `kf6-core24` content snap at run time, and from the
+  `kde-qt6-core24-sdk` and `kf6-core24-sdk` snaps at build time. Perch is the
+  only part. Rust comes from rustup, as the archive's is too old.
+- Qt Multimedia's FFmpeg backend in `kf6-core24` needs FFmpeg 7's
+  libraries, which the runtime leaves out: they come from the `ffmpeg-2404`
+  content snap (plug `ffmpeg-2404`, on `LD_LIBRARY_PATH`). Without them Qt
+  quietly falls back to GStreamer, so the CI smoke test checks that FFmpeg's
+  backend is the one loaded.
+- The SDK's Qt binaries find their libraries only through
+  `LD_LIBRARY_PATH`, but cxx-qt runs qmake, moc, rcc, qmlcachegen and
+  qmltyperegistrar with an empty environment. The build gives cxx-qt a qmake
+  wrapper that keeps the variable, and that answers the tool-directory
+  queries (`QT_HOST_LIBEXECS` and the rest) with a directory of wrappers
+  that keep it too.
+- Plugs: `network` (Frigate), `home` (saving clips and exports),
+  `password-manager-service` (the password, in KWallet or any Secret Service
+  store); the extension adds the desktop, Wayland, X11, OpenGL and audio
+  ones. `password-manager-service` isn't connected automatically: run
+  `sudo snap connect perch:password-manager-service` once, or Perch can't
+  keep the password.
+- **Single instance:** strict confinement only allows abstract sockets named
+  under the snap, so in a snap `src/instance.rs` binds
+  `snap.perch.perch-<uid>` instead. A snap and an unconfined Perch don't see
+  each other's socket.
+
+CI builds it with `snapcore/action-build`, installs it on the runner with
+`snap install --dangerous`, and runs the smoke test against `/snap/bin/perch`
+(the type check uses the runtime's own `qml` tool, inside the snap). A snap
+starts in a scope of the user's systemd, so the test uses the runner user's
+session bus (`SMOKE_DBUS=session`) rather than a private one.
+
+To build it locally: `snapcraft pack` (it builds in an LXD or Multipass VM).
+Install the result with `sudo snap install --dangerous perch_*.snap`, and
+`sudo snap install` any of `kf6-core24`, `ffmpeg-2404`, `mesa-2404` and
+`gtk-common-themes` that `snap connections perch` shows unconnected.
+
 ### The smoke test
 
 At the end, each package build script:
@@ -335,6 +379,7 @@ release assets are:
 
 - every `.deb`, `.rpm` and `.pkg.tar.zst`
 - `dev.johnmerchant.Perch.flatpak`
+- `perch_<version>_amd64.snap`
 - the AUR `PKGBUILD` and `SRCINFO`
 - the Flatpak manifest and `cargo-sources.json`
 - `SHA256SUMS`
@@ -342,6 +387,13 @@ release assets are:
 
 Each package also gets a provenance attestation on GitHub; see
 [Signing](#signing).
+
+The Snap goes on the release but not on the Snap Store. Publishing it there
+needs the owner to set up, once: a Snapcraft account that registers the name
+`perch` (`snapcraft register perch`), and that account's credentials
+(`snapcraft export-login`) as a repository secret, for a publishing step
+(`snapcore/action-publish`) after the release job. Until then nothing is
+published.
 
 If a build fails, fix it, delete the tag (`git push --delete origin v0.2.0`),
 and tag again.

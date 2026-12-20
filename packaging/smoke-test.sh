@@ -6,9 +6,9 @@
 #
 #   packaging/smoke-test.sh
 #
-# Needs Qt's `qml` tool (from the Qt Declarative tools package) for the type
-# check, and dbus-run-session if available. Nothing needs a display or a
-# Frigate server.
+# Needs Qt's `qml` tool (from the Qt Declarative tools package, or QML=path)
+# for the type check, and dbus-run-session if available. Nothing needs a
+# display or a Frigate server.
 set -eu
 
 src=$(cd "$(dirname "$0")/.." && pwd)
@@ -22,8 +22,8 @@ status=0
 
 # 1. Types. Each `Alias.Type` the UI uses is compiled inside a Component (so
 #    nothing is shown); an unknown type or a too-old module fails.
-qml=
-for c in qml6 qml-qt6 /usr/lib/qt6/bin/qml /usr/lib64/qt6/bin/qml /usr/libexec/qt6/bin/qml qml; do
+qml=${QML:-}
+[ -n "$qml" ] || for c in qml6 qml-qt6 /usr/lib/qt6/bin/qml /usr/lib64/qt6/bin/qml /usr/libexec/qt6/bin/qml qml; do
     if command -v "$c" >/dev/null 2>&1; then qml=$(command -v "$c"); break; fi
 done
 if [ -n "$qml" ]; then
@@ -68,8 +68,12 @@ fi
 # 2. Start-up: the window, the connect page, the tray and notifications load,
 #    and the screenshot hook saves the window and quits.
 echo "== start-up"
+# SMOKE_DBUS=session uses the session bus already there instead (a snap
+# needs the user's systemd on it, to start in its own scope).
 run=
-command -v dbus-run-session >/dev/null 2>&1 && run=dbus-run-session
+if [ "${SMOKE_DBUS:-}" != session ] && command -v dbus-run-session >/dev/null 2>&1; then
+    run=dbus-run-session
+fi
 set +e
 PERCH_SCREENSHOT="$work/shot.png" PERCH_SCREENSHOT_DELAY=3000 \
     timeout 60 $run "${PERCH:-perch}" > "$work/log" 2>&1

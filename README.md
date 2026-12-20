@@ -76,8 +76,8 @@ on your server, check that `/vod/` answers through your proxy.
 ## Installing
 
 Each [release](https://github.com/johnmerchant/perch/releases) has packages
-for Debian, Ubuntu, Fedora, openSUSE, Enterprise Linux 10 and Arch, and a
-Flatpak bundle. Every
+for Debian, Ubuntu, Fedora, openSUSE, Enterprise Linux 10 and Arch, a
+Flatpak bundle and a Snap. Every
 file is signed with the release key `perch-release-key.asc`, fingerprint
 
     A9E4 314A 5C43 878D 32AF  EBDF C946 D2A0 DA75 CF44
@@ -91,6 +91,11 @@ says how for each (APT, dnf, zypper, pacman, and a Flatpak remote:
 `flatpak install https://www.johnmerchant.dev/perch/flatpak/dev.johnmerchant.Perch.flatpakref`).
 They are rebuilt from the newest releases after each one, signed with the
 same key, by `packaging/repos.sh`.
+
+The Snap isn't on the Snap Store yet. Install it from a release with
+`sudo snap install --dangerous perch_*_amd64.snap`, then let it use the
+desktop's secret store with `sudo snap connect perch:password-manager-service`.
+It doesn't update itself.
 
 ## Building
 

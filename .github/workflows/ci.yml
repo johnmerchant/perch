@@ -154,6 +154,57 @@ jobs:
           path: dist/*.rpm
           if-no-files-found: error
 
+  snap:
+    name: snap
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: build
+        uses: snapcore/action-build@3bdaa03e1ba6bf59a65f84a751d943d549a54e79 # v1.3.0
+      - name: Install the snap
+        env:
+          SNAP_FILE: ${{ steps.build.outputs.snap }}
+        run: |
+          sudo snap install --dangerous "$SNAP_FILE"
+          # A local snap gets no automatic connections: install what its
+          # content plugs name as providers, and connect them.
+          snap connections perch
+          sed -n 's/^ *default-provider: *\([^:]*\).*/\1/p' /snap/perch/current/meta/snap.yaml |
+            sort -u | while read -r provider; do sudo snap install "$provider"; done
+          for plug in $(snap connections perch | awk '$3 == "-" { print $2 }'); do
+            sudo snap connect "$plug" || true
+          done
+          snap connections perch
+      - name: Smoke test (QML modules load, the window draws)
+        run: |
+          sudo apt-get install -y --no-install-recommends dbus-user-session
+          # A snap starts in a scope of the user's systemd, on the session bus:
+          # start the runner user's manager.
+          sudo loginctl enable-linger "$USER"
+          bus=/run/user/$(id -u)/bus
+          for _ in $(seq 30); do [ -S "$bus" ] && break; sleep 1; done
+          # The snap sees its own /tmp: keep the test's files in the home folder.
+          mkdir -p "$HOME/smoke"
+          # The type check runs the KDE runtime's qml tool inside the snap,
+          # with the snap's environment.
+          cat > "$HOME/smoke/qml" <<'EOF'
+          #!/bin/sh
+          exec snap run --shell perch -c 'for q in "$SNAP"/*/usr/bin/qt6/qml; do exec "$q" "$@"; done' qml "$@"
+          EOF
+          chmod +x "$HOME/smoke/qml"
+          set -o pipefail
+          TMPDIR="$HOME/smoke" DBUS_SESSION_BUS_ADDRESS="unix:path=$bus" SMOKE_DBUS=session \
+            QML="$HOME/smoke/qml" PERCH=/snap/bin/perch packaging/smoke-test.sh 2>&1 | tee smoke.log
+          # Live video needs Qt Multimedia's FFmpeg backend.
+          grep -q '^qt.multimedia.ffmpeg' smoke.log
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: snap
+          path: ${{ steps.build.outputs.snap }}
+          if-no-files-found: error
+
   arch:
     name: arch
     runs-on: ubuntu-latest
@@ -204,7 +255,7 @@ jobs:
   release:
     name: GitHub release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [check, pages, nix, cargo-sources, deb, rpm, arch, flatpak]
+    needs: [check, pages, nix, cargo-sources, deb, rpm, arch, flatpak, snap]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -228,7 +279,7 @@ jobs:
       - name: Collect assets
         run: |
           mkdir assets
-          find artifacts -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.pkg.tar.zst' -o -name '*.flatpak' \) \
+          find artifacts -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.pkg.tar.zst' -o -name '*.flatpak' -o -name '*.snap' \) \
             -exec cp {} assets/ \;
           cp artifacts/arch/aur/PKGBUILD assets/PKGBUILD
           cp artifacts/arch/aur/.SRCINFO assets/SRCINFO
@@ -257,6 +308,7 @@ jobs:
             assets/*.rpm
             assets/*.pkg.tar.zst
             assets/*.flatpak
+            assets/*.snap
             assets/SHA256SUMS
       - name: Create the release
         env:
