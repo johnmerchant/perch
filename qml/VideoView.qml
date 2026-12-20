@@ -62,13 +62,17 @@ Rectangle {
         media.source = ""
         media.source = sources.length > _index ? sources[_index] : ""
         media.playbackRate = playbackRate
-        if (media.source.toString() !== "" && autoPlay)
+        // A live stream plays only while it can be seen.
+        if (media.source.toString() !== "" && autoPlay && (visible || !live))
             media.play()
     }
     function seekTo(seconds: real): void { media.position = Math.max(0, seconds * 1000) }
     function seekBy(seconds: real): void { media.position = Math.max(0, Math.min(media.duration, media.position + seconds * 1000)) }
 
     onSourcesChanged: reload()
+    // Hidden, a live stream pauses (stopping it would hold up the window);
+    // shown again, it opens afresh at the live edge.
+    onVisibleChanged: if (live) { if (visible) reload(); else media.pause() }
     Component.onDestruction: media.stop()
 
     MediaPlayer {
