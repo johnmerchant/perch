@@ -37,8 +37,12 @@ std::int32_t run_app()
     QApplication::setApplicationDisplayName(QStringLiteral("Perch"));
     QApplication::setOrganizationName(QStringLiteral("perch"));
     QApplication::setDesktopFileName(QStringLiteral("dev.johnmerchant.Perch"));
-    QApplication::setWindowIcon(QIcon::fromTheme(QStringLiteral("dev.johnmerchant.Perch"),
-                                                 QIcon::fromTheme(QStringLiteral("camera-web"))));
+    // The installed icon, or the copy built into Perch when it runs from a
+    // build tree and the icon theme has none.
+    QApplication::setWindowIcon(QIcon::fromTheme(
+        QStringLiteral("dev.johnmerchant.Perch"),
+        QIcon(QStringLiteral(":/qt/qml/dev/johnmerchant/perch/data/icons/hicolor/scalable/apps/"
+                             "dev.johnmerchant.Perch.svg"))));
     // The window closes to the system tray; Quit is in the tray menu.
     // Perch keeps running in the tray with no window, and on Plasma with no
     // tray icon of its own either (the applet asks it instead): it quits
