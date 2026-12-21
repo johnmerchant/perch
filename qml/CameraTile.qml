@@ -178,21 +178,23 @@ Controls.ItemDelegate {
                     Controls.ToolTip.visible: snapshotHover.hovered
                     HoverHandler { id: snapshotHover }
                 }
-                // Motion: amber, so that red means live and nothing else.
+                // Motion: a mark in the corner, as in Frigate, but an amber
+                // diamond, since the red dot means live; and steady, since a
+                // pulse would redraw the window all the time.
                 Rectangle {
-                    visible: !!tile.state_.motion
-                    implicitWidth: motionLabel.implicitWidth + Kirigami.Units.smallSpacing * 2
-                    implicitHeight: motionLabel.implicitHeight + Kirigami.Units.smallSpacing
-                    radius: implicitHeight / 2
-                    color: Qt.rgba(0, 0, 0, 0.45)
-                    Controls.Label {
-                        id: motionLabel
-                        anchors.centerIn: parent
-                        text: qsTr("Motion")
-                        color: Kirigami.Theme.neutralTextColor
-                        font.bold: true
-                        font.pointSize: Kirigami.Theme.smallFont.pointSize
-                    }
+                    visible: tile.enabled_ && !!tile.state_.motion
+                    implicitWidth: Kirigami.Units.smallSpacing * 3; implicitHeight: implicitWidth
+                    radius: 2
+                    rotation: 45
+                    scale: 0.9
+                    antialiasing: true
+                    color: Kirigami.Theme.neutralTextColor
+                    border.color: "white"
+                    border.width: 1
+                    Accessible.name: qsTr("Motion")
+                    Controls.ToolTip.text: qsTr("Motion")
+                    Controls.ToolTip.visible: motionHover.hovered
+                    HoverHandler { id: motionHover }
                 }
             }
         }
