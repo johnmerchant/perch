@@ -6,7 +6,7 @@ qml/AskPage.qml arrow 4
 qml/AskPage.qml var 6
 qml/CameraPage.qml function 1
 qml/CameraPage.qml var 2
-qml/CameraTile.qml arrow 2
+qml/CameraTile.qml arrow 1
 qml/CameraTile.qml var 2
 qml/ConnectPage.qml function 2
 qml/EventPage.qml function 3

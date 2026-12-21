@@ -16,12 +16,13 @@ Controls.ItemDelegate {
 
     readonly property var state_: App.client.cameraState[camera] || ({})
     readonly property bool enabled_: !state_.config || state_.config.enabled !== false
-    readonly property var objects: (state_.objects || []).filter(o => !o.stationary)
+    readonly property var objects: state_.objects || []
     /// 0 not known, 1 online, 2 offline, 3 off: see LiveWall.status.
     readonly property int status: App.live.status(camera, App.live.revision)
     readonly property string activity: App.live.activity(camera, App.live.revision)
-    /// The live video is playing (not connecting or failed).
-    readonly property bool playingVideo: (videoLoader.item as VideoView)?.playing ?? false
+    /// The name and latest activity show when asked for, or when the camera
+    /// has no picture to know it by.
+    readonly property bool detailed: hovered || visualFocus || status > 1 || !enabled_
 
     /// The window can be seen: not minimized, nor closed to the tray.
     /// Wayland does not say "minimized", only that the window is no longer
@@ -56,6 +57,7 @@ Controls.ItemDelegate {
 
     padding: 0
     hoverEnabled: true
+    Accessible.name: App.client.cameraName(camera)
     onClicked: openRequested()
 
     background: Rectangle {
@@ -95,7 +97,7 @@ Controls.ItemDelegate {
             Kirigami.Theme.inherit: false
         }
 
-        // Name and activity along the top.
+        // What it sees and motion, as in Frigate; the name when hovered.
         Rectangle {
             anchors { left: parent.left; right: parent.right; top: parent.top }
             height: header.implicitHeight + Kirigami.Units.smallSpacing * 2
@@ -110,11 +112,38 @@ Controls.ItemDelegate {
                 id: header
                 anchors { fill: parent; margins: Kirigami.Units.smallSpacing; leftMargin: Kirigami.Units.largeSpacing }
                 Rectangle {
-                    visible: tile.status !== 0
+                    visible: objectIcons.count > 0
+                    implicitWidth: objectRow.implicitWidth + Kirigami.Units.smallSpacing * 3
+                    implicitHeight: objectRow.implicitHeight + Kirigami.Units.smallSpacing
+                    radius: height / 2
+                    color: Qt.rgba(0, 0, 0, 0.45)
+                    Row {
+                        id: objectRow
+                        anchors.centerIn: parent
+                        spacing: Kirigami.Units.smallSpacing
+                        Repeater {
+                            id: objectIcons
+                            model: Array.from(new Set(tile.objects.map(o => o.label)))
+                            Kirigami.Icon {
+                                required property string modelData
+                                source: App.client.labelIcon(modelData)
+                                color: "white"
+                                isMask: true
+                                width: Kirigami.Units.iconSizes.small; height: width
+                                Accessible.name: App.client.labelName(modelData)
+                                Controls.ToolTip.text: App.client.labelName(modelData)
+                                Controls.ToolTip.visible: objectHover.hovered
+                                HoverHandler { id: objectHover }
+                            }
+                        }
+                    }
+                }
+                // Only when something is wrong: online is the usual state.
+                Rectangle {
+                    visible: tile.status > 1
                     implicitWidth: Kirigami.Units.smallSpacing * 2; implicitHeight: implicitWidth; radius: width / 2
-                    color: tile.status === 1 ? Kirigami.Theme.positiveTextColor
-                        : tile.status === 2 ? Kirigami.Theme.negativeTextColor : Kirigami.Theme.disabledTextColor
-                    Controls.ToolTip.text: tile.status === 1 ? qsTr("Online") : tile.status === 2 ? qsTr("Offline: Frigate gets no video") : qsTr("Off")
+                    color: tile.status === 2 ? Kirigami.Theme.negativeTextColor : Kirigami.Theme.disabledTextColor
+                    Controls.ToolTip.text: tile.status === 2 ? qsTr("Offline: Frigate gets no video") : qsTr("Off")
                     Controls.ToolTip.visible: statusHover.hovered
                     HoverHandler { id: statusHover }
                 }
@@ -124,31 +153,9 @@ Controls.ItemDelegate {
                     font.bold: true
                     elide: Text.ElideRight
                     color: "white"
+                    opacity: tile.detailed ? 1 : 0
                 }
-                Repeater {
-                    model: Array.from(new Set(tile.objects.map(o => o.label)))
-                    Kirigami.Chip {
-                        required property string modelData
-                        text: App.client.labelName(modelData)
-                        icon.name: App.client.labelIcon(modelData)
-                        closable: false
-                        checkable: false
-                    }
-                }
-                // What the picture is: a red dot for live video, or a
-                // badge saying how often the snapshot refreshes.
-                Rectangle {
-                    id: liveDot
-                    visible: tile.enabled_ && tile.video && tile.playingVideo
-                    implicitWidth: Kirigami.Units.smallSpacing * 3; implicitHeight: implicitWidth; radius: width / 2
-                    color: Kirigami.Theme.negativeTextColor
-                    border.color: "white"
-                    border.width: 1
-                    Accessible.name: qsTr("Live video")
-                    Controls.ToolTip.text: qsTr("Live video")
-                    Controls.ToolTip.visible: liveHover.hovered
-                    HoverHandler { id: liveHover }
-                }
+                // Not live: how often the snapshot refreshes.
                 Rectangle {
                     id: snapshotBadge
                     visible: tile.enabled_ && !tile.video
@@ -178,19 +185,12 @@ Controls.ItemDelegate {
                     Controls.ToolTip.visible: snapshotHover.hovered
                     HoverHandler { id: snapshotHover }
                 }
-                // Motion: a mark in the corner, as in Frigate, but an amber
-                // diamond, since the red dot means live; and steady, since a
-                // pulse would redraw the window all the time.
+                // Motion: a red dot, as in Frigate, but steady, since a pulse
+                // would redraw the window all the time.
                 Rectangle {
                     visible: tile.enabled_ && !!tile.state_.motion
-                    implicitWidth: Kirigami.Units.smallSpacing * 3; implicitHeight: implicitWidth
-                    radius: 2
-                    rotation: 45
-                    scale: 0.9
-                    antialiasing: true
-                    color: Kirigami.Theme.neutralTextColor
-                    border.color: "white"
-                    border.width: 1
+                    implicitWidth: Kirigami.Units.smallSpacing * 2; implicitHeight: implicitWidth; radius: width / 2
+                    color: Kirigami.Theme.negativeTextColor
                     Accessible.name: qsTr("Motion")
                     Controls.ToolTip.text: qsTr("Motion")
                     Controls.ToolTip.visible: motionHover.hovered
@@ -203,7 +203,7 @@ Controls.ItemDelegate {
         Rectangle {
             anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
             height: activityLabel.implicitHeight + Kirigami.Units.smallSpacing * 2
-            visible: tile.activity !== ""
+            visible: tile.detailed && tile.activity !== ""
             gradient: Gradient {
                 GradientStop { position: 0; color: "transparent" }
                 GradientStop { position: 1; color: Qt.rgba(0, 0, 0, 0.65) }
