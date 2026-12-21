@@ -12,7 +12,7 @@ qml/ConnectPage.qml function 2
 qml/EventPage.qml function 3
 qml/EventPage.qml var 2
 qml/ExplorePage.qml function 2
-qml/ExplorePage.qml var 2
+qml/ExplorePage.qml var 1
 qml/FullscreenVideo.qml var 1
 qml/HistoryPage.qml function 9
 qml/HistoryPage.qml arrow 3
@@ -27,8 +27,8 @@ qml/PlaybackPage.qml var 2
 qml/PtzPad.qml function 1
 qml/ReviewCard.qml var 2
 qml/ReviewPage.qml function 5
-qml/ReviewPage.qml arrow 3
-qml/ReviewPage.qml var 4
+qml/ReviewPage.qml arrow 1
+qml/ReviewPage.qml var 3
 qml/SettingsPage.qml arrow 1
 qml/ShareDialog.qml function 1
 qml/ShareDialog.qml arrow 1

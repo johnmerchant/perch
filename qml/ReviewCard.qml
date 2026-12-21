@@ -4,11 +4,11 @@ import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 import dev.johnmerchant.perch
 
-// A review segment (alert or detection): thumbnail, what and where.
+// A review segment (alert or detection) in the camera page's sidebar:
+// thumbnail, what and where.
 Controls.ItemDelegate {
     id: card
     required property var item
-    property bool compact: false
 
     readonly property bool alert: item.severity === "alert"
     readonly property bool reviewed: !!item.has_been_reviewed
@@ -25,7 +25,7 @@ Controls.ItemDelegate {
         spacing: Kirigami.Units.largeSpacing
 
         Rectangle {
-            Layout.preferredWidth: card.compact ? Kirigami.Units.gridUnit * 5 : Kirigami.Units.gridUnit * 9
+            Layout.preferredWidth: Kirigami.Units.gridUnit * 5
             Layout.preferredHeight: Layout.preferredWidth * 9 / 16
             radius: Kirigami.Units.cornerRadius
             color: "black"
@@ -70,16 +70,6 @@ Controls.ItemDelegate {
             }
             Controls.Label {
                 Layout.fillWidth: true
-                visible: !card.compact && !!(card.summary && card.summary.shortSummary)
-                text: card.summary ? (card.summary.shortSummary || "") : ""
-                wrapMode: Text.Wrap
-                maximumLineCount: 2
-                elide: Text.ElideRight
-                opacity: 0.8
-                font: Kirigami.Theme.smallFont
-            }
-            Controls.Label {
-                Layout.fillWidth: true
                 text: App.client.cameraName(card.item.camera)
                     + ((card.item.data && card.item.data.zones && card.item.data.zones.length)
                        ? " · " + App.client.labelNamesText(card.item.data.zones) : "")
@@ -93,14 +83,6 @@ Controls.ItemDelegate {
                 opacity: 0.7
                 font: Kirigami.Theme.smallFont
             }
-        }
-
-        Kirigami.Icon {
-            visible: !card.compact
-            source: card.alert ? "dialog-warning" : "view-visible"
-            Layout.preferredWidth: Kirigami.Units.iconSizes.small
-            Layout.preferredHeight: Layout.preferredWidth
-            opacity: card.reviewed ? 0.4 : 1
         }
     }
 }

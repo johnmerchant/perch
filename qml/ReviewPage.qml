@@ -6,7 +6,7 @@ import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 import dev.johnmerchant.perch
 
-// Alerts and detections to review, newest first, grouped by day.
+// Alerts and detections to review, newest first.
 Kirigami.ScrollablePage {
     id: page
     title: qsTr("Review")
@@ -17,7 +17,8 @@ Kirigami.ScrollablePage {
     property string zone: ""
     /// One day's local midnight (Unix seconds), or 0 for any.
     property real day: 0
-    readonly property var zones: App.client.zonesFor(camera)
+    readonly property list<string> zones: Array.from(App.client.zonesFor(camera))
+    readonly property alias filterButton: filterButton
     property bool showReviewed: false
     readonly property bool loading: reviewList.loading
     property bool exhausted: false
@@ -88,6 +89,8 @@ Kirigami.ScrollablePage {
         Kirigami.Action {
             icon.name: "view-refresh"
             text: qsTr("Refresh")
+            // New items arrive by themselves.
+            displayHint: Kirigami.DisplayHint.AlwaysHide
             onTriggered: page.reload()
         },
         Kirigami.Action {
@@ -148,8 +151,10 @@ Kirigami.ScrollablePage {
     }
 
     header: Controls.ToolBar {
-        RowLayout {
+        // The filters go below the tabs where there isn't room beside them.
+        GridLayout {
             anchors.fill: parent
+            columns: page.width < Kirigami.Units.gridUnit * 38 ? 1 : 2
             Controls.TabBar {
                 Controls.TabButton {
                     text: App.unreviewedAlerts > 0 ? qsTr("Alerts (%1)").arg(App.unreviewedAlerts) : qsTr("Alerts")
@@ -164,53 +169,91 @@ Kirigami.ScrollablePage {
                     width: implicitWidth
                 }
             }
-            Item { Layout.fillWidth: true }
-            Controls.ComboBox {
-                model: [qsTr("All cameras")].concat(App.client.cameraNames(App.cameras))
-                currentIndex: page.camera === "" ? 0 : App.cameras.indexOf(page.camera) + 1
-                onActivated: index => page.camera = index === 0 ? "" : App.cameras[index - 1]
-            }
-            Controls.ComboBox {
-                model: [qsTr("All objects")].concat(App.client.labelNames(App.labels))
-                currentIndex: page.label === "" ? 0 : App.labels.indexOf(page.label) + 1
-                onActivated: index => page.label = index === 0 ? "" : App.labels[index - 1]
-            }
-            Controls.ComboBox {
-                visible: page.zones.length > 0
-                model: [qsTr("All zones")].concat(App.client.labelNames(page.zones))
-                currentIndex: page.zone === "" ? 0 : page.zones.indexOf(page.zone) + 1
-                onActivated: index => page.zone = index === 0 ? "" : page.zones[index - 1]
-            }
-            DayButton {
-                day: page.day
-                onDayChanged: page.day = day
-            }
-            Controls.Switch {
-                text: qsTr("Show reviewed")
-                checked: page.showReviewed
-                onToggled: page.showReviewed = checked
+            RowLayout {
+                Item { Layout.fillWidth: true }
+                Controls.ComboBox {
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: Kirigami.Units.gridUnit * 4
+                    Layout.maximumWidth: implicitWidth
+                    model: [qsTr("All cameras")].concat(App.client.cameraNames(App.cameras))
+                    currentIndex: page.camera === "" ? 0 : App.cameras.indexOf(page.camera) + 1
+                    onActivated: index => page.camera = index === 0 ? "" : App.cameras[index - 1]
+                }
+                DayButton {
+                    day: page.day
+                    onDayChanged: page.day = day
+                }
+                FilterButton {
+                    id: filterButton
+                    count: (page.label !== "" ? 1 : 0) + (page.zone !== "" ? 1 : 0)
+                    onCleared: { page.label = ""; page.zone = "" }
+                    filters: ColumnLayout {
+                        Controls.Label { text: qsTr("Object") }
+                        Controls.ComboBox {
+                            id: labelBox
+                            Layout.fillWidth: true
+                            model: [qsTr("All objects")].concat(App.client.labelNames(App.labels))
+                            currentIndex: page.label === "" ? 0 : App.labels.indexOf(page.label) + 1
+                            onActivated: page.label = labelBox.currentIndex === 0 ? "" : App.labels[labelBox.currentIndex - 1]
+                        }
+                        Controls.Label { text: qsTr("Zone"); visible: zoneBox.visible }
+                        Controls.ComboBox {
+                            id: zoneBox
+                            Layout.fillWidth: true
+                            visible: page.zones.length > 0
+                            model: [qsTr("All zones")].concat(App.client.labelNames(page.zones))
+                            currentIndex: page.zone === "" ? 0 : page.zones.indexOf(page.zone) + 1
+                            onActivated: page.zone = zoneBox.currentIndex === 0 ? "" : page.zones[zoneBox.currentIndex - 1]
+                        }
+                    }
+                }
+                Controls.Switch {
+                    text: qsTr("Show reviewed")
+                    checked: page.showReviewed
+                    onToggled: page.showReviewed = checked
+                }
             }
         }
     }
 
-    ListView {
-        id: list
+    GridView {
+        id: grid
+        readonly property int columns: Math.max(1, Math.floor(width / (Kirigami.Units.gridUnit * 14)))
+        cellWidth: Math.floor(width / columns)
+        cellHeight: Math.round(cellWidth * 9 / 16)
         model: items
-        section.property: "day"
-        section.delegate: Kirigami.ListSectionHeader {
-            required property string section
-            width: ListView.view.width
-            text: App.day(Number(section))
-        }
-        delegate: ReviewCard {
-            required property var model
-            width: ListView.view.width
-            item: model.item
-            onClicked: App.window.openReview(model.item)
-        }
+        reuseItems: true
+        focus: true
+        activeFocusOnTab: true
         onAtYEndChanged: if (atYEnd) page.load()
+
+        delegate: PictureTile {
+            required property var item
+            required property int index
+            required property string thumb
+            required property real start
+            required property real length
+            required property real threat
+            required reviewed
+            required icons
+            required about
+            width: grid.cellWidth
+            height: grid.cellHeight
+            focus: GridView.isCurrentItem
+            picture: App.client.image(thumb)
+            note: App.ago(start)
+            detail: App.dateTime(start)
+            mark: threat > 1 ? "security-low" : threat > 0 ? "security-medium" : ""
+            markColor: threat > 1 ? Kirigami.Theme.negativeTextColor : Kirigami.Theme.neutralTextColor
+            Controls.ToolTip.text: about + " · " + App.duration(length)
+                + (threat > 1 ? "\n" + qsTr("Frigate's AI rates this a threat")
+                 : threat > 0 ? "\n" + qsTr("Frigate's AI rates this suspicious") : "")
+            Accessible.name: Controls.ToolTip.text + "\n" + detail + (reviewed ? "\n" + qsTr("Reviewed") : "")
+            onClicked: { grid.currentIndex = index; App.window.openReview(item) }
+        }
+
         footer: Controls.BusyIndicator {
-            width: ListView.view.width
+            width: GridView.view.width
             running: page.loading
             visible: running
         }
@@ -218,7 +261,7 @@ Kirigami.ScrollablePage {
         Kirigami.PlaceholderMessage {
             anchors.centerIn: parent
             width: parent.width - Kirigami.Units.gridUnit * 4
-            visible: list.count === 0 && !page.loading
+            visible: grid.count === 0 && !page.loading
             icon.name: "checkmark"
             text: page.showReviewed ? qsTr("Nothing here") : qsTr("All caught up")
             explanation: page.showReviewed ? "" : qsTr("There is nothing left to review.")

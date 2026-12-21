@@ -148,7 +148,8 @@ Kirigami.ApplicationWindow {
     // camera ("motionsearch:run" searches at once) and "exports:<case id>"
     // (or "exports:unfiled") one case. "similar" finds objects like the
     // latest one; "people:first" opens the first person, and
-    // "people:unknown" the unrecognised faces.
+    // "people:unknown" the unrecognised faces. "filter:<review or explore>"
+    // opens that page's filters, and "label:<label>" Explore's list of one.
     function _testPage(): void {
         const page = Array.from(App.client.testPage())
         if (page.length === 0) return
@@ -173,6 +174,8 @@ Kirigami.ApplicationWindow {
         else if (kind === "datepicker") { go("history"); (pageStack.currentItem as HistoryPage).pickDate() }
         else if (kind === "system") go("system", { tab: arg || "overview" })
         else if (kind === "review") go("review", { severity: arg || "alert" })
+        else if (kind === "filter") { go(arg || "review"); arg === "explore" ? (pageStack.currentItem as ExplorePage).filterButton.click() : (pageStack.currentItem as ReviewPage).filterButton.click() }
+        else if (kind === "label") go("explore", { label: arg })
         else if (kind === "export") { go("live"); exportRange(App.cameras[0], Date.now() / 1000 - 600, Date.now() / 1000 - 300) }
         else if (kind === "fullscreen") fullscreen(App.client.cameraLiveUrls(App.cameras[0], App.settings.liveStream, true), true, 0, 0)
         else if (kind === "livevideo") { App.settings.gridVideo = true; go("live") }

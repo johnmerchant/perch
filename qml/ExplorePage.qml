@@ -7,10 +7,16 @@ import org.kde.kirigami as Kirigami
 import dev.johnmerchant.perch
 
 // Tracked objects: everything Frigate followed, filterable and searchable.
-// What to ask Frigate for is worked out by `query` (ExploreQuery, in Rust).
-Kirigami.ScrollablePage {
+// With no filter it is an overview, a row for each label. What to ask Frigate
+// for is worked out by `query` (ExploreQuery, in Rust).
+Kirigami.Page {
     id: page
-    title: query.similarTo !== "" ? qsTr("Similar Objects") : qsTr("Explore")
+    title: query.similarTo !== "" ? qsTr("Similar Objects")
+        : label !== "" ? qsTr("Explore · %1").arg(App.client.labelName(label)) : qsTr("Explore")
+    padding: 0
+    Kirigami.Theme.colorSet: Kirigami.Theme.View
+    Kirigami.Theme.inherit: false
+    background: Rectangle { color: Kirigami.Theme.backgroundColor }
 
     property alias camera: query.camera
     property alias label: query.label
@@ -29,14 +35,19 @@ Kirigami.ScrollablePage {
     readonly property list<string> plateNames: plates.ok ? Array.from(plates.result) : []
     readonly property bool loading: eventList.loading
     property bool exhausted: false
+    /// Showing the overview, not a list.
+    property bool overview: true
+    readonly property alias filterButton: filterButton
 
     // In the order ExploreQuery's ranges are.
     readonly property list<string> ranges: [
         qsTr("Last hour"), qsTr("Last 24 hours"), qsTr("Last 7 days"), qsTr("Last 30 days"), qsTr("All time")
     ]
 
-    ExploreQuery { id: query; range: 1 }
+    ExploreQuery { id: query; range: 4 }
     ListModel { id: events }
+    // The overview: {label, name, count, events}, from labelRows.
+    ListModel { id: labelRows }
 
     // Filters given when the page is made change before it is ready.
     property bool ready: false
@@ -44,17 +55,17 @@ Kirigami.ScrollablePage {
         if (!ready)
             return
         events.clear()
+        labelRows.clear()
+        overview = query.isOverview()
         exhausted = false
         eventList.sendTo("GET", query.firstPage(), undefined)
-    }
-    function load(): void {
-        if (!loading && !exhausted && query.nextPage(events.count) !== "")
-            eventList.sendTo("GET", query.nextPage(events.count), undefined)
     }
     FrigateRequest {
         id: eventList
         onFinished: {
-            if (eventList.ok)
+            if (eventList.ok && page.overview)
+                labelRows.append(Array.from(App.client.labelRows(eventList.result)))
+            else if (eventList.ok)
                 events.append(Array.from(App.client.wrapEach(eventList.result, "event")))
             page.exhausted = query.isLast(eventList.ok, eventList.ok ? eventList.result.length : 0)
         }
@@ -142,86 +153,26 @@ Kirigami.ScrollablePage {
                     onTextChanged: if (text === "") page.search = ""
                 }
                 Item { Layout.fillWidth: true; visible: !App.semanticSearch }
-                Controls.ToolButton {
-                    icon.name: page.favorites ? "starred-symbolic" : "non-starred-symbolic"
-                    text: qsTr("Kept Forever")
-                    checkable: true
-                    checked: page.favorites
-                    onToggled: page.favorites = checked
-                    Controls.ToolTip.text: qsTr("Only tracked objects kept forever")
-                    Controls.ToolTip.visible: hovered
-                    Controls.ToolTip.delay: Kirigami.Units.toolTipDelay
-                }
-                Kirigami.Icon {
-                    source: "zoom-out"
-                    implicitWidth: Kirigami.Units.iconSizes.small
-                    implicitHeight: implicitWidth
-                }
-                Controls.Slider {
-                    id: sizeSlider
-                    from: 6; to: 20; stepSize: 1
-                    value: App.settings.exploreTileSize
-                    onMoved: App.settings.exploreTileSize = value
-                    Layout.preferredWidth: Kirigami.Units.gridUnit * 6
-                    Controls.ToolTip.text: qsTr("Thumbnail size")
-                    Controls.ToolTip.visible: hovered || pressed
-                    Controls.ToolTip.delay: Kirigami.Units.toolTipDelay
-                }
-                Kirigami.Icon {
-                    source: "zoom-in"
-                    implicitWidth: Kirigami.Units.iconSizes.small
-                    implicitHeight: implicitWidth
-                }
-            }
-            Flow {
-                Layout.fillWidth: true
-                spacing: Kirigami.Units.smallSpacing
                 Controls.ComboBox {
                     id: cameraBox
+                    Layout.maximumWidth: Kirigami.Units.gridUnit * 10
                     model: [qsTr("All cameras")].concat(App.client.cameraNames(App.cameras))
                     currentIndex: page.camera === "" ? 0 : App.cameras.indexOf(page.camera) + 1
                     onActivated: page.camera = cameraBox.currentIndex === 0 ? "" : App.cameras[cameraBox.currentIndex - 1]
                 }
-                Controls.ComboBox {
-                    id: labelBox
-                    model: [qsTr("All objects")].concat(App.client.labelNames(App.labels))
-                    currentIndex: page.label === "" ? 0 : App.labels.indexOf(page.label) + 1
-                    onActivated: page.label = labelBox.currentIndex === 0 ? "" : App.labels[labelBox.currentIndex - 1]
-                }
-                Controls.ComboBox {
-                    id: zoneBox
-                    visible: page.zones.length > 0
-                    model: [qsTr("All zones")].concat(App.client.labelNames(page.zones))
-                    currentIndex: page.zone === "" ? 0 : page.zones.indexOf(page.zone) + 1
-                    onActivated: page.zone = zoneBox.currentIndex === 0 ? "" : page.zones[zoneBox.currentIndex - 1]
-                }
-                Controls.ComboBox {
-                    id: subLabelBox
-                    visible: page.subLabelNames.length > 0
-                    model: [qsTr("All names")].concat(page.subLabelNames)
-                    currentIndex: page.subLabel === "" ? 0 : page.subLabelNames.indexOf(page.subLabel) + 1
-                    onActivated: page.subLabel = subLabelBox.currentIndex === 0 ? "" : page.subLabelNames[subLabelBox.currentIndex - 1]
-                    Controls.ToolTip.text: qsTr("Sub-label: a recognised person, or another name Frigate gave")
-                    Controls.ToolTip.visible: hovered
-                    Controls.ToolTip.delay: Kirigami.Units.toolTipDelay
-                }
-                Controls.ComboBox {
-                    id: plateBox
-                    visible: App.client.plateRecognition && page.plateNames.length > 0
-                    model: [qsTr("All plates")].concat(page.plateNames)
-                    currentIndex: page.plate === "" ? 0 : page.plateNames.indexOf(page.plate) + 1
-                    onActivated: page.plate = plateBox.currentIndex === 0 ? "" : page.plateNames[plateBox.currentIndex - 1]
-                }
-                Controls.ComboBox {
-                    id: rangeBox
-                    visible: page.day === 0
-                    model: page.ranges
-                    currentIndex: page.range
-                    onActivated: page.range = rangeBox.currentIndex
-                }
                 DayButton {
                     day: page.day
                     onDayChanged: page.day = day
+                }
+                FilterButton {
+                    id: filterButton
+                    count: (page.label !== "" ? 1 : 0) + (page.zone !== "" ? 1 : 0) + (page.subLabel !== "" ? 1 : 0)
+                        + (page.plate !== "" ? 1 : 0) + (page.day === 0 && page.range !== 4 ? 1 : 0) + (page.favorites ? 1 : 0)
+                    onCleared: {
+                        page.label = ""; page.zone = ""; page.subLabel = ""; page.plate = ""
+                        page.range = 4; page.favorites = false
+                    }
+                    filters: exploreFilters
                 }
             }
             Kirigami.InlineMessage {
@@ -238,138 +189,232 @@ Kirigami.ScrollablePage {
         }
     }
 
-    GridView {
-        id: grid
-        readonly property int columns: Math.max(1, Math.floor(width / (Kirigami.Units.gridUnit * sizeSlider.value)))
-        cellWidth: Math.floor(width / columns)
-        cellHeight: cellWidth + Kirigami.Units.gridUnit * 2
-        model: events
-        onAtYEndChanged: if (atYEnd) page.load()
-
-        delegate: Controls.ItemDelegate {
-            id: tile
-            required property var model
-            required property int index
-            readonly property var ev: model.event
-            readonly property string plate: App.client.plate(ev)
-            readonly property string name: App.client.subLabel(ev)
-            readonly property real score: App.client.eventScore(ev)
-            readonly property real length: App.client.eventDuration(ev)
-            width: grid.cellWidth
-            height: grid.cellHeight
-            padding: Kirigami.Units.smallSpacing
-            onClicked: App.window.openEvent(ev)
-            onPressAndHold: {
-                page.menuId = tile.ev.id
-                page.menuCamera = tile.ev.camera
-                page.menuTime = tile.ev.start_time
-                page.menuKept = !!tile.ev.retain_indefinitely
-                page.menuIndex = tile.index
-                tileMenu.popup()
+    Component {
+        id: exploreFilters
+        ColumnLayout {
+            Controls.Label { text: qsTr("Object") }
+            Controls.ComboBox {
+                id: labelBox
+                Layout.fillWidth: true
+                model: [qsTr("All objects")].concat(App.client.labelNames(App.labels))
+                currentIndex: page.label === "" ? 0 : App.labels.indexOf(page.label) + 1
+                onActivated: page.label = labelBox.currentIndex === 0 ? "" : App.labels[labelBox.currentIndex - 1]
             }
-            Controls.ToolTip.text: App.client.labelName(ev.label) + (name ? " · " + name : "") + (plate ? " · " + plate : "")
-                + " · " + App.client.cameraName(ev.camera) + "\n" + App.dateTime(ev.start_time)
-            Controls.ToolTip.visible: hovered
-            Controls.ToolTip.delay: Kirigami.Units.toolTipDelay
-
-            TapHandler {
-                id: menuArea
-                acceptedButtons: Qt.RightButton
-                onTapped: {
-                    page.menuId = tile.ev.id
-                    page.menuCamera = tile.ev.camera
-                    page.menuTime = tile.ev.start_time
-                    page.menuKept = !!tile.ev.retain_indefinitely
-                    page.menuIndex = tile.index
-                    tileMenu.popup()
-                }
+            Controls.Label { text: qsTr("Zone"); visible: zoneBox.visible }
+            Controls.ComboBox {
+                id: zoneBox
+                Layout.fillWidth: true
+                visible: page.zones.length > 0
+                model: [qsTr("All zones")].concat(App.client.labelNames(page.zones))
+                currentIndex: page.zone === "" ? 0 : page.zones.indexOf(page.zone) + 1
+                onActivated: page.zone = zoneBox.currentIndex === 0 ? "" : page.zones[zoneBox.currentIndex - 1]
             }
+            Controls.Label { text: qsTr("Sub-label"); visible: subLabelBox.visible }
+            Controls.ComboBox {
+                id: subLabelBox
+                Layout.fillWidth: true
+                visible: page.subLabelNames.length > 0
+                model: [qsTr("All names")].concat(page.subLabelNames)
+                currentIndex: page.subLabel === "" ? 0 : page.subLabelNames.indexOf(page.subLabel) + 1
+                onActivated: page.subLabel = subLabelBox.currentIndex === 0 ? "" : page.subLabelNames[subLabelBox.currentIndex - 1]
+                Controls.ToolTip.text: qsTr("Sub-label: a recognised person, or another name Frigate gave")
+                Controls.ToolTip.visible: hovered
+                Controls.ToolTip.delay: Kirigami.Units.toolTipDelay
+            }
+            Controls.Label { text: qsTr("License plate"); visible: plateBox.visible }
+            Controls.ComboBox {
+                id: plateBox
+                Layout.fillWidth: true
+                visible: App.client.plateRecognition && page.plateNames.length > 0
+                model: [qsTr("All plates")].concat(page.plateNames)
+                currentIndex: page.plate === "" ? 0 : page.plateNames.indexOf(page.plate) + 1
+                onActivated: page.plate = plateBox.currentIndex === 0 ? "" : page.plateNames[plateBox.currentIndex - 1]
+            }
+            Controls.Label { text: qsTr("Time"); visible: rangeBox.visible }
+            Controls.ComboBox {
+                id: rangeBox
+                Layout.fillWidth: true
+                visible: page.day === 0
+                model: page.ranges
+                currentIndex: page.range
+                onActivated: page.range = rangeBox.currentIndex
+            }
+            Controls.CheckBox {
+                id: keptBox
+                text: qsTr("Kept forever")
+                checked: page.favorites
+                onToggled: page.favorites = keptBox.checked
+            }
+            Kirigami.Separator { Layout.fillWidth: true; visible: !page.overview }
+            Controls.Label { text: qsTr("Thumbnail size"); visible: !page.overview }
+            Controls.Slider {
+                id: sizeSlider
+                Layout.fillWidth: true
+                visible: !page.overview
+                Accessible.name: qsTr("Thumbnail size")
+                from: 6; to: 20; stepSize: 1
+                value: App.settings.exploreTileSize
+                onMoved: App.settings.exploreTileSize = sizeSlider.value
+            }
+        }
+    }
 
-            contentItem: ColumnLayout {
-                spacing: Kirigami.Units.smallSpacing
-                Rectangle {
-                    Layout.fillWidth: true
-                    Layout.fillHeight: true
-                    radius: Kirigami.Units.cornerRadius
-                    color: "black"
-                    clip: true
-                    Image {
-                        anchors.fill: parent
-                        fillMode: Image.PreserveAspectCrop
-                        asynchronous: true
-                        source: App.client.image("/api/events/" + tile.ev.id + "/thumbnail.webp")
-                    }
-                    Kirigami.Icon {
-                        visible: !!tile.ev.retain_indefinitely
-                        source: "starred-symbolic"
-                        anchors { right: parent.right; top: parent.top; margins: Kirigami.Units.smallSpacing }
-                        width: Kirigami.Units.iconSizes.small; height: width
-                        color: "gold"
-                    }
-                    // The plate, as on a plate.
-                    Rectangle {
-                        visible: tile.plate !== ""
-                        anchors { left: parent.left; top: parent.top; margins: Kirigami.Units.smallSpacing }
-                        width: plateText.implicitWidth + Kirigami.Units.smallSpacing * 2
-                        height: plateText.implicitHeight + 2
-                        radius: 2
-                        color: "white"
-                        border.color: "black"
+    /// Open the menu for a tracked object; `index` is its place in the list.
+    function openMenu(id: string, camera: string, time: real, kept: bool, index: int): void {
+        menuId = id
+        menuCamera = camera
+        menuTime = time
+        menuKept = kept
+        menuIndex = index
+        tileMenu.popup()
+    }
+
+    // One or the other: the pictures of the one not shown are let go.
+    Loader {
+        anchors.fill: parent
+        focus: true
+        sourceComponent: page.overview ? overviewComponent : gridComponent
+    }
+    Controls.BusyIndicator {
+        anchors.centerIn: parent
+        visible: page.loading && events.count === 0
+        running: visible
+    }
+    Kirigami.PlaceholderMessage {
+        anchors.centerIn: parent
+        width: parent.width - Kirigami.Units.gridUnit * 4
+        visible: events.count === 0 && labelRows.count === 0 && !page.loading
+        icon.name: "search"
+        text: page.similarTo !== "" ? qsTr("Nothing similar found") : qsTr("No tracked objects")
+        explanation: page.overview ? "" : qsTr("Try a wider time range or other filters.")
+    }
+
+    Component {
+        id: overviewComponent
+        Controls.ScrollView {
+            ListView {
+                id: rows
+                model: labelRows
+                reuseItems: true
+                spacing: Kirigami.Units.largeSpacing
+                topMargin: Kirigami.Units.largeSpacing
+                bottomMargin: Kirigami.Units.largeSpacing
+                delegate: ColumnLayout {
+                    id: row
+                    required property string label
+                    required property string name
+                    required property int count
+                    required property ListModel events
+                    width: ListView.view.width
+                    spacing: 0
+                    RowLayout {
+                        Layout.leftMargin: Kirigami.Units.largeSpacing
+                        Layout.rightMargin: Kirigami.Units.largeSpacing
+                        Kirigami.Heading { level: 3; text: row.name }
                         Controls.Label {
-                            id: plateText
-                            anchors.centerIn: parent
-                            text: tile.plate
-                            color: "black"
-                            font.family: "monospace"
-                            font.pointSize: Kirigami.Theme.smallFont.pointSize
-                            font.bold: true
+                            Layout.fillWidth: true
+                            text: row.count === 1 ? qsTr("1 tracked object") : qsTr("%1 tracked objects").arg(row.count)
+                            opacity: 0.7
+                            elide: Text.ElideRight
+                        }
+                        Controls.ToolButton {
+                            icon.name: "go-next"
+                            text: qsTr("Show All")
+                            display: Controls.AbstractButton.TextBesideIcon
+                            LayoutMirroring.enabled: true
+                            Accessible.name: qsTr("Show all: %1").arg(row.name)
+                            onClicked: page.label = row.label
                         }
                     }
-                    // Score and how long it was followed.
-                    Rectangle {
-                        anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
-                        height: badges.implicitHeight + Kirigami.Units.smallSpacing
-                        color: Qt.rgba(0, 0, 0, 0.55)
-                        visible: tile.width > Kirigami.Units.gridUnit * 6
-                        RowLayout {
-                            id: badges
-                            anchors { fill: parent; leftMargin: Kirigami.Units.smallSpacing; rightMargin: Kirigami.Units.smallSpacing }
-                            Controls.Label {
-                                text: tile.score > 0 ? qsTr("%1%").arg(Math.round(tile.score * 100)) : ""
-                                color: "white"
-                                font: Kirigami.Theme.smallFont
-                            }
-                            Item { Layout.fillWidth: true }
-                            Controls.Label {
-                                text: App.duration(tile.length)
-                                color: "white"
-                                font: Kirigami.Theme.smallFont
+                    // As many as fit; the rest are not made.
+                    ListView {
+                        id: strip
+                        readonly property int cell: Math.floor(width / Math.max(1, Math.floor(width / (Kirigami.Units.gridUnit * 7))))
+                        Layout.fillWidth: true
+                        Layout.leftMargin: Kirigami.Units.smallSpacing
+                        Layout.rightMargin: Kirigami.Units.smallSpacing
+                        Layout.preferredHeight: cell
+                        orientation: ListView.Horizontal
+                        interactive: false
+                        clip: true
+                        cacheBuffer: 0
+                        model: row.events
+                        delegate: PictureTile {
+                            id: recent
+                            required property int index
+                            required property string eventId
+                            required property string camera
+                            required property real start
+                            required about
+                            width: strip.cell
+                            height: strip.cell
+                            picture: App.client.image("/api/events/" + eventId + "/thumbnail.webp")
+                            note: App.ago(start)
+                            Controls.ToolTip.text: about + "\n" + App.dateTime(start)
+                            Accessible.name: Controls.ToolTip.text
+                            onClicked: App.window.openEventId(eventId)
+                            onPressAndHold: page.openMenu(eventId, camera, start, false, events.count)
+                            TapHandler {
+                                acceptedButtons: Qt.RightButton
+                                onTapped: page.openMenu(recent.eventId, recent.camera, recent.start, false, events.count)
                             }
                         }
                     }
-                }
-                Controls.Label {
-                    Layout.fillWidth: true
-                    text: (tile.name || App.client.labelName(tile.ev.label)) + " · " + App.ago(tile.ev.start_time)
-                    elide: Text.ElideRight
-                    font: Kirigami.Theme.smallFont
                 }
             }
         }
+    }
 
-        footer: Controls.BusyIndicator {
-            width: GridView.view.width
-            running: page.loading
-            visible: running
-        }
+    Component {
+        id: gridComponent
+        Controls.ScrollView {
+            GridView {
+                id: grid
+                readonly property int columns: Math.max(1, Math.floor(width / (Kirigami.Units.gridUnit * App.settings.exploreTileSize)))
+                cellWidth: Math.floor(width / columns)
+                cellHeight: cellWidth
+                model: events
+                reuseItems: true
+                focus: true
+                activeFocusOnTab: true
+                onAtYEndChanged: if (atYEnd && !page.loading && !page.exhausted)
+                    eventList.sendTo("GET", query.nextPage(events.count), undefined)
 
-        Kirigami.PlaceholderMessage {
-            anchors.centerIn: parent
-            width: parent.width - Kirigami.Units.gridUnit * 4
-            visible: grid.count === 0 && !page.loading
-            icon.name: "search"
-            text: page.similarTo !== "" ? qsTr("Nothing similar found") : qsTr("No tracked objects")
-            explanation: qsTr("Try a wider time range or other filters.")
+                delegate: PictureTile {
+                    id: tile
+                    required property var event
+                    required property int index
+                    readonly property string plate: App.client.plate(event)
+                    readonly property string name: App.client.subLabel(event)
+                    readonly property real score: App.client.eventScore(event)
+                    readonly property bool starred: !!event.retain_indefinitely
+                    width: grid.cellWidth
+                    height: grid.cellHeight
+                    focus: GridView.isCurrentItem
+                    picture: App.client.image("/api/events/" + event.id + "/thumbnail.webp")
+                    icons: App.client.labelIcon(event.label)
+                    note: App.ago(event.start_time)
+                    detail: name || plate
+                    mark: starred ? "starred-symbolic" : ""
+                    markColor: "gold"
+                    about: App.client.labelName(event.label) + (name ? " · " + name : "") + (plate ? " · " + plate : "")
+                        + " · " + App.client.cameraName(event.camera) + "\n" + App.dateTime(event.start_time)
+                        + " · " + App.duration(App.client.eventDuration(event))
+                        + (score > 0 ? " · " + qsTr("%1%").arg(Math.round(score * 100)) : "")
+                    onClicked: { grid.currentIndex = index; App.window.openEvent(event) }
+                    onPressAndHold: page.openMenu(event.id, event.camera, event.start_time, starred, index)
+                    TapHandler {
+                        acceptedButtons: Qt.RightButton
+                        onTapped: page.openMenu(tile.event.id, tile.event.camera, tile.event.start_time, tile.starred, tile.index)
+                    }
+                }
+
+                footer: Controls.BusyIndicator {
+                    width: GridView.view.width
+                    running: page.loading && events.count > 0
+                    visible: running
+                }
+            }
         }
     }
 }

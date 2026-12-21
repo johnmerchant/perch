@@ -187,7 +187,6 @@ Kirigami.Page {
                             required property var modelData
                             Layout.fillWidth: true
                             item: modelData
-                            compact: true
                             onClicked: App.window.openReview(modelData)
                         }
                     }

@@ -122,6 +122,7 @@ QtObject {
         return s < 60 ? qsTr("just now")
             : s < 3600 ? qsTr("%1 min ago").arg(Math.floor(s / 60))
             : s < 86400 ? qsTr("%1 h ago").arg(Math.floor(s / 3600))
+            : s < 2592000 ? qsTr("%1 d ago").arg(Math.floor(s / 86400))
             : dateTime(ts)
     }
     function bytes(mb: real): string {

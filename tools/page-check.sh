@@ -18,7 +18,7 @@ if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
     exec dbus-run-session --config-file="$(dirname "$daemon")/../share/dbus-1/session.conf" -- "$0" "$@"
 fi
 pages=("$@")
-[ ${#pages[@]} -gt 0 ] || pages=(live review review:detection camera history history:all
+[ ${#pages[@]} -gt 0 ] || pages=(live review review:detection filter:review filter:explore label:person camera history history:all
     timeline timeline:small playback event movement explore exports system system:cameras
     system:storage system:logs ask askabout share summary settings datepicker export notify
     collapsed:live

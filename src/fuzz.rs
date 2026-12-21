@@ -285,6 +285,8 @@ fn frigate_data_never_panics() {
         let _ = frigate::tray_item(&update.after, "", "Motion", "", "");
         let _ = frigate::review_clip_path(&update.after, 0.0);
         let _ = frigate::unreviewed(&v);
+        let _ = frigate::review_row(&config, &v, "Motion");
+        let _ = frigate::label_rows(&config, &v);
         let list = model::reviews(&v);
         let _ = (
             frigate::unreviewed_ids(&list),
