@@ -105,21 +105,32 @@ Controls.ItemDelegate {
                         checkable: false
                     }
                 }
-                // What the picture is: live video, or snapshots.
+                // What the picture is: a red dot for live video, or a
+                // badge saying how often the snapshot refreshes.
                 Rectangle {
-                    id: modeBadge
-                    readonly property bool live: tile.video && tile.playingVideo
-                    visible: tile.enabled_ && (live || !tile.video)
-                    implicitWidth: modeRow.implicitWidth + Kirigami.Units.smallSpacing * 2
-                    implicitHeight: modeRow.implicitHeight + Kirigami.Units.smallSpacing
+                    id: liveDot
+                    visible: tile.enabled_ && tile.video && tile.playingVideo
+                    implicitWidth: Kirigami.Units.smallSpacing * 3; implicitHeight: implicitWidth; radius: width / 2
+                    color: Kirigami.Theme.negativeTextColor
+                    border.color: "white"
+                    border.width: 1
+                    Accessible.name: qsTr("Live video")
+                    Controls.ToolTip.text: qsTr("Live video")
+                    Controls.ToolTip.visible: liveHover.hovered
+                    HoverHandler { id: liveHover }
+                }
+                Rectangle {
+                    id: snapshotBadge
+                    visible: tile.enabled_ && !tile.video
+                    implicitWidth: snapshotRow.implicitWidth + Kirigami.Units.smallSpacing * 2
+                    implicitHeight: snapshotRow.implicitHeight + Kirigami.Units.smallSpacing
                     radius: implicitHeight / 2
-                    color: live ? Kirigami.Theme.negativeTextColor : Qt.rgba(0, 0, 0, 0.45)
+                    color: Qt.rgba(0, 0, 0, 0.45)
                     Row {
-                        id: modeRow
+                        id: snapshotRow
                         anchors.centerIn: parent
                         spacing: Kirigami.Units.smallSpacing / 2
                         Kirigami.Icon {
-                            visible: !modeBadge.live
                             source: "camera-photo"
                             color: "white"
                             isMask: true
@@ -127,25 +138,31 @@ Controls.ItemDelegate {
                             anchors.verticalCenter: parent.verticalCenter
                         }
                         Controls.Label {
-                            text: modeBadge.live ? qsTr("LIVE") : qsTr("Every %1 s").arg(App.settings.snapshotInterval)
+                            text: qsTr("Every %1 s").arg(App.settings.snapshotInterval)
                             color: "white"
                             font.pointSize: Kirigami.Theme.smallFont.pointSize
-                            font.bold: modeBadge.live
                             anchors.verticalCenter: parent.verticalCenter
                         }
                     }
-                    Controls.ToolTip.text: modeBadge.live ? qsTr("Live video")
-                        : qsTr("A snapshot, refreshed every %1 seconds. Turn on Live Video to watch it live.").arg(App.settings.snapshotInterval)
-                    Controls.ToolTip.visible: modeHover.hovered
-                    HoverHandler { id: modeHover }
+                    Controls.ToolTip.text: qsTr("A snapshot, refreshed every %1 seconds. Turn on Live Video to watch it live.").arg(App.settings.snapshotInterval)
+                    Controls.ToolTip.visible: snapshotHover.hovered
+                    HoverHandler { id: snapshotHover }
                 }
+                // Motion: amber, so that red means live and nothing else.
                 Rectangle {
                     visible: !!tile.state_.motion
-                    implicitWidth: Kirigami.Units.smallSpacing * 2; implicitHeight: implicitWidth; radius: width / 2
-                    color: Kirigami.Theme.negativeTextColor
-                    Controls.ToolTip.text: qsTr("Motion")
-                    Controls.ToolTip.visible: motionHover.hovered
-                    HoverHandler { id: motionHover }
+                    implicitWidth: motionLabel.implicitWidth + Kirigami.Units.smallSpacing * 2
+                    implicitHeight: motionLabel.implicitHeight + Kirigami.Units.smallSpacing
+                    radius: implicitHeight / 2
+                    color: Qt.rgba(0, 0, 0, 0.45)
+                    Controls.Label {
+                        id: motionLabel
+                        anchors.centerIn: parent
+                        text: qsTr("Motion")
+                        color: Kirigami.Theme.neutralTextColor
+                        font.bold: true
+                        font.pointSize: Kirigami.Theme.smallFont.pointSize
+                    }
                 }
             }
         }
