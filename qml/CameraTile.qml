@@ -82,6 +82,7 @@ Controls.ItemDelegate {
             active: tile.video && tile.enabled_ && !tile.dormant
             sourceComponent: VideoView {
                 sources: App.client.cameraLiveUrls(tile.camera, App.settings.liveStream, false)
+                aspect: App.client.cameraAspect(tile.camera)
                 live: true
                 controlsVisible: false
                 muted: true
