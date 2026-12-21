@@ -43,13 +43,19 @@ pub mod qobject {
         #[qproperty(QString, similar_to, cxx_name = "similarTo")]
         type ExploreQuery = super::ExploreQueryRust;
 
+        /// Nothing is filtered or searched for, so the first page is the
+        /// overview: the latest tracked objects of each label.
+        #[qinvokable]
+        #[cxx_name = "isOverview"]
+        fn is_overview(&self) -> bool;
+
         /// The first page's request, from now.
         #[qinvokable]
         #[cxx_name = "firstPage"]
         fn first_page(self: Pin<&mut Self>) -> QString;
 
         /// The request for the page after the first `offset` objects, or ""
-        /// when the results come in one page (searches).
+        /// when the results come in one page (searches, the overview).
         #[qinvokable]
         #[cxx_name = "nextPage"]
         fn next_page(&self, offset: i32) -> QString;
@@ -72,6 +78,8 @@ use serde_json::{json, Value};
 const RANGES: [f64; 5] = [3600.0, 86_400.0, 7.0 * 86_400.0, 30.0 * 86_400.0, 0.0];
 /// Tracked objects per page of the list.
 pub const PAGE: usize = 60;
+/// Tracked objects per label in the overview.
+const OVERVIEW: usize = 12;
 /// Results of a search, which come in one page.
 const SEARCH_LIMIT: usize = 50;
 
@@ -109,6 +117,16 @@ impl Filters {
     pub fn is_search(&self) -> bool {
         !self.search.trim().is_empty() || !self.similar_to.is_empty()
     }
+}
+
+/// Nothing narrows Explore down: no filter, and all time.
+pub fn is_overview(f: &Filters, span: (Option<f64>, Option<f64>)) -> bool {
+    span == (None, None)
+        && !f.favorites
+        && !f.is_search()
+        && [&f.camera, &f.label, &f.zone, &f.sub_label, &f.plate]
+            .iter()
+            .all(|s| s.is_empty())
 }
 
 /// The span a range or day covers at `now`: (after, before), None for open.
@@ -184,15 +202,25 @@ impl qobject::ExploreQuery {
         }
     }
 
+    pub fn is_overview(&self) -> bool {
+        is_overview(
+            &self.filters(),
+            span(self.rust().day, self.rust().range, now()),
+        )
+    }
+
     pub fn first_page(mut self: Pin<&mut Self>) -> QString {
         let span = span(self.rust().day, self.rust().range, now());
         self.as_mut().rust_mut().span = span;
+        if is_overview(&self.filters(), span) {
+            return QString::from(format!("/api/events/explore?limit={OVERVIEW}").as_str());
+        }
         QString::from(path(&self.filters(), span, 0).as_str())
     }
 
     pub fn next_page(&self, offset: i32) -> QString {
         let f = self.filters();
-        if f.is_search() {
+        if f.is_search() || is_overview(&f, self.rust().span) {
             return QString::default();
         }
         let offset = usize::try_from(offset).unwrap_or(0);
@@ -200,7 +228,8 @@ impl qobject::ExploreQuery {
     }
 
     pub fn is_last(&self, ok: bool, received: i32) -> bool {
-        is_last(&self.filters(), ok, usize::try_from(received).unwrap_or(0))
+        let f = self.filters();
+        is_overview(&f, self.rust().span) || is_last(&f, ok, usize::try_from(received).unwrap_or(0))
     }
 }
 
@@ -215,6 +244,37 @@ mod tests {
         assert_eq!(span(0.0, 4, 10_000.0), (None, None));
         assert_eq!(span(0.0, -1, 10_000.0), (None, None));
         assert_eq!(span(0.0, 99, 10_000.0), (None, None));
+    }
+
+    #[test]
+    fn any_filter_leaves_the_overview() {
+        let all = (None, None);
+        assert!(is_overview(&Filters::default(), all));
+        assert!(!is_overview(&Filters::default(), (Some(1.0), None)));
+        for f in [
+            Filters {
+                label: "dog".into(),
+                ..Filters::default()
+            },
+            Filters {
+                plate: "AB 123".into(),
+                ..Filters::default()
+            },
+            Filters {
+                search: "red coat".into(),
+                ..Filters::default()
+            },
+            Filters {
+                similar_to: "1.5-abc".into(),
+                ..Filters::default()
+            },
+            Filters {
+                favorites: true,
+                ..Filters::default()
+            },
+        ] {
+            assert!(!is_overview(&f, all));
+        }
     }
 
     #[test]

@@ -213,8 +213,8 @@ pub mod qobject {
         #[cxx_name = "markReviewed"]
         fn mark_reviewed(self: Pin<&mut Self>, ids: &QStringList);
 
-        /// Review items as ListModel rows: {item, day}, where day is the
-        /// local midnight (seconds) starting the item's day, for sections.
+        /// Review items as ListModel rows: the item, and what its tile
+        /// shows (see `frigate::review_row`).
         #[qinvokable]
         #[cxx_name = "reviewRows"]
         fn review_rows(&self, items: &QVariant) -> QVariant;
@@ -284,6 +284,12 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "anyOf"]
         fn any_of(&self, list: &QVariant, key: &QString) -> bool;
+
+        /// `/api/events/explore`'s tracked objects as ListModel rows, one
+        /// per label (see `frigate::label_rows`).
+        #[qinvokable]
+        #[cxx_name = "labelRows"]
+        fn label_rows(&self, events: &QVariant) -> QVariant;
 
         /// Each item of `list` as {`role`: item}, for a ListModel's append.
         #[qinvokable]
@@ -1831,13 +1837,17 @@ impl qobject::FrigateClient {
     }
 
     pub fn review_rows(&self, items: &QVariant) -> QVariant {
+        let config = &self.rust().config;
+        let motion = self.motion_text().to_string();
         let rows = frigate::items(&from_variant(items))
-            .into_iter()
-            .map(|item| {
-                let day = local_midnight(item["start_time"].as_f64().unwrap_or(0.0));
-                serde_json::json!({ "item": item, "day": day })
-            })
+            .iter()
+            .map(|item| frigate::review_row(config, item, &motion))
             .collect();
+        to_variant(&Value::Array(rows))
+    }
+
+    pub fn label_rows(&self, events: &QVariant) -> QVariant {
+        let rows = frigate::label_rows(&self.rust().config, &from_variant(events));
         to_variant(&Value::Array(rows))
     }
 

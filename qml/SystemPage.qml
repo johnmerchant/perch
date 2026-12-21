@@ -39,6 +39,8 @@ Kirigami.ScrollablePage {
     actions: [
         Kirigami.Action {
             icon.name: "view-refresh"; text: qsTr("Refresh")
+            // The figures update by themselves; the logs don't.
+            displayHint: page.tab === "logs" ? Kirigami.DisplayHint.NoPreference : Kirigami.DisplayHint.AlwaysHide
             onTriggered: { page.health.refresh(); if (page.tab === "logs") logRequest.send() }
         },
         Kirigami.Action {

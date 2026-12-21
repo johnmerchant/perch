@@ -771,6 +771,27 @@ fn handle(state: &Mutex<State>, method: &str, url: &str, body: &str, range: Opti
             }
             json_reply(&page(items, &q))
         }
+        // The latest of each label, the most seen label first.
+        ("GET", ["api", "events", "explore"]) => {
+            let limit = num(&q, "limit").unwrap_or(10.0) as usize;
+            let mut labels: BTreeMap<&str, Vec<&Value>> = BTreeMap::new();
+            for e in &s.events {
+                labels.entry(e["label"].as_str().unwrap_or_default()).or_default().push(e);
+            }
+            let mut labels: Vec<_> = labels.into_values().collect();
+            labels.sort_by_key(|of| std::cmp::Reverse(of.len()));
+            let items = labels
+                .iter()
+                .flat_map(|of| {
+                    of.iter().take(limit).map(|e| {
+                        let mut e = (*e).clone();
+                        e["event_count"] = json!(of.len());
+                        e
+                    })
+                })
+                .collect();
+            json_reply(&Value::Array(items))
+        }
         ("GET", ["api", "events", "search"]) if q.get("search_type").is_some_and(|t| t == "similarity") => {
             // Like the chosen object: the same kind of thing, it first.
             let Some(chosen) = q.get("event_id").and_then(|id| s.events.iter().find(|e| e["id"] == id.as_str())) else {

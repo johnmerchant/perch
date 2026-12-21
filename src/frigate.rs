@@ -209,6 +209,96 @@ pub fn label_icon(label: &str) -> &'static str {
     }
 }
 
+/// The icons for a review item's objects and sounds, without repeats.
+fn label_icons(item: &Review) -> Vec<&'static str> {
+    let mut icons = Vec::new();
+    for l in item.data.objects.iter().chain(&item.data.audio) {
+        let icon = label_icon(&l.replace("-verified", ""));
+        if !icons.contains(&icon) {
+            icons.push(icon);
+        }
+    }
+    icons
+}
+
+/// A review item as a `ListModel` row for its tile: the item itself, its
+/// thumbnail's path, `icons` (comma-separated), when it started, how long it
+/// was (-1 while it goes on), whether it was reviewed, Frigate's threat level
+/// (0 normal, 1 suspicious, 2 threat), and `about`: a line each for its title
+/// (or objects, or `motion`), the summary, and the camera and zones.
+pub fn review_row(config: &Config, item: &Value, motion: &str) -> Value {
+    let review: Review = model::from_value(item);
+    let meta = review.data.metadata.clone().unwrap_or_default();
+    let objects = labels_text(&review);
+    let title = [meta.title.as_str(), objects.as_str(), motion]
+        .into_iter()
+        .find(|t| !t.is_empty())
+        .unwrap_or_default()
+        .to_owned();
+    let place = std::iter::once(config.camera_name(&review.camera))
+        .chain(review.data.zones.iter().map(|z| label_name(z)))
+        .collect::<Vec<_>>()
+        .join(" · ");
+    let about = [title, meta.short_summary, place]
+        .into_iter()
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n");
+    serde_json::json!({
+        "item": item,
+        "thumb": file_path(item["thumb_path"].as_str().unwrap_or_default()),
+        "icons": label_icons(&review).join(","),
+        "start": review.start_time,
+        "length": review.end_time.map_or(-1.0, |end| (end - review.start_time).max(0.0)),
+        "reviewed": review.has_been_reviewed,
+        "threat": meta.potential_threat_level,
+        "about": about,
+    })
+}
+
+/// `/api/events/explore`'s answer (the latest tracked objects of every label,
+/// each with its label's `event_count`) as `ListModel` rows, one per label in
+/// Frigate's order: {label, name, count, events: [{eventId, camera, start,
+/// about}]}.
+pub fn label_rows(config: &Config, events: &Value) -> Vec<Value> {
+    let mut rows: Vec<(String, i64, Vec<Value>)> = Vec::new();
+    for e in items(events) {
+        let (Some(id), Some(label)) = (e["id"].as_str(), e["label"].as_str()) else {
+            continue;
+        };
+        let camera = e["camera"].as_str().unwrap_or_default();
+        let about = [
+            label_name(label),
+            sub_label(&e),
+            plate(&e),
+            config.camera_name(camera),
+        ]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ");
+        let event = serde_json::json!({
+            "eventId": id, "camera": camera, "about": about,
+            "start": e["start_time"].as_f64().unwrap_or(0.0),
+        });
+        match rows.iter_mut().find(|(l, ..)| l == label) {
+            Some((_, _, events)) => events.push(event),
+            None => rows.push((
+                label.to_owned(),
+                e["event_count"].as_i64().unwrap_or(0),
+                vec![event],
+            )),
+        }
+    }
+    rows.into_iter()
+        .map(|(label, count, events)| {
+            serde_json::json!({
+                "label": label, "name": label_name(&label), "count": count, "events": events,
+            })
+        })
+        .collect()
+}
+
 /// A file path from the API (`thumb_path`, `video_path`:
 /// /media/frigate/... or /var/lib/frigate/...) as a URL path on the server.
 pub fn file_path(disk: &str) -> String {
@@ -694,6 +784,53 @@ mod tests {
                 "broken": "not an object"
             }
         }))
+    }
+
+    #[test]
+    fn a_review_tile_says_what_where_and_how_long() {
+        let item = json!({
+            "id": "r1", "camera": "front_door", "start_time": 100.0, "end_time": 142.5,
+            "severity": "alert", "has_been_reviewed": true,
+            "thumb_path": "/media/frigate/clips/review/thumb-r1.webp",
+            "data": {"objects": ["person", "person-verified", "car"], "zones": ["path"],
+                     "metadata": {"title": "Delivery", "shortSummary": "A parcel.",
+                                  "potential_threat_level": 1}},
+        });
+        let row = review_row(&config(), &item, "Motion");
+        assert_eq!(row["about"], "Delivery\nA parcel.\nFront Door · Path");
+        assert_eq!(row["icons"], "im-user,car");
+        assert_eq!(row["thumb"], "/clips/review/thumb-r1.webp");
+        assert_eq!(row["length"], 42.5);
+        assert_eq!(row["threat"], 1.0);
+        assert_eq!(row["reviewed"], true);
+        assert_eq!(row["item"], item);
+        // Still going, and nothing but motion.
+        let row = review_row(&config(), &json!({"camera": "yard"}), "Motion");
+        assert_eq!(row["about"], "Motion\nYard");
+        assert_eq!(row["length"], -1.0);
+        assert_eq!(row["icons"], "");
+    }
+
+    #[test]
+    fn the_overview_groups_by_label() {
+        let events = json!([
+            {"id": "a", "label": "person", "camera": "front_door", "start_time": 5.0,
+             "sub_label": "Alex", "event_count": 778},
+            {"id": "b", "label": "person", "camera": "yard", "start_time": 4.0, "event_count": 778},
+            {"id": "c", "label": "dog", "camera": "yard", "start_time": 9.0, "event_count": 1},
+            {"label": "no id"}, 7,
+        ]);
+        let rows = label_rows(&config(), &events);
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0]["name"], "Person");
+        assert_eq!(rows[0]["count"], 778);
+        assert_eq!(rows[0]["events"][0]["about"], "Person · Alex · Front Door");
+        assert_eq!(rows[0]["events"][1]["eventId"], "b");
+        assert_eq!(rows[1]["label"], "dog");
+        assert_eq!(
+            label_rows(&config(), &json!("nonsense")),
+            Vec::<Value>::new()
+        );
     }
 
     #[test]

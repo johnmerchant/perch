@@ -8,7 +8,7 @@ KWallet for the password, KNotifications for alerts, and a system tray icon.
 ![The live grid: three cameras showing test patterns](docs/screenshots/live.png)
 
 <p>
-<img src="docs/screenshots/review.png" alt="Review: alerts with generative AI titles and summaries" width="49%">
+<img src="docs/screenshots/review.png" alt="Review: a grid of alerts to go through" width="49%">
 <img src="docs/screenshots/camera.png" alt="A camera with its switches and PTZ controls" width="49%">
 <img src="docs/screenshots/history.png" alt="History: every camera on one timeline" width="49%">
 <img src="docs/screenshots/ask.png" alt="Ask: Frigate's AI answering a question" width="49%">
@@ -32,14 +32,14 @@ The screenshots show test patterns from Perch's mock Frigate
   camera's switches (detection, recording, snapshots, audio, alerts,
   detections), PTZ controls where the camera has them, and its recent
   activity. Open any camera in a window of its own, as many as you like.
-- **Review**: alerts and detections by day, filtered by camera, with
-  unreviewed counts; play an item, mark it reviewed (or not), save its clip,
+- **Review**: a grid of alerts and detections, filtered by camera, day,
+  object and zone, with unreviewed counts; hover one for what happened; play an item, mark it reviewed (or not), save its clip,
   export it, or delete it.
-- **Explore**: tracked objects by camera, object, zone, recognised name,
+- **Explore**: the latest tracked objects of each kind, then by camera, object, zone, recognised name,
   license plate and time, or only those kept forever; by description, or
   like another object ("Find Similar"), when Frigate has semantic search.
-  Tiles show the score, how long it was followed and any plate, at a
-  thumbnail size you choose. Snapshot, clip, details and AI descriptions;
+  Tiles show the time and any name or plate, and the score and how long it
+  was followed when hovered, at a thumbnail size you choose. Snapshot, clip, details and AI descriptions;
   its path over the snapshot and its lifecycle (seen, entered a zone,
   stopped, left, with score and size), each step playing the clip from
   that moment; show it in History, copy its ID, keep it forever (or
