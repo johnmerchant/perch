@@ -61,6 +61,12 @@ QtObject {
     /// (owned by the client, so the garbage collector leaves it).
     readonly property Component cameraWindow: Component { CameraWindow {} }
 
+    /// Runs the user's rules for acting on alerts, while turned on.
+    readonly property AlertActions actions: AlertActions {
+        rules: app.settings.alertRules
+        active: app.settings.alertActions
+    }
+
     /// The video codecs this system's FFmpeg decodes. Fedora's and
     /// openSUSE's own builds leave H.264 and H.265 out.
     property mediaFormat videoFormat

@@ -40,6 +40,10 @@ Settings {
     property bool notifyLowStorage: false
     property int lowStorageGb: 50
     property string mutedCameras: "" // comma-separated
+    // Acting on alerts: a JSON list of rules, read and written by
+    // AlertActions and AlertRule.
+    property bool alertActions: false
+    property string alertRules: "[]"
     // Tray and window
     property bool showTray: true
     property bool closeToTray: true

@@ -191,6 +191,7 @@ Kirigami.ApplicationWindow {
         else if (kind === "servers") { go("live"); serverSwitcher.menu.popup(serverSwitcher, 0, -serverSwitcher.menu.implicitHeight) }
         else if (kind === "addserver") { showConnect(); const add = pageStack.currentItem as ConnectPage; add.serverId = "" }
         else if (kind === "motionsearch") { go("live"); pageStack.push(Qt.resolvedUrl("MotionSearchPage.qml"), { camera: App.cameras[0], demo: arg === "run" }) }
+        else if (kind === "alertrule") { go("settings"); pageStack.push(Qt.resolvedUrl("AlertRulePage.qml"), { key: Number(arg || -1) }) }
         else if (kind === "exports" && arg) go("exports", { initialFilter: arg === "unfiled" ? "unassigned" : arg })
         else go(kind)
     }

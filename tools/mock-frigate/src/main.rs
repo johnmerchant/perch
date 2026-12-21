@@ -1181,9 +1181,32 @@ fn upgrade(
     ))
 }
 
+/// An alert that starts (`began` none) or ends, kept among the reviews: its
+/// update for the event socket, and its start.
+fn alert_update(state: &Mutex<State>, began: Option<f64>) -> (Value, f64) {
+    let start = began.unwrap_or_else(now);
+    let id = format!("{start:.6}-alert");
+    let item = json!({
+        "id": id, "camera": "front_door", "start_time": start,
+        "end_time": began.map(|_| now()), "severity": "alert", "has_been_reviewed": false,
+        "thumb_path": format!("/media/frigate/clips/review/thumb-front_door-{id}.webp"),
+        "data": {"detections": [], "objects": ["person"], "sub_labels": [], "zones": ["porch"], "audio": []},
+    });
+    let mut s = state.lock().unwrap();
+    let before = s.reviews.iter().position(|r| r["id"] == id.as_str());
+    let before = before.map_or(Value::Null, |i| s.reviews.remove(i));
+    s.reviews.insert(0, item.clone());
+    let kind = if began.is_some() { "end" } else { "new" };
+    (
+        json!({"type": kind, "before": before, "after": item}),
+        start,
+    )
+}
+
 /// Frigate's event socket: every camera's state, then the new state of
-/// whatever Perch switches.
-fn events_socket(request: tiny_http::Request) {
+/// whatever Perch switches. With `alerts`, an alert starts at once, and
+/// another starts or ends each time Perch pings (every 15 seconds).
+fn events_socket(request: tiny_http::Request, alerts: Option<&Mutex<State>>) {
     let Some(mut ws) = upgrade(request) else {
         return;
     };
@@ -1208,6 +1231,15 @@ fn events_socket(request: tiny_http::Request) {
     }
     let _ = send(&mut ws, "front_door/motion", "ON");
     let _ = send(&mut ws, "front_door/all", "1");
+    let mut began = None;
+    let mut alert = |ws: &mut tungstenite::WebSocket<_>| {
+        if let Some(state) = alerts {
+            let (update, start) = alert_update(state, began);
+            began = began.is_none().then_some(start);
+            let _ = send(ws, "reviews", &update.to_string());
+        }
+    };
+    alert(&mut ws);
     loop {
         // Answer "camera/feature/set" with its new state, as Frigate does.
         match ws.read() {
@@ -1227,6 +1259,7 @@ fn events_socket(request: tiny_http::Request) {
                 if e.kind() == std::io::ErrorKind::WouldBlock
                     || e.kind() == std::io::ErrorKind::TimedOut => {}
             Err(_) => return,
+            Ok(tungstenite::Message::Ping(_)) => alert(&mut ws),
             Ok(_) => {}
         }
     }
@@ -1302,6 +1335,7 @@ fn main() {
     let mut viewer = false;
     let mut auth = false;
     let mut refuse_websockets = false;
+    let mut alerts = false;
     let mut media = PathBuf::from(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../target/mock-frigate"
@@ -1322,9 +1356,11 @@ fn main() {
             // As a proxy that drops the Upgrade header: every WebSocket
             // (events and live video) is refused with a 400.
             "--refuse-websockets" => refuse_websockets = true,
+            // Alerts keep starting and ending while Perch is connected.
+            "--alerts" => alerts = true,
             _ => {
                 eprintln!(
-                    "usage: mock_frigate [--port N] [--media DIR] [--require-header 'Name: value'] [--viewer] [--auth] [--refuse-websockets]"
+                    "usage: mock_frigate [--port N] [--media DIR] [--require-header 'Name: value'] [--viewer] [--auth] [--refuse-websockets] [--alerts]"
                 );
                 std::process::exit(2);
             }
@@ -1368,7 +1404,7 @@ fn main() {
                 return;
             }
             if path == "/ws" {
-                return events_socket(request);
+                return events_socket(request, alerts.then_some(&state));
             }
             if path == "/live/mse/api/ws" {
                 let src = q.get("src").cloned().unwrap_or_default();
