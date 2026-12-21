@@ -23,6 +23,8 @@ finish-args:
   # Alerts, and the tray icon (Qt's StatusNotifierItem).
   - --talk-name=org.freedesktop.Notifications
   - --talk-name=org.kde.StatusNotifierWatcher
+  # Pausing media players when an alert comes in, if the user asks for that.
+  - --talk-name=org.mpris.MediaPlayer2.*
   # Saving clips and exports.
   - --filesystem=xdg-download
 

@@ -1535,6 +1535,7 @@ impl qobject::FrigateClient {
                 if update["type"] != "genai" {
                     self.as_mut().maybe_notify(&update);
                 }
+                crate::feed::publish(&update);
                 self.as_mut().review_update(to_variant(&update));
             }
             frigate::Event::Stats(stats) => self.as_mut().set_stats(to_variant(&stats)),

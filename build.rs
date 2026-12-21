@@ -45,6 +45,7 @@ fn main() {
         .qt_module("Network")
         .files([
             "src/client_object.rs",
+            "src/actions_object.rs",
             "src/request_object.rs",
             "src/chat_object.rs",
             "src/grid_object.rs",
