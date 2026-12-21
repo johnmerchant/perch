@@ -6,8 +6,9 @@
 //! the theme icon needs a line of C++ (`src/theme_icon.h`, which says why).
 
 // cxx-qt's bridge needs `unsafe extern "C++"` and generates unsafe FFI glue,
-// and it takes no attribute on the bridge module, so the crate's
-// `unsafe_code = "deny"` is lifted for this file only.
+// and it takes no attribute on the bridge module; start-up also reaches Qt's
+// objects through the pointers Qt hands out (each block says why it holds).
+// So the crate's `unsafe_code = "deny"` is lifted for this file only.
 #![allow(unsafe_code, clippy::multiple_unsafe_ops_per_block)]
 
 use cxx::{type_id, ExternType};
