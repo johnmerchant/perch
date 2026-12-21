@@ -26,8 +26,8 @@ pub mod qobject {
         type QStringList = cxx_qt_lib::QStringList;
         include!("cxx-qt-lib/qvariant.h");
         type QVariant = cxx_qt_lib::QVariant;
-        include!("cxx-qt-lib/qrect.h");
-        type QRect = cxx_qt_lib::QRect;
+        include!("cxx-qt-lib/qrectf.h");
+        type QRectF = cxx_qt_lib::QRectF;
         include!(<QtGui/QWindow>);
         type QWindow;
         /// Whether the window is on screen: on Wayland, false while the
@@ -102,23 +102,39 @@ pub mod qobject {
         #[cxx_name = "groupTitle"]
         fn group_title(&self, group: &QString) -> QString;
 
-        /// Columns for a grid `width` wide with tiles at least `min_width`,
-        /// given the choice (`columns`, passed in so that a binding follows
-        /// it: read inside, the grid kept its old layout).
+        /// Where `camera`'s tile goes, in pixels, in a grid `width` wide of
+        /// which `height` shows at once: tiles have their cameras' shapes,
+        /// with `margin` around the picture. `columns` is the choice, passed
+        /// in so that a binding follows it (read inside, the grid kept its
+        /// old layout); a picture is about `min_width` wide or more. A tile
+        /// being dragged keeps its place (QML moves it).
         #[qinvokable]
-        #[cxx_name = "columnCount"]
-        fn column_count(&self, chosen: i32, width: f64, min_width: f64) -> i32;
+        #[allow(clippy::too_many_arguments)]
+        fn placement(
+            &self,
+            camera: &QString,
+            columns: i32,
+            width: f64,
+            height: f64,
+            margin: f64,
+            min_width: f64,
+            revision: i32,
+        ) -> QRectF;
 
-        /// Where `camera`'s tile goes, in cells: x column, y row, width
-        /// columns. A tile being dragged keeps its place (QML moves it).
+        /// How tall that grid is.
         #[qinvokable]
-        fn placement(&self, camera: &QString, columns: i32, revision: i32) -> QRect;
+        #[cxx_name = "wallHeight"]
+        fn wall_height(
+            &self,
+            columns: i32,
+            width: f64,
+            height: f64,
+            margin: f64,
+            min_width: f64,
+            revision: i32,
+        ) -> f64;
 
-        /// Rows the grid takes.
-        #[qinvokable]
-        fn rows(&self, columns: i32, revision: i32) -> i32;
-
-        /// `camera`'s tile takes two columns.
+        /// `camera`'s tile has more room: it counts as two in its row.
         #[qinvokable]
         #[cxx_name = "isWide"]
         fn is_wide(&self, camera: &QString, revision: i32) -> bool;
@@ -132,11 +148,21 @@ pub mod qobject {
         #[cxx_name = "beginDrag"]
         fn begin_drag(self: Pin<&mut Self>, camera: &QString);
 
-        /// The dragged tile is `dx`, `dy` cells from its place: the others
-        /// make room where it would land.
+        /// The dragged tile is `dx`, `dy` pixels from its place in the grid
+        /// (as for `placement`): the others make room where it would land.
         #[qinvokable]
         #[cxx_name = "dragTo"]
-        fn drag_to(self: Pin<&mut Self>, dx: f64, dy: f64, columns: i32);
+        #[allow(clippy::too_many_arguments)]
+        fn drag_to(
+            self: Pin<&mut Self>,
+            dx: f64,
+            dy: f64,
+            columns: i32,
+            width: f64,
+            height: f64,
+            margin: f64,
+            min_width: f64,
+        );
 
         /// Drop it there, and keep the group's new order.
         #[qinvokable]
@@ -247,7 +273,7 @@ use crate::live::{self, Activity, Arrangement, Group, View};
 use crate::variant::{from_variant, string_list};
 use core::pin::Pin;
 use cxx_qt::{CxxQtType, Threading};
-use cxx_qt_lib::{QRect, QString, QStringList, QVariant};
+use cxx_qt_lib::{QRectF, QString, QStringList, QVariant};
 use serde_json::Value;
 
 #[derive(Default)]
@@ -267,6 +293,8 @@ pub struct LiveWallRust {
     /// Every camera on the dashboard, in Frigate's order.
     cameras: Vec<String>,
     group_list: Vec<Group>,
+    /// Each camera's picture shape, where Frigate says.
+    aspects: std::collections::BTreeMap<String, f64>,
     arrangement: Arrangement,
     /// The shown group's cameras as arranged; while dragging, as they
     /// would be if dropped now.
@@ -349,10 +377,12 @@ impl qobject::LiveWall {
         let parsed: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
         let groups = live::groups(&parsed);
         let cameras = frigate::Config::parse(&text).cameras();
+        let aspects = live::aspects(&parsed);
         {
             let mut r = self.as_mut().rust_mut();
             r.config_json = value;
             r.cameras = cameras;
+            r.aspects = aspects;
             r.group_list = groups;
         }
         let names = string_list(self.rust().group_list.iter().map(|g| g.name.clone()));
@@ -484,34 +514,68 @@ impl qobject::LiveWall {
         QString::from(frigate::title_words(&group.to_string()).as_str())
     }
 
-    pub fn column_count(&self, chosen: i32, width: f64, min_width: f64) -> i32 {
-        live::column_count(chosen, width, min_width)
+    fn cells(&self, order: &[String], columns: i32, room: live::Room) -> Vec<live::Cell> {
+        let r = self.rust();
+        let tiles: Vec<live::Tile> = order
+            .iter()
+            .map(|c| {
+                let aspect = r.aspects.get(c).copied().unwrap_or(0.0);
+                live::Tile::new(aspect, r.arrangement.wide.contains(c))
+            })
+            .collect();
+        live::layout(&tiles, columns, room)
     }
 
-    fn cells(&self, order: &[String], columns: i32) -> Vec<live::Cell> {
-        live::layout(order, &self.rust().arrangement.wide, columns)
-    }
-
-    pub fn placement(&self, camera: &QString, columns: i32, _revision: i32) -> QRect {
+    #[allow(clippy::too_many_arguments)]
+    pub fn placement(
+        &self,
+        camera: &QString,
+        columns: i32,
+        width: f64,
+        height: f64,
+        margin: f64,
+        min_width: f64,
+        _revision: i32,
+    ) -> QRectF {
         let camera = camera.to_string();
         // The dragged tile keeps the place it had; the rest make room.
         let order = match &self.rust().drag {
             Some((dragged, before)) if *dragged == camera => before,
             _ => &self.rust().order,
         };
-        let cells = self.cells(order, columns);
+        let room = live::Room {
+            width,
+            height,
+            margin,
+            min_width,
+        };
+        let cells = self.cells(order, columns, room);
         order
             .iter()
             .position(|c| *c == camera)
             .and_then(|i| cells.get(i))
             .map_or_else(
-                || QRect::new(0, 0, 0, 0),
-                |c| QRect::new(c.col, c.row, c.span, 1),
+                || QRectF::new(0.0, 0.0, 0.0, 0.0),
+                |c| QRectF::new(c.x, c.y, c.width, c.height),
             )
     }
 
-    pub fn rows(&self, columns: i32, _revision: i32) -> i32 {
-        live::rows(&self.cells(&self.rust().order, columns))
+    pub fn wall_height(
+        &self,
+        columns: i32,
+        width: f64,
+        height: f64,
+        margin: f64,
+        min_width: f64,
+        _revision: i32,
+    ) -> f64 {
+        let room = live::Room {
+            width,
+            height,
+            margin,
+            min_width,
+        };
+        live::height(&self.cells(&self.rust().order, columns, room))
     }
 
     pub fn is_wide(&self, camera: &QString, _revision: i32) -> bool {
@@ -540,11 +604,27 @@ impl qobject::LiveWall {
         }
     }
 
-    pub fn drag_to(mut self: Pin<&mut Self>, dx: f64, dy: f64, columns: i32) {
+    #[allow(clippy::too_many_arguments)]
+    pub fn drag_to(
+        mut self: Pin<&mut Self>,
+        dx: f64,
+        dy: f64,
+        columns: i32,
+        width: f64,
+        height: f64,
+        margin: f64,
+        min_width: f64,
+    ) {
         let Some((camera, before)) = self.rust().drag.clone() else {
             return;
         };
-        let cells = self.cells(&before, columns);
+        let room = live::Room {
+            width,
+            height,
+            margin,
+            min_width,
+        };
+        let cells = self.cells(&before, columns, room);
         let Some(from) = before.iter().position(|c| *c == camera) else {
             return;
         };

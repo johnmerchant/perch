@@ -89,6 +89,7 @@ Kirigami.Page {
             Layout.fillHeight: true
             sources: App.client.recordingSources(page.review.camera, page.start, page.end)
             startTime: page.start
+            shape: App.client.cameraAspect(page.review.camera)
             fallbackImage: App.client.image(App.client.filePath(page.review.thumb_path))
             onFullscreenRequested: App.window.fullscreen(sources, false, page.start, player.position)
         }

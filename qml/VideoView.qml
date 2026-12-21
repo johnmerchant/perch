@@ -28,6 +28,11 @@ Rectangle {
     /// The picture's true shape (width over height), where the stream's own
     /// may be squashed; 0 to use the stream's.
     property real aspect: 0
+    /// The picture's shape until the video says (a camera's, from Frigate);
+    /// 0 when not known.
+    property real shape: 0
+    /// Where the picture is, for what goes over it.
+    readonly property Item picture: frame
     /// Digital zoom: the picture is shown as `point * zoom + (panX, panY)`.
     property real zoom: 1
     property real panX: 0
@@ -50,7 +55,8 @@ Rectangle {
     /// Double-clicked while zoomed in.
     signal zoomResetRequested()
 
-    color: "black"
+    // Around the picture; only behind it is it black.
+    color: Kirigami.Theme.backgroundColor
     clip: zoom > 1
 
     property int _index: 0
@@ -133,6 +139,20 @@ Rectangle {
         }
     }
 
+    // Behind the picture, in its shape, while there is one to come.
+    Rectangle {
+        id: frame
+        readonly property real shape: view.aspect > 0 ? view.aspect
+            : output.sourceRect.height > 0 ? output.sourceRect.width / output.sourceRect.height
+            : view.shape
+        readonly property bool fitted: shape > 0 && view.zoom <= 1
+        anchors.centerIn: parent
+        width: fitted ? Math.min(view.width, view.height * shape) : view.width
+        height: fitted ? width / shape : view.height
+        visible: view.sources.length > 0 || view.fallbackImage.toString() !== ""
+        color: "black"
+    }
+
     // The picture, zoomed and adjusted.
     Item {
         anchors.fill: parent
@@ -183,13 +203,13 @@ Rectangle {
 
     // Keeps the message readable over the snapshot shown meanwhile.
     Rectangle {
-        anchors.fill: parent
+        anchors.fill: frame
         visible: view._error !== ""
         color: Qt.rgba(0, 0, 0, 0.6)
     }
     Kirigami.PlaceholderMessage {
         anchors.centerIn: parent
-        width: parent.width - Kirigami.Units.gridUnit * 4
+        width: frame.width - Kirigami.Units.gridUnit * 4
         visible: view._error !== ""
         icon.name: view._unplayable ? "data-warning" : view.live ? "network-disconnect" : "emblem-error"
         text: view._error
@@ -209,7 +229,9 @@ Rectangle {
 
     Rectangle {
         id: bar
-        anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
+        anchors { horizontalCenter: parent.horizontalCenter; bottom: frame.bottom }
+        // Under a narrow picture, wide enough for the controls.
+        width: Math.min(parent.width, Math.max(frame.width, Kirigami.Units.gridUnit * 24))
         height: controls.implicitHeight + Kirigami.Units.smallSpacing * 2
         visible: view.controlsVisible && view.sources.length > 0
         opacity: hover.hovered || !view.playing ? 1 : 0

@@ -78,27 +78,37 @@ Kirigami.ScrollablePage {
 
     Item {
         id: wall
-        readonly property int columns: App.live.columnCount(App.live.columns, width, Kirigami.Units.gridUnit * 22)
-        readonly property real cellWidth: Math.floor(width / columns)
-        readonly property real cellHeight: Math.floor(cellWidth * 9 / 16)
-        implicitHeight: App.live.rows(columns, App.live.revision) * cellHeight
+        // What shows without scrolling, and a good size for a picture.
+        readonly property real room: page.flickable.height - page.topPadding - page.bottomPadding
+        readonly property real margin: Kirigami.Units.smallSpacing
+        readonly property real minWidth: Kirigami.Units.gridUnit * 22
+        // Tiles glide when rearranged, but follow the window's size at once.
+        property bool arranging: false
+        Timer { id: settled; interval: Kirigami.Units.longDuration * 2; onTriggered: wall.arranging = false }
+        implicitHeight: App.live.wallHeight(App.live.columns, width, room, margin, minWidth, App.live.revision)
+
+        component Glide: Behavior {
+            NumberAnimation { duration: Kirigami.Units.longDuration; easing.type: Easing.OutCubic }
+        }
 
         Repeater {
             model: App.liveCameras
             delegate: Item {
                 id: cell
                 required property string modelData
-                readonly property rect place: App.live.placement(modelData, wall.columns, App.live.revision)
-                x: place.x * wall.cellWidth + (drag.active ? drag.activeTranslation.x : 0)
-                y: place.y * wall.cellHeight + (drag.active ? drag.activeTranslation.y : 0)
-                width: place.width * wall.cellWidth
-                height: wall.cellHeight
+                readonly property rect place: App.live.placement(modelData, App.live.columns, wall.width, wall.room, wall.margin, wall.minWidth, App.live.revision)
+                x: place.x + (drag.active ? drag.activeTranslation.x : 0)
+                y: place.y + (drag.active ? drag.activeTranslation.y : 0)
+                width: place.width
+                height: place.height
                 z: drag.active ? 1 : 0
-                Behavior on x { enabled: !drag.active; NumberAnimation { duration: Kirigami.Units.longDuration; easing.type: Easing.OutCubic } }
-                Behavior on y { enabled: !drag.active; NumberAnimation { duration: Kirigami.Units.longDuration; easing.type: Easing.OutCubic } }
+                Glide on x { enabled: wall.arranging && !drag.active }
+                Glide on y { enabled: wall.arranging && !drag.active }
+                Glide on width { enabled: wall.arranging }
+                Glide on height { enabled: wall.arranging }
 
                 CameraTile {
-                    anchors { fill: parent; margins: Kirigami.Units.smallSpacing }
+                    anchors { fill: parent; margins: wall.margin }
                     camera: cell.modelData
                     opacity: drag.active ? 0.8 : 1
                     onOpenRequested: App.window.openCamera(cell.modelData)
@@ -109,8 +119,17 @@ Kirigami.ScrollablePage {
                     id: drag
                     target: null
                     cursorShape: active ? Qt.ClosedHandCursor : Qt.ArrowCursor
-                    onActiveChanged: drag.active ? App.live.beginDrag(cell.modelData) : App.live.endDrag()
-                    onActiveTranslationChanged: if (drag.active) App.live.dragTo(drag.activeTranslation.x / wall.cellWidth, drag.activeTranslation.y / wall.cellHeight, wall.columns)
+                    onActiveChanged: {
+                        if (drag.active) {
+                            settled.stop()
+                            wall.arranging = true
+                            App.live.beginDrag(cell.modelData)
+                        } else {
+                            App.live.endDrag()
+                            settled.restart()
+                        }
+                    }
+                    onActiveTranslationChanged: if (drag.active) App.live.dragTo(drag.activeTranslation.x, drag.activeTranslation.y, App.live.columns, wall.width, wall.room, wall.margin, wall.minWidth)
                 }
             }
         }

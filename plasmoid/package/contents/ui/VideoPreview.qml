@@ -13,6 +13,11 @@ Rectangle {
     property bool active: true
     /// The picture's true shape (width over height); 0 for the stream's own.
     property real aspect: 0
+    /// The shape to give it room for; the camera's, when `aspect` isn't set.
+    property real shape: aspect
+    /// How tall to be when `width` wide: the picture's shape, but a tall
+    /// one leaves room for what is below.
+    function heightFor(width: real): real { return Math.min(width / (shape > 0 ? shape : 16 / 9), width * 0.8) }
     /// A picture to show until the video starts (a snapshot or thumbnail).
     property url poster
 

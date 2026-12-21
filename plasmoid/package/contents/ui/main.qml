@@ -394,7 +394,7 @@ PlasmoidItem {
 
                 VideoPreview {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: width * 9 / 16
+                    Layout.preferredHeight: heightFor(width)
                     Layout.margins: Kirigami.Units.smallSpacing
                     live: true
                     active: root.expanded && page.QQC2.StackView.status === QQC2.StackView.Active
@@ -451,9 +451,10 @@ PlasmoidItem {
 
                 VideoPreview {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: width * 9 / 16
+                    Layout.preferredHeight: heightFor(width)
                     Layout.margins: Kirigami.Units.smallSpacing
                     active: root.expanded
+                    shape: root.cameraOf(page.item.camera)?.aspect ?? 0
                     source: page.item.clip || ""
                     poster: page.item.thumb || ""
                 }

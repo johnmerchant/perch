@@ -12,7 +12,9 @@ Kirigami.ApplicationWindow {
 
     title: App.client.cameraName(camera)
     width: Kirigami.Units.gridUnit * 40
-    height: Kirigami.Units.gridUnit * 25
+    // The picture's shape, under the toolbar.
+    readonly property real shape: App.client.cameraAspect(camera) || 16 / 9
+    height: Math.min(width / shape, Kirigami.Units.gridUnit * 45) + Kirigami.Units.gridUnit * 2.5
     minimumWidth: Kirigami.Units.gridUnit * 12
     minimumHeight: Kirigami.Units.gridUnit * 8
     visible: true
@@ -39,6 +41,7 @@ Kirigami.ApplicationWindow {
         CameraView {
             anchors.fill: parent
             camera: win.camera
+            color: win.visibility === Window.FullScreen ? "black" : Kirigami.Theme.backgroundColor
             onFullscreenRequested: win.visibility = win.visibility === Window.FullScreen ? Window.Windowed : Window.FullScreen
         }
     }

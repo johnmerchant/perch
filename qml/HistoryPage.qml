@@ -195,6 +195,7 @@ Kirigami.Page {
                     Layout.preferredHeight: 1
                     controlsVisible: false
                     muted: true
+                    shape: App.client.cameraAspect(modelData)
                     unavailableText: qsTr("No recording here")
                     playbackRate: App.settings.historySpeed
                     fallbackImage: page.playStart > 0 ? "" : App.client.mediaUrl("/api/" + modelData + "/latest.webp?height=360")
@@ -219,7 +220,7 @@ Kirigami.Page {
                         }
                     }
                     Controls.Label {
-                        anchors { left: parent.left; top: parent.top; margins: Kirigami.Units.smallSpacing }
+                        anchors { left: tile.picture.left; top: tile.picture.top; margins: Kirigami.Units.smallSpacing }
                         text: App.client.cameraName(tile.modelData)
                         color: "white"
                         font.bold: true
@@ -227,7 +228,7 @@ Kirigami.Page {
                         styleColor: "#80000000"
                     }
                     Controls.ToolButton {
-                        anchors { right: parent.right; top: parent.top }
+                        anchors { right: tile.picture.right; top: tile.picture.top }
                         icon.name: "zoom-in"
                         icon.color: "white"
                         display: Controls.AbstractButton.IconOnly
@@ -250,6 +251,7 @@ Kirigami.Page {
                      ? App.client.recordingSources(page.camera, page.playStart, Math.min(page.playStart + page.window, Date.now() / 1000))
                      : []
             startTime: page.playStart
+            shape: App.client.cameraAspect(page.camera)
             onFullscreenRequested: App.window.fullscreen(sources, false, page.playStart, player.position)
             // The speed is remembered; the video's own button changes it too.
             onPlaybackRateChanged: App.settings.historySpeed = playbackRate
@@ -270,8 +272,6 @@ Kirigami.Page {
                 icon.name: "view-history"
                 text: qsTr("Pick a moment on the timeline")
                 explanation: qsTr("Cards are alerts (red) and detections (orange); grey bars are motion. Hover a lane to preview it, scroll to move along it, and Ctrl+scroll to zoom.")
-                Kirigami.Theme.colorSet: Kirigami.Theme.Complementary
-                Kirigami.Theme.inherit: false
             }
         }
 
@@ -507,8 +507,9 @@ Kirigami.Page {
         onFrameChanged: if (frame.toString() !== "") (aFront ? previewB : previewA).source = frame
         visible: tl.previewCamera !== "" && tl.previewTime > 0 && frame.toString() !== ""
                  && front.status === Image.Ready
+        readonly property real shape: App.client.cameraAspect(tl.previewCamera) || 16 / 9
         width: Kirigami.Units.gridUnit * 12
-        height: width * 9 / 16 + caption.implicitHeight + Kirigami.Units.smallSpacing * 3
+        height: picture.height + caption.implicitHeight + Kirigami.Units.smallSpacing * 3
         x: Math.max(0, Math.min(body.width - width,
             axis.mapToItem(body, 0, 0).x + (tl.previewTime - tl.start) * tl.scale - width / 2))
         y: footerBar.y - height - Kirigami.Units.smallSpacing
@@ -521,7 +522,7 @@ Kirigami.Page {
             id: picture
             x: Kirigami.Units.smallSpacing; y: x
             width: parent.width - x * 2
-            height: width * 9 / 16
+            height: Math.min(width / scrubPreview.shape, width)
             color: "black"
             Image {
                 id: previewA
