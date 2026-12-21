@@ -10,6 +10,8 @@ libc = "0.2"
 cxx = "1.0.95"
 cxx-qt = "0.10"
 cxx-qt-lib = { version = "0.10", features = ["qt_full"] }
+# QApplication, which cxx-qt-lib lacks (src/native.rs).
+cxx-qt-lib-extras = "0.10"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 # TLS through the system's OpenSSL (native-tls), linked dynamically: the
@@ -32,7 +34,8 @@ log = "0.4"
 cxx-qt-build = "0.10"
 
 # No unsafe code of Perch's own. The only exceptions are cxx-qt's bridge
-# modules, whose `unsafe extern "C++"` blocks the macro requires, and the one
+# modules, whose `unsafe extern "C++"` blocks the macro requires, the Qt
+# objects src/native.rs reaches through pointers at start-up, and the one
 # set_var in client_object.rs; each is allowed by name with its reason.
 [lints.rust]
 unsafe_code = "deny"

@@ -23,6 +23,8 @@ fn qml_files(dir: &Path, out: &mut Vec<PathBuf>) {
 
 fn main() {
     println!("cargo::rerun-if-changed=qml");
+    // Included by src/native.rs's bridge; cc doesn't track headers.
+    println!("cargo::rerun-if-changed=src/theme_icon.h");
     let mut files = Vec::new();
     qml_files(Path::new("qml"), &mut files);
     // QtQml.Models: the list models' base class, for qmllint.
@@ -56,7 +58,6 @@ fn main() {
             "src/movement_object.rs",
             "src/native.rs",
         ])
-        .cpp_files(["cpp/app.cpp"])
         .qt_module("Widgets")
         .qt_module("QuickControls2")
         .qt_module("Quick")

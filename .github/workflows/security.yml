@@ -48,7 +48,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # QML has no CodeQL support; cpp/app.cpp is start-up glue only.
+        # QML has no CodeQL support; the only C++ is one inline line
+        # (src/theme_icon.h).
         language: [rust, actions]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
