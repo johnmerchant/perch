@@ -42,8 +42,18 @@ Rectangle {
 
     readonly property bool playing: media.playbackState === MediaPlayer.PlayingState
     readonly property bool hasVideo: media.hasVideo
+    /// The window is on screen. Wayland does not say "minimized", only that
+    /// the window is no longer exposed, which QML cannot see: so a live
+    /// view asks every few seconds.
+    property bool exposed: true
+    Timer {
+        interval: 5000
+        repeat: true
+        running: view.live
+        onTriggered: view.exposed = App.live.windowExposed(view.Window.window)
+    }
     /// Can be seen: shown, in a window that is neither minimized nor hidden.
-    readonly property bool seen: visible && Window.visibility !== Window.Minimized && Window.visibility !== Window.Hidden
+    readonly property bool seen: visible && exposed && Window.visibility !== Window.Minimized && Window.visibility !== Window.Hidden
     readonly property real wallClock: startTime + media.position / 1000
 
     signal fullscreenRequested()
@@ -63,13 +73,16 @@ Rectangle {
         _open()
     }
     function _open(): void {
+        // Setting a source opens it, playing or not: a live stream waits
+        // until it can be seen.
+        if (live && !seen)
+            return
         media.stop()
         // Through "" so that the same URL opens again (a live retry).
         media.source = ""
         media.source = sources.length > _index ? sources[_index] : ""
         media.playbackRate = playbackRate
-        // A live stream plays only while it can be seen.
-        if (media.source.toString() !== "" && autoPlay && (seen || !live))
+        if (media.source.toString() !== "" && autoPlay)
             media.play()
     }
     function seekTo(seconds: real): void { media.position = Math.max(0, seconds * 1000) }
@@ -77,10 +90,16 @@ Rectangle {
 
     onSourcesChanged: reload()
     // Out of sight (hidden, or its window minimized or closed to the
-    // tray), a live stream pauses: stopping it would hold up the window,
-    // and Perch's stream bridge lets go of a paused stream soon after.
+    // tray), a live stream pauses at once: stopping it there would hold up
+    // the window. A paused player still downloads until its buffers fill,
+    // which takes a small stream a minute, so moments later it closes.
     // Seen again, it opens afresh at the live edge.
     onSeenChanged: if (live) { if (seen) reload(); else media.pause() }
+    Timer {
+        interval: 3000
+        running: view.live && !view.seen
+        onTriggered: { media.stop(); media.source = "" }
+    }
     Component.onDestruction: media.stop()
 
     MediaPlayer {

@@ -560,10 +560,11 @@ pub mod qobject {
         #[cxx_name = "activationRequested"]
         fn activation_requested(self: Pin<&mut Self>, token: QString);
 
-        /// The tray applet asked for its status: it is in the panel.
+        /// The tray applet asked for its status: it is in the panel, and
+        /// `expanded` when its popup is open.
         #[qsignal]
         #[cxx_name = "trayPolled"]
-        fn tray_polled(self: Pin<&mut Self>);
+        fn tray_polled(self: Pin<&mut Self>, expanded: bool);
 
         /// An action from the tray applet: one of instance::COMMANDS.
         #[qsignal]
@@ -840,7 +841,7 @@ impl cxx_qt::Initialize for qobject::FrigateClient {
                 .is_ok()
                 .then(|| instance::ACTIVATED.to_owned()),
             instance::Request::Status { expanded } => {
-                let _ = qt_thread.queue(qobject::FrigateClient::tray_polled);
+                let _ = qt_thread.queue(move |this| this.tray_polled(expanded));
                 Some(tray::status(expanded))
             }
             instance::Request::Command(name, arg) => {

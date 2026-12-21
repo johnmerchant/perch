@@ -33,9 +33,11 @@ PlasmoidItem {
     readonly property var notifications: running && status.notifications ? status.notifications : []
     property real now: Date.now() / 1000
 
-    // In the tray while Perch runs; asking for attention while alerts wait.
+    // In the tray while Perch runs. It asks for attention (Plasma pulses the
+    // icon) only for what Perch has notified since the popup or the app was
+    // last open; alerts still to review have the icon's red dot.
     Plasmoid.status: !running ? PlasmaCore.Types.PassiveStatus
-        : alerts > 0 ? PlasmaCore.Types.NeedsAttentionStatus
+        : status.newNotifications === true && !expanded ? PlasmaCore.Types.NeedsAttentionStatus
         : PlasmaCore.Types.ActiveStatus
     Plasmoid.icon: "dev.johnmerchant.Perch-symbolic"
 
@@ -98,7 +100,7 @@ PlasmoidItem {
         onTriggered: root.refresh()
     }
     Timer { id: refreshSoon; interval: 500; onTriggered: root.refresh() }
-    onExpandedChanged: if (expanded) refresh()
+    onExpandedChanged: refresh()
 
     Plasmoid.contextualActions: [
         PlasmaCore.Action {

@@ -142,6 +142,12 @@ pub mod ffi {
         #[cxx_name = "grabWindow"]
         fn grab_window(self: Pin<&mut QQuickWindow>) -> QImage;
 
+        #[cxx_name = "setPersistentGraphics"]
+        fn set_persistent_graphics(self: Pin<&mut QQuickWindow>, persistent: bool);
+
+        #[cxx_name = "setPersistentSceneGraph"]
+        fn set_persistent_scene_graph(self: Pin<&mut QQuickWindow>, persistent: bool);
+
         /// `format` is a C string, or null for the file name's suffix.
         unsafe fn save(
             self: &ImageRef,
@@ -294,8 +300,25 @@ pub fn run_app() -> i32 {
         return 1;
     };
 
+    release_graphics_when_hidden(main.as_mut_ptr());
     screenshot_hook(main.as_mut_ptr());
     app_ref.exec()
+}
+
+/// In the tray the main window is hidden, not closed, and Qt would keep its
+/// graphics context, textures and shaders: let them go, to be made again
+/// when it is shown.
+fn release_graphics_when_hidden(main: *mut cxx_qt::QObject) {
+    // SAFETY: the engine's first root object, just made, which Qt never
+    // moves.
+    let main = unsafe { Pin::new_unchecked(&mut *main) };
+    if let Some(mut window) = main
+        .downcast_pin::<ffi::QWindow>()
+        .and_then(Downcast::downcast_pin::<ffi::QQuickWindow>)
+    {
+        window.as_mut().set_persistent_scene_graph(false);
+        window.set_persistent_graphics(false);
+    }
 }
 
 /// Test hook: `PERCH_SCREENSHOT=file.png` saves the window after
