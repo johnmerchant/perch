@@ -174,7 +174,7 @@ Kirigami.ApplicationWindow {
         else if (kind === "system") go("system", { tab: arg || "overview" })
         else if (kind === "review") go("review", { severity: arg || "alert" })
         else if (kind === "export") { go("live"); exportRange(App.cameras[0], Date.now() / 1000 - 600, Date.now() / 1000 - 300) }
-        else if (kind === "fullscreen") fullscreen([App.client.cameraLiveUrl(App.cameras[0], App.settings.liveStream, true)], true, 0, 0)
+        else if (kind === "fullscreen") fullscreen(App.client.cameraLiveUrls(App.cameras[0], App.settings.liveStream, true), true, 0, 0)
         else if (kind === "livevideo") { App.settings.gridVideo = true; go("live") }
         else if (kind === "signout") { go("settings"); App.client.logout(false); showConnect() }
         else if (kind === "ask") { go("ask"); if (arg) (pageStack.currentItem as AskPage).ask(arg) }

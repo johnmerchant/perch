@@ -17,7 +17,7 @@ VideoView {
     property bool shortcutsEnabled: true
     readonly property ZoomPan zoomPan: zoomer
 
-    sources: [App.client.cameraLiveUrl(camera, App.settings.liveStream, true)]
+    sources: App.client.cameraLiveUrls(camera, App.settings.liveStream, true)
     live: true
     fallbackImage: App.client.image("/api/" + camera + "/latest.webp?h=720")
 

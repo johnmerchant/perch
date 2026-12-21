@@ -122,6 +122,23 @@ impl Config {
         self.live_stream(camera, quality)
     }
 
+    /// The streams to try, in order: the one `live_stream_for` picks, then
+    /// the camera's other (sub or main), so a stream that fails to open
+    /// falls back to one that may not.
+    pub fn live_streams_for(&self, camera: &str, quality: &str, large: bool) -> Vec<String> {
+        let first = self.live_stream_for(camera, quality, large);
+        let other = if first == self.live_stream(camera, "main") {
+            self.live_stream(camera, "sub")
+        } else {
+            self.live_stream(camera, "main")
+        };
+        if other == first {
+            vec![first]
+        } else {
+            vec![first, other]
+        }
+    }
+
     /// The go2rtc stream to watch: the first of the camera's live streams
     /// in the config (the main one), or the last for "sub"; the camera's
     /// name when it lists none.
@@ -732,6 +749,15 @@ mod tests {
         assert_eq!(c.live_stream_for("front_door", "main", false), "front_main");
         assert_eq!(c.live_stream_for("front_door", "sub", true), "front_sub");
         assert_eq!(c.live_stream_for("yard", "auto", true), "yard");
+        assert_eq!(
+            c.live_streams_for("front_door", "auto", false),
+            ["front_sub", "front_main"]
+        );
+        assert_eq!(
+            c.live_streams_for("front_door", "auto", true),
+            ["front_main", "front_sub"]
+        );
+        assert_eq!(c.live_streams_for("yard", "auto", false), ["yard"]);
     }
 
     #[test]

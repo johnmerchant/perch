@@ -3,6 +3,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls as Controls
 import QtQuick.Layouts
+import QtQuick.Window
 import org.kde.kirigami as Kirigami
 import dev.johnmerchant.perch
 
@@ -21,6 +22,34 @@ Controls.ItemDelegate {
     readonly property string activity: App.live.activity(camera, App.live.revision)
     /// The live video is playing (not connecting or failed).
     readonly property bool playingVideo: (videoLoader.item as VideoView)?.playing ?? false
+
+    /// The window can be seen: not minimized, nor closed to the tray.
+    /// Wayland does not say "minimized", only that the window is no longer
+    /// exposed, which QML cannot see: so ask every few seconds.
+    property bool exposed: true
+    readonly property bool seen: exposed && Window.visibility !== Window.Minimized && Window.visibility !== Window.Hidden
+    Timer {
+        interval: 5000
+        repeat: true
+        running: true
+        onTriggered: tile.exposed = App.live.windowExposed(tile.Window.window)
+    }
+    /// Out of sight for a while: the live player is unloaded, its decoders
+    /// with it. Pausing (at once, when out of sight) already stops the
+    /// download; this gives back the memory.
+    property bool dormant: false
+    onSeenChanged: if (seen) dormant = false
+    Timer {
+        interval: 60000
+        running: !tile.seen && !tile.dormant
+        onTriggered: tile.dormant = true
+    }
+    // Once the player and its decoder threads are gone.
+    Timer {
+        interval: 5000
+        running: tile.dormant
+        onTriggered: App.live.releaseMemory()
+    }
 
     signal openRequested()
     signal historyRequested()
@@ -43,13 +72,14 @@ Controls.ItemDelegate {
             anchors.fill: parent
             camera: tile.camera
             visible: !tile.video && tile.enabled_
+            active: visible && tile.seen
         }
         Loader {
             id: videoLoader
             anchors.fill: parent
-            active: tile.video && tile.enabled_
+            active: tile.video && tile.enabled_ && !tile.dormant
             sourceComponent: VideoView {
-                sources: [App.client.cameraLiveUrl(tile.camera, App.settings.liveStream, false)]
+                sources: App.client.cameraLiveUrls(tile.camera, App.settings.liveStream, false)
                 live: true
                 controlsVisible: false
                 muted: true

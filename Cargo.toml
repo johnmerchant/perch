@@ -6,6 +6,7 @@ license = "GPL-3.0-or-later"
 description = "A native Qt/KDE client for the Frigate NVR"
 
 [dependencies]
+libc = "0.2"
 cxx = "1.0.95"
 cxx-qt = "0.10"
 cxx-qt-lib = { version = "0.10", features = ["qt_full"] }

@@ -1280,6 +1280,7 @@ fn main() {
     let mut required: Option<(String, String)> = None;
     let mut viewer = false;
     let mut auth = false;
+    let mut refuse_websockets = false;
     let mut media = PathBuf::from(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../target/mock-frigate"
@@ -1297,9 +1298,12 @@ fn main() {
             // As Frigate on its authenticated port: everything but the
             // login wants the session token, as a cookie or a Bearer.
             "--auth" => auth = true,
+            // As a proxy that drops the Upgrade header: every WebSocket
+            // (events and live video) is refused with a 400.
+            "--refuse-websockets" => refuse_websockets = true,
             _ => {
                 eprintln!(
-                    "usage: mock_frigate [--port N] [--media DIR] [--require-header 'Name: value'] [--viewer] [--auth]"
+                    "usage: mock_frigate [--port N] [--media DIR] [--require-header 'Name: value'] [--viewer] [--auth] [--refuse-websockets]"
                 );
                 std::process::exit(2);
             }
@@ -1336,6 +1340,10 @@ fn main() {
             let (path, q) = split_url(&url);
             if auth && path != "/api/login" && !signed_in(request.headers()) {
                 let _ = request.respond(tiny_http::Response::empty(401));
+                return;
+            }
+            if refuse_websockets && (path == "/ws" || path == "/live/mse/api/ws") {
+                let _ = request.respond(tiny_http::Response::empty(400));
                 return;
             }
             if path == "/ws" {
