@@ -530,10 +530,14 @@ pub mod qobject {
         fn description_updated(self: Pin<&mut Self>, update: QVariant);
 
         /// A review item to notify about (see `frigate::worth_notifying`),
-        /// with its thumbnail as a local file URL, or "".
+        /// with the popup's picture and its thumbnail as local file URLs, or "".
         #[qsignal]
         #[cxx_name = "notifyReview"]
-        fn notify_review(self: Pin<&mut Self>, item: QVariant, image: QString);
+        fn notify_review(self: Pin<&mut Self>, item: QVariant, image: QString, thumb: QString);
+
+        /// Fetch a review item's pictures, then notify about it.
+        #[qinvokable]
+        fn announce(self: &Self, item: &QVariant);
 
         /// Something the user asked for failed.
         #[qsignal]
@@ -1560,13 +1564,26 @@ impl qobject::FrigateClient {
         if previous.as_deref() == Some(severity) {
             return;
         }
+        self.announce_item(item);
+    }
+
+    pub fn announce(&self, item: &QVariant) {
+        self.announce_item(from_variant(item));
+    }
+
+    fn announce_item(&self, item: Value) {
         let qt_thread = self.qt_thread();
         std::thread::spawn(move || {
-            // The thumbnail is written as the segment starts; give it a moment.
+            // The pictures are written as the segment starts; give it a moment.
             std::thread::sleep(std::time::Duration::from_millis(1500));
-            let image = thumbnail(&item).unwrap_or_default();
+            let thumb = thumbnail(&item).unwrap_or_default();
+            let image = crate::popup::picture(&item).unwrap_or_else(|| thumb.clone());
             let _ = qt_thread.queue(move |this| {
-                this.notify_review(to_variant(&item), QString::from(image.as_str()));
+                this.notify_review(
+                    to_variant(&item),
+                    QString::from(image.as_str()),
+                    QString::from(thumb.as_str()),
+                );
             });
         });
     }

@@ -23,6 +23,7 @@ mod movement;
 mod movement_object;
 mod native;
 mod period;
+mod popup;
 mod proxy;
 mod request_object;
 mod servers;

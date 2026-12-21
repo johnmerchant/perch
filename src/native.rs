@@ -378,12 +378,17 @@ fn take_shots(main: *mut cxx_qt::QObject, shot: &str) {
 }
 
 fn save(window: Pin<&mut ffi::QQuickWindow>, file: &str) {
-    let image = window.grab_window();
+    save_image(&window.grab_window(), file, -1);
+}
+
+/// Save a picture, in the format its file name says. `quality` is 0 to 100,
+/// or -1 for the format's own default.
+pub fn save_image(image: &cxx_qt_lib::QImage, file: &str, quality: i32) -> bool {
     // SAFETY: ImageRef is the same C++ class, QImage, under another Rust
     // name: cxx-qt-lib binds no `save`.
-    let image = unsafe { &*std::ptr::from_ref(&image).cast::<ffi::ImageRef>() };
+    let image = unsafe { &*std::ptr::from_ref(image).cast::<ffi::ImageRef>() };
     // SAFETY: a null format means "from the file name".
-    unsafe { image.save(&QString::from(file), std::ptr::null(), -1) };
+    unsafe { image.save(&QString::from(file), std::ptr::null(), quality) }
 }
 
 // Qt emits these; Perch only connects to them, which rustc doesn't count as
