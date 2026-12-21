@@ -22,8 +22,8 @@ The screenshots show test patterns from Perch's mock Frigate
 - **Live**: every camera in a grid (snapshots or live video), or one of
   Frigate's camera groups; each tile shows whether the camera is streaming
   and its latest activity ("Person · 2 min ago"), kept current from
-  Frigate's event socket, and a badge says whether it is live video (a
-  red LIVE) or a snapshot and how often it is taken. Drag tiles to arrange
+  Frigate's event socket. A red dot marks live video; a snapshot has a
+  badge saying how often it is taken, and motion an amber badge. Drag tiles to arrange
   each group, make a panoramic camera wide (two columns), and pick the
   number of columns.
   A camera view with low-latency live video from go2rtc, digital zoom and
