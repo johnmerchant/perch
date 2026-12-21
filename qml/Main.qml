@@ -118,7 +118,7 @@ Kirigami.ApplicationWindow {
             else if (latest.kind === "askabout") root.askAbout(d[0].id)
             else if (latest.kind === "similar") root.go("explore", { similarTo: d[0].id, range: 4 })
             else if (latest.kind === "share") root.share("/api/events/" + d[0].id + "/snapshot.jpg", d[0].camera + "-" + d[0].label + ".jpg", "image/jpeg")
-            else if (latest.kind === "notify") root.sendReviewNotification(d[0], "")
+            else if (latest.kind === "notify") App.client.announce(d[0])
         }
     }
     function testLatest(kind: string, path: string): void {
@@ -672,19 +672,20 @@ Kirigami.ApplicationWindow {
     // ---- Notifications -------------------------------------------------------
 
     // Rust decides what deserves a notification (App.client.notifyReview).
-    function sendReviewNotification(item: var, image: string): void {
+    function sendReviewNotification(item: var, image: string, thumb: string): void {
         const alert = item.severity === "alert"
         const zones = (item.data && item.data.zones) || []
         const n = reviewNotification.createObject(root, {
             review: item,
             eventId: alert ? "alert" : "detection",
             title: qsTr("%1 · %2").arg((App.client.labelsText(item) || qsTr("Motion"))).arg(App.client.cameraName(item.camera)),
-            text: (zones.length ? App.client.labelNamesText(zones) + " · " : "") + App.time(item.start_time),
+            // No time: the popup shows as it happens.
+            text: App.client.labelNamesText(zones),
         }) as Notification
         if (image) n.urls = [new URL(image)]
         n.sendEvent()
         _shown[item.id] = n
-        rememberNotification(Object.assign(withTimes(App.client.trayItem(item, image)), { title: n.title, text: n.text }))
+        rememberNotification(Object.assign(withTimes(App.client.trayItem(item, thumb)), { title: n.title, text: n.text }))
     }
 
     // Notifications still on screen, by review id, so Frigate's generative
@@ -731,7 +732,7 @@ Kirigami.ApplicationWindow {
 
     Connections {
         target: App.client
-        function onNotifyReview(item: var, image: string): void { root.sendReviewNotification(item, image) }
+        function onNotifyReview(item: var, image: string, thumb: string): void { root.sendReviewNotification(item, image, thumb) }
         function onReviewUpdate(u: var): void { if (u.type === "genai") root.summarizeNotification(u.after) }
         function onWatchTriggered(w: var): void {
             if (root.paused || !App.settings.notifyAlerts) return

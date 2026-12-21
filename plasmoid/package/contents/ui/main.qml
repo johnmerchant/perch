@@ -359,9 +359,8 @@ PlasmoidItem {
                                 Layout.fillWidth: true
                                 item: modelData
                                 title: modelData.title || ""
-                                subtitle: modelData.severity === "connection"
-                                    ? new Date(modelData.at).toLocaleTimeString(Qt.locale(), Locale.ShortFormat)
-                                    : (modelData.text || "")
+                                subtitle: new Date(modelData.at).toLocaleTimeString(Qt.locale(), Locale.ShortFormat)
+                                    + (modelData.severity !== "connection" && modelData.text ? " · " + modelData.text : "")
                                 onOpened: item => stack.push(clipPage, { item: item })
                                 onMarkReviewed: id => root.command("reviewed", id)
                             }
