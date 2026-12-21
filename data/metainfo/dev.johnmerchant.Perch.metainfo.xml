@@ -81,6 +81,15 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.2.2" date="2026-12-21">
+      <description>
+        <ul>
+          <li>Fixes a crash at start-up that happened now and then; the tray menu no longer has submenus.</li>
+          <li>Live video pauses when Perch's window is minimized or closed to the tray, and after a minute gives back its memory.</li>
+          <li>Live video falls back to a camera's other stream when one fails to open.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.2.1" date="2026-12-21">
       <description>
         <ul>

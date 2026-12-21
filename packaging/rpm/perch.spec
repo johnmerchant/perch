@@ -6,7 +6,7 @@
 %global debug_package %{nil}
 
 Name:           perch
-Version:        %{!?perch_version:0.2.1}%{?perch_version}
+Version:        %{!?perch_version:0.2.2}%{?perch_version}
 Release:        1%{?dist}
 Summary:        Desktop client for the Frigate NVR
 License:        GPL-3.0-or-later
@@ -101,6 +101,11 @@ appstreamcli validate --no-net %{buildroot}%{_datadir}/metainfo/dev.johnmerchant
 %{_datadir}/icons/hicolor/*/apps/dev.johnmerchant.Perch*
 
 %changelog
+* Mon Dec 21 2026 John Merchant <john@johnmerchant.dev> - 0.2.2-1
+- Fix a crash at start-up now and then (the tray menu)
+- Live video out of sight pauses, then lets go of its memory
+- Start-up code in Rust
+
 * Mon Dec 21 2026 John Merchant <john@johnmerchant.dev> - 0.2.1-1
 - Live grid: a red dot for live video; motion in amber
 
