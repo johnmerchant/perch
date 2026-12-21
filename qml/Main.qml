@@ -586,37 +586,35 @@ Kirigami.ApplicationWindow {
                 root.visible && root.active ? root.hide() : root.showMain()
         }
         menu: Platform.Menu {
+            id: trayMenu
             Platform.MenuItem { text: qsTr("Open Perch"); onTriggered: root.showMain() }
             Platform.MenuItem {
                 text: App.unreviewedAlerts > 0 ? (App.unreviewedAlerts === 1 ? qsTr("Review 1 Alert") : qsTr("Review %1 Alerts").arg(App.unreviewedAlerts)) : qsTr("Review")
                 enabled: App.connected
                 onTriggered: { root.go("review"); root.showMain() }
             }
-            Platform.Menu {
-                id: camerasMenu
-                title: qsTr("Cameras")
-                enabled: App.connected
-                Instantiator {
-                    model: App.cameras
-                    delegate: Platform.MenuItem {
-                        required property string modelData
-                        text: App.client.cameraName(modelData)
-                        onTriggered: root.openCamera(modelData)
-                    }
-                    onObjectAdded: (index, object) => camerasMenu.insertItem(index, object)
-                    onObjectRemoved: (index, object) => camerasMenu.removeItem(object)
+            // No submenus: with the tray's D-Bus menu, Qt hands a submenu
+            // of another kind to QDBusPlatformMenuItem::setMenu, which
+            // writes past it and corrupts the heap (a crash at start-up,
+            // now and then). So cameras and pausing sit in the menu itself.
+            Platform.MenuSeparator {}
+            Instantiator {
+                model: App.connected ? App.cameras : []
+                delegate: Platform.MenuItem {
+                    required property string modelData
+                    text: App.client.cameraName(modelData)
+                    onTriggered: root.openCamera(modelData)
                 }
+                // After Open Perch, Review and the separator.
+                onObjectAdded: (index, object) => trayMenu.insertItem(index + 3, object)
+                onObjectRemoved: (index, object) => trayMenu.removeItem(object)
             }
             Platform.MenuSeparator {}
-            Platform.Menu {
-                title: root.paused ? qsTr("Notifications Paused") : qsTr("Pause Notifications")
-                Platform.MenuItem { text: qsTr("For 30 Minutes"); onTriggered: root.pauseFor(30) }
-                Platform.MenuItem { text: qsTr("For 1 Hour"); onTriggered: root.pauseFor(60) }
-                Platform.MenuItem { text: qsTr("For 8 Hours"); onTriggered: root.pauseFor(480) }
-                Platform.MenuItem { text: qsTr("Until I Resume"); onTriggered: root.pauseFor(0) }
-                Platform.MenuSeparator {}
-                Platform.MenuItem { text: qsTr("Resume"); enabled: root.paused; onTriggered: root.pausedUntil = 0 }
-            }
+            Platform.MenuItem { text: qsTr("Pause Notifications for 30 Minutes"); visible: !root.paused; onTriggered: root.pauseFor(30) }
+            Platform.MenuItem { text: qsTr("Pause Notifications for 1 Hour"); visible: !root.paused; onTriggered: root.pauseFor(60) }
+            Platform.MenuItem { text: qsTr("Pause Notifications for 8 Hours"); visible: !root.paused; onTriggered: root.pauseFor(480) }
+            Platform.MenuItem { text: qsTr("Pause Notifications Until I Resume"); visible: !root.paused; onTriggered: root.pauseFor(0) }
+            Platform.MenuItem { text: qsTr("Resume Notifications"); visible: root.paused; onTriggered: root.pausedUntil = 0 }
             Platform.MenuSeparator {}
             Platform.MenuItem { text: qsTr("Quit"); onTriggered: Qt.quit() }
         }
