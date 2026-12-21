@@ -210,9 +210,11 @@ isn't first on `PATH`.
   when to notify about it.
 - `src/tray.rs`: what the applet shows (`perch --tray-status`) and its
   actions (`perch --tray <command>`).
-- `cpp/`: the application setup. It stays C++ because cxx-qt-lib has no
-  QApplication. Images in QML load through the local proxy, which adds the
-  login token, so the QML engine never sees it.
+- `src/native.rs`: the application setup, bound straight to Qt (the
+  QApplication, the QML engine, the network watch, the screenshot hook).
+  `src/theme_icon.h` is the one line of C++ cxx can't express. Images in
+  QML load through the local proxy, which adds the login token, so the QML
+  engine never sees it.
 - `plasmoid/`: the Plasma tray applet. It runs in plasmashell and holds no
   session: it asks the app. Packages install it to
   `share/plasma/plasmoids/dev.johnmerchant.perch.tray` with the app's absolute path in
