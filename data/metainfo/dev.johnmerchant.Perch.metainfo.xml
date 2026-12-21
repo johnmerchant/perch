@@ -81,6 +81,13 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.2.1" date="2026-12-21">
+      <description>
+        <ul>
+          <li>Live: a red dot marks live video, snapshots show how often they refresh, and motion is shown in amber.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.2.0" date="2026-12-20">
       <description>
         <ul>
