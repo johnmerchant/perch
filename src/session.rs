@@ -181,12 +181,39 @@ impl Session {
         headers: &[(&str, &str)],
         wait: Option<Duration>,
     ) -> Result<http::Response<ureq::Body>, BoxError> {
+        self.send_timed(method, path, body, headers, wait, None)
+    }
+
+    /// `send_waiting`, and the whole body within `whole`, so a server that
+    /// goes quiet halfway doesn't hold a thread for ever.
+    pub fn send_within(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&[u8]>,
+        headers: &[(&str, &str)],
+        wait: Duration,
+        whole: Duration,
+    ) -> Result<http::Response<ureq::Body>, BoxError> {
+        self.send_timed(method, path, body, headers, Some(wait), Some(whole))
+    }
+
+    fn send_timed(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&[u8]>,
+        headers: &[(&str, &str)],
+        wait: Option<Duration>,
+        whole: Option<Duration>,
+    ) -> Result<http::Response<ureq::Body>, BoxError> {
         let run = |req: http::Request<Vec<u8>>| -> Result<http::Response<ureq::Body>, ureq::Error> {
             match wait {
                 Some(w) => self.agent.run(
                     self.agent
                         .configure_request(req)
                         .timeout_recv_response(Some(w))
+                        .timeout_recv_body(whole)
                         .build(),
                 ),
                 None => self.agent.run(req),
