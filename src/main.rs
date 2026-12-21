@@ -24,6 +24,8 @@ mod movement_object;
 mod native;
 mod period;
 mod popup;
+mod power;
+mod power_object;
 mod proxy;
 mod request_object;
 mod servers;

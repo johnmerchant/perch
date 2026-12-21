@@ -25,14 +25,16 @@ Kirigami.ScrollablePage {
         // A setting, kept between runs (also in View and in Settings).
         // Its icon and words say what the grid shows now.
         Kirigami.Action {
-            icon.name: App.settings.gridVideo ? "camera-video" : "camera-photo"
-            text: App.settings.gridVideo ? qsTr("Live Video") : qsTr("Snapshots")
-            tooltip: App.settings.gridVideo
-                ? qsTr("Showing every camera's live video. Click to show snapshots, refreshed every %1 seconds, instead.").arg(App.settings.snapshotInterval)
-                : qsTr("Showing snapshots, refreshed every %1 seconds. Click to play every camera's live video.").arg(App.settings.snapshotInterval)
+            icon.name: App.gridVideo ? "camera-video" : App.videoHeld !== "" ? "battery-profile-powersave" : "camera-photo"
+            text: App.gridVideo ? qsTr("Live Video") : App.videoHeld !== "" ? qsTr("Snapshots · %1").arg(App.videoHeld) : qsTr("Snapshots")
+            tooltip: App.videoHeld !== ""
+                ? qsTr("Showing snapshots, refreshed every %1 seconds, to save power or data. Click to play live video for now.").arg(App.snapshotInterval)
+                : App.gridVideo
+                ? qsTr("Showing every camera's live video. Click to show snapshots, refreshed every %1 seconds, instead.").arg(App.snapshotInterval)
+                : qsTr("Showing snapshots, refreshed every %1 seconds. Click to play every camera's live video.").arg(App.snapshotInterval)
             checkable: true
-            checked: App.settings.gridVideo
-            onToggled: App.settings.gridVideo = checked
+            checked: App.gridVideo
+            onToggled: App.settings.gridVideo = App.saver.switched(App.settings.gridVideo, checked)
         },
         Kirigami.Action {
             icon.name: "view-grid"
