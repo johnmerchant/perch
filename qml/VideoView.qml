@@ -1,4 +1,5 @@
 import QtQuick
+import QtQuick.Window
 import QtQuick.Controls as Controls
 import QtQuick.Layouts
 import QtMultimedia
@@ -38,6 +39,8 @@ Rectangle {
 
     readonly property bool playing: media.playbackState === MediaPlayer.PlayingState
     readonly property bool hasVideo: media.hasVideo
+    /// Can be seen: shown, in a window that is neither minimized nor hidden.
+    readonly property bool seen: visible && Window.visibility !== Window.Minimized && Window.visibility !== Window.Hidden
     readonly property real wallClock: startTime + media.position / 1000
 
     signal fullscreenRequested()
@@ -63,16 +66,18 @@ Rectangle {
         media.source = sources.length > _index ? sources[_index] : ""
         media.playbackRate = playbackRate
         // A live stream plays only while it can be seen.
-        if (media.source.toString() !== "" && autoPlay && (visible || !live))
+        if (media.source.toString() !== "" && autoPlay && (seen || !live))
             media.play()
     }
     function seekTo(seconds: real): void { media.position = Math.max(0, seconds * 1000) }
     function seekBy(seconds: real): void { media.position = Math.max(0, Math.min(media.duration, media.position + seconds * 1000)) }
 
     onSourcesChanged: reload()
-    // Hidden, a live stream pauses (stopping it would hold up the window);
-    // shown again, it opens afresh at the live edge.
-    onVisibleChanged: if (live) { if (visible) reload(); else media.pause() }
+    // Out of sight (hidden, or its window minimized or closed to the
+    // tray), a live stream pauses: stopping it would hold up the window,
+    // and Perch's stream bridge lets go of a paused stream soon after.
+    // Seen again, it opens afresh at the live edge.
+    onSeenChanged: if (live) { if (seen) reload(); else media.pause() }
     Component.onDestruction: media.stop()
 
     MediaPlayer {

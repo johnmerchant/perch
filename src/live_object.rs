@@ -28,6 +28,24 @@ pub mod qobject {
         type QVariant = cxx_qt_lib::QVariant;
         include!("cxx-qt-lib/qrect.h");
         type QRect = cxx_qt_lib::QRect;
+        include!(<QtGui/QWindow>);
+        type QWindow;
+        /// Whether the window is on screen: on Wayland, false while the
+        /// compositor suspends it (minimized, or on another desktop).
+        #[cxx_name = "isExposed"]
+        fn is_exposed(self: &QWindow) -> bool;
+    }
+
+    unsafe extern "RustQt" {
+        /// Whether `window` is on screen. QML can see a window hidden but
+        /// not one minimized (Wayland tells an application only that it is
+        /// suspended, which Qt reports as not exposed): tiles ask this.
+        ///
+        /// # Safety
+        /// `window` is null or a live window, as QML passes it.
+        #[qinvokable]
+        #[cxx_name = "windowExposed"]
+        unsafe fn window_exposed(self: &LiveWall, window: *mut QWindow) -> bool;
     }
 
     extern "RustQt" {
@@ -137,6 +155,12 @@ pub mod qobject {
         /// 0 not known, 1 online, 2 offline (no frames), 3 turned off.
         #[qinvokable]
         fn status(&self, camera: &QString, revision: i32) -> i32;
+
+        /// Give the memory freed by unloaded players back to the system:
+        /// glibc keeps it in each decoder thread's arena otherwise.
+        #[qinvokable]
+        #[cxx_name = "releaseMemory"]
+        fn release_memory(&self);
 
         /// A picture adjustment ("brightness", "contrast", "saturation"),
         /// -1 to 1, 0 for none.
@@ -573,6 +597,21 @@ impl qobject::LiveWall {
                 .activity
                 .text(&camera.to_string(), now(), &self.motion_text().to_string());
         QString::from(text.as_str())
+    }
+
+    pub fn release_memory(&self) {
+        #[cfg(all(target_os = "linux", target_env = "gnu"))]
+        // SAFETY: malloc_trim only hands free memory back to the system.
+        unsafe {
+            libc::malloc_trim(0);
+        }
+    }
+
+    /// # Safety
+    /// `window` is null or points to a live `QWindow`.
+    pub unsafe fn window_exposed(&self, window: *mut qobject::QWindow) -> bool {
+        // SAFETY: QML passes its own window, alive while it asks.
+        unsafe { window.as_ref() }.is_none_or(qobject::QWindow::is_exposed)
     }
 
     pub fn status(&self, camera: &QString, _revision: i32) -> i32 {

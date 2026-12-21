@@ -158,10 +158,12 @@ pub mod qobject {
         fn image(&self, path: &QString) -> QUrl;
 
         /// The camera's live video at `quality` ("auto", "main" or "sub"),
-        /// shown `large` (on its own) or small (in a grid).
+        /// shown `large` (on its own) or small (in a grid): the stream to
+        /// open, then the camera's other stream to fall back to.
         #[qinvokable]
-        #[cxx_name = "cameraLiveUrl"]
-        fn camera_live_url(&self, camera: &QString, quality: &QString, large: bool) -> QUrl;
+        #[cxx_name = "cameraLiveUrls"]
+        fn camera_live_urls(&self, camera: &QString, quality: &QString, large: bool)
+            -> QStringList;
 
         /// Which video codecs this system's media player decodes; live
         /// streams are asked for only those.
@@ -1699,12 +1701,21 @@ impl qobject::FrigateClient {
         }
     }
 
-    pub fn camera_live_url(&self, camera: &QString, quality: &QString, large: bool) -> QUrl {
-        let stream =
+    pub fn camera_live_urls(
+        &self,
+        camera: &QString,
+        quality: &QString,
+        large: bool,
+    ) -> QStringList {
+        let mut urls = QStringList::default();
+        for stream in
             self.rust()
                 .config
-                .live_stream_for(&camera.to_string(), &quality.to_string(), large);
-        self.live_url(&QString::from(stream.as_str()))
+                .live_streams_for(&camera.to_string(), &quality.to_string(), large)
+        {
+            urls.append(QString::from(proxy::live_url(&stream).as_str()));
+        }
+        urls
     }
 
     pub fn set_video_codecs(&self, h264: bool, h265: bool) {

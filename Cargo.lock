@@ -1357,6 +1357,7 @@ dependencies = [
  "cxx-qt-lib",
  "getrandom 0.4.4",
  "keyring",
+ "libc",
  "log",
  "native-tls",
  "nix 0.32.0",
