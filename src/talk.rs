@@ -36,9 +36,9 @@ const SILENT: Duration = Duration::from_secs(3);
 /// Sound goes out in packets this long: `FRAME` samples.
 const PACKET: Duration = Duration::from_millis(20);
 const FRAME: usize = 160;
-/// Keep at most this much sound waiting (a fifth of a second): what is
+/// Keep at most this much sound waiting (half a second): what is
 /// said now matters more.
-const MOST_WAITING: usize = FRAME * 10;
+const MOST_WAITING: usize = FRAME * 25;
 /// go2rtc's WebRTC port, unless its settings say otherwise.
 const GO2RTC_PORT: u16 = 8555;
 

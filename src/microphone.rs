@@ -17,6 +17,9 @@ mod ffi {
         include!("cxx-qt-lib/common.h");
         include!("cxx-qt-lib/qbytearray.h");
         type QByteArray = cxx_qt_lib::QByteArray;
+        include!("cxx-qt-lib/qtypes.h");
+        #[cxx_name = "qsizetype"]
+        type QSizeType = cxx_qt_lib::qsizetype;
         include!(<QtMultimedia/QAudioFormat>);
         type QAudioFormat;
         include!(<QtMultimedia/QAudioSource>);
@@ -46,6 +49,9 @@ mod ffi {
         fn set_channel_count(self: Pin<&mut QAudioFormat>, channels: i32);
         #[cxx_name = "setSampleFormat"]
         fn set_sample_format(self: Pin<&mut QAudioFormat>, format: SampleFormat);
+
+        #[cxx_name = "setBufferSize"]
+        fn set_buffer_size(self: Pin<&mut QAudioSource>, bytes: QSizeType);
 
         /// Open the device; what it hears comes through what this returns,
         /// which belongs to the source.
@@ -84,6 +90,10 @@ const INT16: SampleFormat = SampleFormat(2);
 // use of the emitter.
 const _: fn(Pin<&mut ffi::QIODevice>) = ffi::QIODevice::ready_read;
 
+/// 40 ms of 16-bit sound: how much the device may gather before handing it
+/// over.
+const BUFFER: isize = 640;
+
 /// The open microphone. Dropping it closes the device at once.
 pub struct Microphone {
     source: UniquePtr<ffi::QAudioSource>,
@@ -100,6 +110,8 @@ impl Microphone {
         f.as_mut().set_channel_count(1);
         f.set_sample_format(INT16);
         let mut source = ffi::new_source(format.as_ref()?);
+        // Unasked, a sound server may hand over seconds at a time.
+        source.as_mut()?.set_buffer_size(BUFFER.into());
         let device = source.as_mut()?.start();
         // SAFETY: the source's own, alive until the source stops, and never
         // moved; null when the device did not open.
