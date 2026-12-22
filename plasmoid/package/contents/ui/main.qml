@@ -13,20 +13,15 @@ import org.kde.plasma.plasmoid
 import org.kde.plasma.core as PlasmaCore
 import org.kde.plasma.components as PlasmaComponents3
 import org.kde.plasma.extras as PlasmaExtras
-import org.kde.plasma.plasma5support as P5Support
 import org.kde.kirigami as Kirigami
 import "."
 
 PlasmoidItem {
     id: root
 
-    // The app, as installed; packages put its absolute path here, since
-    // plasmashell's PATH need not have it.
-    readonly property string perch: "@PERCH@".indexOf("@") === 0 ? "perch" : "@PERCH@"
-
-    property var status: null
-    readonly property bool running: !!status && status.running === true
-    readonly property bool connected: running && status.connected === true
+    readonly property alias status: app.status
+    readonly property alias running: app.running
+    readonly property alias connected: app.connected
     readonly property int alerts: connected ? (status.unreviewedAlerts || 0) : 0
     readonly property var cameras: connected && status.cameras ? status.cameras : []
     readonly property var recent: connected && status.recent ? status.recent : []
@@ -44,18 +39,16 @@ PlasmoidItem {
 
     // ---- Talking to the app ----------------------------------------------------
 
-    readonly property string statusCommand: perch + " --tray-status"
-    readonly property string expandedStatusCommand: perch + " --tray-status expanded"
-
-    function refresh() { exec.connectSource(expanded ? expandedStatusCommand : statusCommand) }
-
-    function valid(arg) { return /^[A-Za-z0-9_.:-]{0,128}$/.test(arg) }
-
-    function command(name, arg) {
-        arg = arg === undefined ? "" : String(arg)
-        if (!valid(arg)) return
-        exec.connectSource(perch + " --tray " + name + (arg ? " " + arg : ""))
+    PerchApp {
+        id: app
+        onStatusChanged: root.now = Date.now() / 1000
     }
+
+    function refresh() {
+        app.ask = expanded ? "expanded" : ""
+        app.refresh()
+    }
+    function command(name, arg) { app.command(name, arg) }
 
     /// An action that opens the app: the popup closes.
     function openInApp(name, arg) {
@@ -64,31 +57,12 @@ PlasmoidItem {
     }
 
     function start() {
-        exec.connectSource(perch)
+        app.start()
         root.expanded = false
     }
 
     function cameraItems(camera) { return recent.filter(r => r.camera === camera) }
     function cameraOf(name) { return cameras.find(c => c.name === name) || null }
-
-    P5Support.DataSource {
-        id: exec
-        engine: "executable"
-        connectedSources: []
-        onNewData: (source, data) => {
-            disconnectSource(source)
-            if (source !== root.statusCommand && source !== root.expandedStatusCommand) {
-                if (source !== root.perch) refreshSoon.restart()
-                return
-            }
-            try {
-                root.status = JSON.parse(data.stdout)
-            } catch (e) {
-                root.status = { running: false }
-            }
-            root.now = Date.now() / 1000
-        }
-    }
 
     Timer {
         interval: root.expanded ? 3000 : 10000
@@ -97,8 +71,7 @@ PlasmoidItem {
         triggeredOnStart: true
         onTriggered: root.refresh()
     }
-    Timer { id: refreshSoon; interval: 500; onTriggered: root.refresh() }
-    onExpandedChanged: if (expanded) refresh()
+    onExpandedChanged: refresh()
 
     Plasmoid.contextualActions: [
         PlasmaCore.Action {
