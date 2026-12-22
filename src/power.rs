@@ -196,7 +196,7 @@ fn follow(stop: &UnixStream, changed: impl Fn(Power)) {
             let again = [&battery, &saver]
                 .into_iter()
                 .flatten()
-                .fold(false, |any, f| f.signalled() || any);
+                .any(Followed::signalled);
             if !again {
                 break;
             }
