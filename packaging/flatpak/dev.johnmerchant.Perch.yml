@@ -23,6 +23,9 @@ finish-args:
   # Alerts, and the tray icon (Qt's StatusNotifierItem).
   - --talk-name=org.freedesktop.Notifications
   - --talk-name=org.kde.StatusNotifierWatcher
+  # Whether the computer is on battery, only while the option to save power
+  # is on (src/power.rs).
+  - --system-talk-name=org.freedesktop.UPower
   # Saving clips and exports.
   - --filesystem=xdg-download
 
