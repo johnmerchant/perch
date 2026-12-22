@@ -31,6 +31,8 @@ jobs:
           nix shell nixpkgs#zizmor --command zizmor --offline .github/workflows/
       - name: No agent instruction files
         run: tools/no-agent-files.sh
+      - name: One bridge to each thing (Qt, D-Bus), no copies
+        run: tools/one-bridge.sh
       - name: README takes two minutes to read
         run: tools/readme-length.sh
       - name: QML logic budget (docs/qml.md)
