@@ -29,9 +29,15 @@ Settings {
     property bool notifyAlerts: true
     property bool notifyDetections: false
     property bool notifyConnection: true
-    // Server health: a camera offline for a minute (and back), and free
-    // space for recordings below lowStorageGb.
+    // The health watch (HealthWatchSettings.qml), with notifyConnection
+    // and notifyCameraOffline as its first two checks.
+    property bool healthWatch: true
     property bool notifyCameraOffline: true
+    property bool watchCovered: false
+    property bool watchMoved: false
+    property string watchIgnored: "" // cameras, comma-separated
+    property int watchMinutes: 2
+    // Free space for recordings below lowStorageGb.
     property bool notifyLowStorage: false
     property int lowStorageGb: 50
     property string mutedCameras: "" // comma-separated
