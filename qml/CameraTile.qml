@@ -55,7 +55,10 @@ Controls.ItemDelegate {
     signal openRequested()
     signal historyRequested()
 
-    padding: 0
+    // Each side by name: the desktop style sets its own, which win over
+    // `padding`, and the picture must fill the tile.
+    topPadding: 0; bottomPadding: 0; leftPadding: 0; rightPadding: 0
+    topInset: 0; bottomInset: 0; leftInset: 0; rightInset: 0
     hoverEnabled: true
     Accessible.name: App.client.cameraName(camera)
     onClicked: openRequested()

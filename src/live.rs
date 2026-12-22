@@ -249,8 +249,10 @@ impl Cell {
 
 /// How many rows more must gain in picture, against filling the width.
 const WORTH_NARROWING: f64 = 1.25;
-/// To fit without scrolling, pictures may be this much of `min_width`.
+/// To fit without scrolling, pictures may be this much of `min_width` on
+/// the whole, and the smallest (a tall one, say) this much.
 const FIT_WIDTH: f64 = 2.0 / 3.0;
+const FIT_SMALLEST: f64 = 0.5;
 
 /// Places for `tiles`, in order, each in its picture's own shape so that
 /// none has black borders: the tiles of a row share a height, and a row
@@ -273,16 +275,19 @@ pub fn layout(tiles: &[Tile], columns: i32, room: Room) -> Vec<Cell> {
         if scrolled.is_none() && narrowest(&full, room) >= room.min_width {
             scrolled = Some(full);
         }
-        let cells = place(tiles, &rows, room, fitting(tiles, &rows, room), false);
-        if narrowest(&cells, room) < room.min_width * FIT_WIDTH {
-            continue;
-        }
-        let area: f64 = cells.iter().map(|c| c.width * c.height).sum();
-        if best
-            .as_ref()
-            .is_none_or(|(most, _)| area > most * WORTH_NARROWING)
-        {
-            best = Some((area, cells));
+        for cells in [
+            place(tiles, &rows, room, fitting(tiles, &rows, room), false),
+            even(tiles, &rows, room),
+        ] {
+            let area: f64 = cells.iter().map(|c| c.width * c.height).sum();
+            let good = usual(&cells, room) >= room.min_width * FIT_WIDTH
+                && narrowest(&cells, room) >= room.min_width * FIT_SMALLEST;
+            let better = best
+                .as_ref()
+                .is_none_or(|(most, _)| area > most * WORTH_NARROWING);
+            if good && better {
+                best = Some((area, cells));
+            }
         }
     }
     best.map(|(_, cells)| cells)
@@ -311,15 +316,29 @@ fn fitting(tiles: &[Tile], rows: &[usize], room: Room) -> f64 {
     }
 }
 
+/// Each picture's size, without its margins.
+fn sizes(cells: &[Cell], room: Room) -> impl Iterator<Item = f64> + '_ {
+    cells.iter().map(move |c| {
+        let (w, h) = (c.width - 2.0 * room.margin, c.height - 2.0 * room.margin);
+        w.max(0.0) * h.max(0.0)
+    })
+}
+
+/// How wide a 16:9 picture of this size is.
+fn as_wide(size: f64) -> f64 {
+    (size * 16.0 / 9.0).sqrt()
+}
+
 /// The narrowest picture, a tall one judged as 16:9 of the same size.
 fn narrowest(cells: &[Cell], room: Room) -> f64 {
-    cells
-        .iter()
-        .map(|c| {
-            let (w, h) = (c.width - 2.0 * room.margin, c.height - 2.0 * room.margin);
-            (w.max(0.0) * h.max(0.0) * 16.0 / 9.0).sqrt()
-        })
-        .fold(f64::INFINITY, f64::min)
+    as_wide(sizes(cells, room).fold(f64::INFINITY, f64::min))
+}
+
+/// The pictures' width on the whole, judged likewise.
+fn usual(cells: &[Cell], room: Room) -> f64 {
+    #[allow(clippy::cast_precision_loss)]
+    let count = cells.len().max(1) as f64;
+    as_wide(sizes(cells, room).sum::<f64>() / count)
 }
 
 /// How many tiles go in each row of `columns`; a tile that doesn't fit at
@@ -396,6 +415,47 @@ fn place(tiles: &[Tile], rows: &[usize], room: Room, scale: f64, capped: bool) -
             });
             x += width;
         }
+        y += tall + gaps;
+    }
+    cells
+}
+
+/// The cells of `rows`, all pictures as tall as each other and each row
+/// centred: for shapes so unlike that filling the width makes some tiny.
+fn even(tiles: &[Tile], rows: &[usize], room: Room) -> Vec<Cell> {
+    let gaps = 2.0 * room.margin;
+    #[allow(clippy::cast_precision_loss)]
+    let mut tall = if room.height > 0.0 {
+        room.height / rows.len().max(1) as f64 - gaps
+    } else {
+        f64::INFINITY
+    };
+    let mut start = 0;
+    let row_shapes =
+        |start: usize, n: usize| -> f64 { tiles[start..start + n].iter().map(|t| t.aspect).sum() };
+    #[allow(clippy::cast_precision_loss)]
+    for &n in rows {
+        tall = tall.min((room.width - gaps * n as f64) / row_shapes(start, n));
+        start += n;
+    }
+    let tall = tall.max(1.0 / room.width.max(1.0));
+    let mut cells = Vec::with_capacity(tiles.len());
+    let (mut start, mut y) = (0, 0.0);
+    for &n in rows {
+        #[allow(clippy::cast_precision_loss)]
+        let taken = row_shapes(start, n) * tall + gaps * n as f64;
+        let mut x = ((room.width - taken) / 2.0).max(0.0);
+        for tile in &tiles[start..start + n] {
+            let width = tile.aspect * tall + gaps;
+            cells.push(Cell {
+                x,
+                y,
+                width,
+                height: tall + gaps,
+            });
+            x += width;
+        }
+        start += n;
         y += tall + gaps;
     }
     cells
@@ -754,6 +814,15 @@ mod tests {
             ..ROOM
         };
         assert_eq!(rows(&layout(&tiles(&[HD; 3]), 0, tall)), [1, 1, 1]);
+        // One tall camera doesn't make the rest scroll.
+        let window = Room {
+            width: 900.0,
+            height: 560.0,
+            ..ROOM
+        };
+        let mixed = layout(&tiles(&[0.75, 32.0 / 9.0, 4.0 / 3.0]), 0, window);
+        assert_eq!(rows(&mixed), [2, 1]);
+        assert!(height(&mixed) < window.height + 0.01);
         // A panorama gets a row to itself.
         assert_eq!(
             rows(&layout(&tiles(&[32.0 / 9.0, HD, HD]), 0, ROOM)),
