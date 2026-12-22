@@ -63,6 +63,7 @@ fn main() {
             "src/health_object.rs",
             "src/gamepad_object.rs",
             "src/movement_object.rs",
+            "src/taskbar_object.rs",
             "src/native.rs",
         ])
         .qt_module("Widgets")

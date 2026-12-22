@@ -1,3 +1,5 @@
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Window
 import QtQuick.Controls as Controls
@@ -47,6 +49,35 @@ Rectangle {
     readonly property bool adjusted: brightness !== 0 || contrast !== 0 || saturation !== 0
     /// Where to start (seconds), once the video plays; -1 for the start.
     property real startPosition: -1
+
+    /// A recording's subject and camera, for the desktop's own playback
+    /// controls (RecordingPlayer); without a subject it has none.
+    property string recordingOf: ""
+    property string recordingCamera: ""
+    /// Playing or paused: not finished, failed or yet to load.
+    readonly property bool opened: media.playbackState !== MediaPlayer.StoppedState
+    /// In the tray. A recording pauses there, where nobody can stop it.
+    readonly property bool windowHidden: Window.visibility === Window.Hidden
+    onWindowHiddenChanged: if (windowHidden && !live && playing) media.pause()
+    Loader {
+        active: !view.live && view.recordingOf !== "" && App.settings.mediaControls
+        // Here and not in a file of its own: Qt 6.8 takes no two
+        // types that name each other.
+        sourceComponent: RecordingPlayer {
+            id: remote
+            open: view.opened && !view.windowHidden
+            playing: view.playing
+            title: view.recordingOf
+            subtitle: App.whereAndWhen(App.client.cameraName(view.recordingCamera), view.startTime)
+            position: media.position / 1000
+            length: media.duration / 1000
+            rate: view.playbackRate
+            onPlay: media.play()
+            onPause: media.pause()
+            onSeek: view.seekTo(remote.target)
+            onRaise: App.window.showMain()
+        }
+    }
 
     readonly property bool playing: media.playbackState === MediaPlayer.PlayingState
     readonly property bool hasVideo: media.hasVideo

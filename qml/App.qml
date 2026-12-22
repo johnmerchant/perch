@@ -157,6 +157,10 @@ QtObject {
             : s < 2592000 ? qsTr("%1 d ago").arg(Math.floor(s / 86400))
             : dateTime(ts)
     }
+    /// "Front Door · 14:05", with the date when it isn't today.
+    function whereAndWhen(where: string, ts: real): string {
+        return ts <= 0 ? where : where + " · " + (client.daysAgo(ts) === 0 ? time(ts) : dateTime(ts))
+    }
     function bytes(mb: real): string {
         return mb >= 1024 * 1024 ? qsTr("%1 TB").arg((mb / 1024 / 1024).toFixed(1))
             : mb >= 1024 ? qsTr("%1 GB").arg((mb / 1024).toFixed(1))

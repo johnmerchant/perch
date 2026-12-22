@@ -81,6 +81,10 @@ Settings {
     // which, as `server/camera` comma-separated
     property bool lockScreen: false
     property string lockScreenCameras: ""
+    // The task manager: alerts to review on the icon, and playback controls
+    // while a recording is open (MPRIS, so media keys too).
+    property bool taskBadge: true
+    property bool mediaControls: true
     // Cameras and tracked objects in KRunner's results
     property bool krunner: true
     // Motion search's saved regions: a JSON list of {name, camera, region},

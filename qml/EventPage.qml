@@ -381,7 +381,9 @@ Kirigami.Page {
                     startTime: page.event.start_time
                     startPosition: page.clipFrom
                     shape: App.client.cameraAspect(page.event.camera)
-                    onFullscreenRequested: App.window.fullscreen(sources, false, page.event.start_time, player.position)
+                    recordingOf: qsTr("%1 detected").arg(page.subLabel || App.client.labelName(page.event.label))
+                    recordingCamera: page.event.camera
+                    onFullscreenRequested: App.window.fullscreen(sources, false, page.event.start_time, player.position, recordingOf, recordingCamera)
                 }
             }
         }

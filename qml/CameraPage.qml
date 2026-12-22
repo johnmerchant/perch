@@ -61,7 +61,7 @@ Kirigami.Page {
         Kirigami.Action {
             icon.name: "view-fullscreen"
             text: qsTr("Full Screen")
-            onTriggered: App.window.fullscreen(App.client.cameraLiveUrls(page.camera, App.settings.liveStream, true), true, 0, 0)
+            onTriggered: App.window.fullscreen(App.client.cameraLiveUrls(page.camera, App.settings.liveStream, true), true, 0, 0, "", page.camera)
         },
         Kirigami.Action {
             icon.name: "configure"
@@ -89,7 +89,7 @@ Kirigami.Page {
             Layout.fillHeight: true
             camera: page.camera
             shortcutsEnabled: page.isCurrentPage
-            onFullscreenRequested: App.window.fullscreen(App.client.cameraLiveUrls(page.camera, App.settings.liveStream, true), true, 0, 0)
+            onFullscreenRequested: App.window.fullscreen(App.client.cameraLiveUrls(page.camera, App.settings.liveStream, true), true, 0, 0, "", page.camera)
         }
 
         Kirigami.Separator { Layout.fillHeight: true; visible: side.visible }

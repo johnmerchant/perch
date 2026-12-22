@@ -177,6 +177,16 @@
   taken every 10 seconds, with no names and no controls; a plain background
   if Perch is not running, not signed in or anything else is wrong. Perch
   must be running and signed in. The Flatpak and the Snap cannot do it.
+- **Task manager**: the icon's menu goes to Live, Review and History, and
+  pauses notifications for an hour or resumes them, starting Perch if it
+  isn't running. The icon shows how many alerts wait for review, and how far
+  a clip, export or case is downloaded when Frigate says how large it is.
+  While a recording is open, the window's preview has play and pause, and in
+  History next and previous (alert or detection); so have the Media Player
+  widget, the lock screen and the media keys. They go when it ends, is
+  closed or is hidden to the tray, which pauses it; live video is never a
+  media player. Settings turns off the number and the controls. The
+  window's title says what it shows.
 - **Servers**: several Frigate servers, switched from the sidebar; each
   with a home and an away address, chosen by which answers, and optional
   HTTP headers for a proxy in front of it.

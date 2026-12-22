@@ -53,6 +53,8 @@ cat > "$XDG_CONFIG_HOME/perch/perch.conf" <<CONF
 serverUrl=http://127.0.0.1:$port
 gridVideo=true
 showTray=false
+mediaControls=false
+taskBadge=false
 CONF
 export PERCH_INSTANCE=${PERCH_INSTANCE:--page-check} QT_FORCE_STDERR_LOGGING=1
 export QT_LOGGING_RULES='qml.debug=true;js.debug=true;default.debug=false'

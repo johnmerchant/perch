@@ -90,8 +90,11 @@ Kirigami.Page {
             sources: App.client.recordingSources(page.review.camera, page.start, page.end)
             startTime: page.start
             shape: App.client.cameraAspect(page.review.camera)
+            // Frigate's AI title, when it wrote one.
+            recordingOf: summary.meta?.title || qsTr("%1 detected").arg(App.client.labelsText(page.review) || qsTr("Motion"))
+            recordingCamera: page.review.camera
             fallbackImage: App.client.image(App.client.filePath(page.review.thumb_path))
-            onFullscreenRequested: App.window.fullscreen(sources, false, page.start, player.position)
+            onFullscreenRequested: App.window.fullscreen(sources, false, page.start, player.position, recordingOf, recordingCamera)
         }
 
         Kirigami.Separator { Layout.fillHeight: true }

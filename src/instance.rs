@@ -35,6 +35,34 @@ pub const COMMANDS: &[&str] = &[
     "popup",
 ];
 
+/// A command this copy was started to do, because no copy ran.
+static STARTED_FOR: Mutex<Option<(String, String)>> = Mutex::new(None);
+
+/// Whether to start Perch for a command when no copy runs. (There is
+/// nothing to mark reviewed from outside it.)
+pub fn starts_perch(command: &str) -> bool {
+    command != "reviewed"
+}
+
+/// Whether a command does its work without the window.
+pub fn in_background(command: &str) -> bool {
+    matches!(command, "reviewed" | "pause" | "resume")
+}
+
+/// Whether a command waits for the connection to Frigate: it shows
+/// something of Frigate's.
+pub fn needs_frigate(command: &str) -> bool {
+    !in_background(command) && command != "open"
+}
+
+pub fn start_for(command: &str, argument: &str) {
+    *crate::sync::lock(&STARTED_FOR) = Some((command.to_owned(), argument.to_owned()));
+}
+
+pub fn started_for() -> Option<(String, String)> {
+    crate::sync::lock(&STARTED_FOR).clone()
+}
+
 fn address() -> std::io::Result<SocketAddr> {
     // PERCH_INSTANCE (a test hook) names a separate copy, so a test can run
     // beside the user's own Perch.
@@ -273,6 +301,19 @@ mod tests {
         assert!(!claimed);
         // Nobody listening at all, and the name never frees: run anyway.
         assert!(claim_with(|| false, || None, Duration::from_millis(300)));
+    }
+
+    #[test]
+    fn what_commands_need() {
+        for command in ["section", "camera", "review"] {
+            assert!(needs_frigate(command) && starts_perch(command) && !in_background(command));
+        }
+        // From the task manager's menu, with no Perch running.
+        for command in ["pause", "resume"] {
+            assert!(starts_perch(command) && in_background(command) && !needs_frigate(command));
+        }
+        assert!(!needs_frigate("open") && !in_background("open"));
+        assert!(!starts_perch("reviewed"));
     }
 
     #[test]

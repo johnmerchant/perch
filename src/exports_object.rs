@@ -489,11 +489,17 @@ impl qobject::ExportLibrary {
         let qt_thread = self.qt_thread();
         std::thread::spawn(move || {
             let mut failed = Vec::new();
+            let mut shown = crate::taskbar::Download::new(files.len());
             for (n, (export, name)) in files.iter().enumerate() {
                 let result = match session::current() {
                     None => Err("Not connected.".into()),
-                    Some(s) => s.download(&frigate::file_path(&export.video_path), &dir.join(name)),
+                    Some(s) => s.download_telling(
+                        &frigate::file_path(&export.video_path),
+                        &dir.join(name),
+                        &mut |done, total| shown.report(done, total),
+                    ),
                 };
+                shown.next_part();
                 if let Err(e) = result {
                     failed.push(format!("{name} ({e})"));
                 }

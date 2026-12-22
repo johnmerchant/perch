@@ -212,6 +212,11 @@ The sandbox permissions:
 | `--talk-name=org.kde.StatusNotifierWatcher` | the tray icon |
 | `--filesystem=xdg-download` | saving clips and exports |
 
+The task manager needs no permission. The number on the icon is a broadcast
+signal, which the sandbox lets out. The media player's name,
+`org.mpris.MediaPlayer2.dev.johnmerchant.Perch`, is one Flatpak lets every
+app own that is named after it.
+
 **Gamepads:** Perch reads the kernel's joystick devices, `/dev/input/js*`,
 and only while a PTZ camera's page is in front and the setting is on. No
 package needs a udev rule or a group: systemd's `70-uaccess.rules` lets the
@@ -278,6 +283,9 @@ fetches the KDE runtime from Flathub.
   `sudo snap connect perch:password-manager-service` once, or Perch can't
   keep the password. Nor is `joystick` (moving PTZ cameras with a gamepad):
   `sudo snap connect perch:joystick`.
+- Slot: `mpris`, to be a media player (`org.mpris.MediaPlayer2.perch`) while
+  a recording is open. The number on the task manager's icon goes through
+  the extension's `unity7` plug.
 - **Single instance:** strict confinement only allows abstract sockets named
   under the snap, so in a snap `src/instance.rs` binds
   `snap.perch.perch-<uid>` instead. A snap and an unconfined Perch don't see

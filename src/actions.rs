@@ -318,7 +318,7 @@ fn run_program(
     ))
 }
 
-/// Pause every media player that is playing, over MPRIS.
+/// Pause every media player that is playing, over MPRIS, but Perch's own.
 fn pause_players() -> Result<(), String> {
     use dbus::arg::Variant;
     use dbus::channel::{BusType, Channel};
@@ -340,7 +340,7 @@ fn pause_players() -> Result<(), String> {
     let mut failed = None;
     for name in names
         .iter()
-        .filter(|n| n.starts_with("org.mpris.MediaPlayer2."))
+        .filter(|n| n.starts_with("org.mpris.MediaPlayer2.") && **n != crate::recording::bus_name())
     {
         let get = Message::new_method_call(
             name.as_str(),

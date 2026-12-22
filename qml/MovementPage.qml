@@ -305,7 +305,9 @@ Kirigami.Page {
                         sources: [App.client.mediaUrl("/api/events/" + page.playing + "/clip.mp4")]
                         startTime: page.playingStart
                         shape: App.client.cameraAspect(page.camera)
-                        onFullscreenRequested: App.window.fullscreen(sources, false, page.playingStart, player.position)
+                        recordingOf: qsTr("%1 detected").arg(App.client.labelName((tracks.eventFor(page.playing) || {}).label || ""))
+                        recordingCamera: page.camera
+                        onFullscreenRequested: App.window.fullscreen(sources, false, page.playingStart, player.position, recordingOf, recordingCamera)
                         // Where the object is now, on its path.
                         Rectangle {
                             readonly property point at: tracks.pointAt(page.playing, clipVideo.wallClock)
