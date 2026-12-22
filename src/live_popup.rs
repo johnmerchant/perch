@@ -59,7 +59,7 @@ pub fn parse(payload: &str) -> Option<Tracked> {
 }
 
 /// The desktops (`XDG_CURRENT_DESKTOP`) that are known to have
-/// wlr-layer-shell, so that the window is on top for sure. LayerShellQt
+/// wlr-layer-shell, so that the window is on top for sure. `LayerShellQt`
 /// doesn't say when the compositor lacks it.
 pub fn keeps_on_top(desktops: &str) -> bool {
     const KNOWN: &[&str] = &[
