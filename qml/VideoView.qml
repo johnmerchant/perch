@@ -31,6 +31,9 @@ Rectangle {
     /// The picture's shape until the video says (a camera's, from Frigate);
     /// 0 when not known.
     property real shape: 0
+    /// A live view's camera, whose last picture is shown while the video
+    /// connects.
+    property string liveCamera
     /// Where the picture is, for what goes over it.
     readonly property Item picture: frame
     /// Digital zoom: the picture is shown as `point * zoom + (panX, panY)`.
@@ -62,6 +65,22 @@ Rectangle {
     property int _index: 0
     property string _error: ""
     property bool _unplayable: false // needs a codec this system lacks
+    property int _failures: 0 // in a row, of a live stream
+    property bool _stalled: false // for more than a moment
+    /// Live video is moving.
+    readonly property bool _flowing: live && media.hasVideo && playing && media.position > 0 && !_stalled
+    property bool _flowed: false
+    property real _lastSeen: 0 // when it last did (Unix seconds)
+    on_FlowingChanged: {
+        _lastSeen = Date.now() / 1000
+        // Closed because nobody could see it is not dropped.
+        _flowed = _flowing || (_flowed && seen)
+    }
+    Timer {
+        interval: 2000
+        running: view.live && media.mediaStatus === MediaPlayer.StalledMedia
+        onTriggered: view._stalled = true
+    }
 
     function reload(): void {
         _index = 0
@@ -98,6 +117,7 @@ Rectangle {
                 view._index++
                 view._open()
             } else if (view.live) {
+                view._failures++
                 view._unplayable = App.client.liveUnplayable(media.source)
                 view._error = view._unplayable
                     ? qsTr("This camera's video can't be played here.") + " " + App.codecHelp
@@ -116,10 +136,13 @@ Rectangle {
             media.position = to
         }
         onMediaStatusChanged: {
+            if (mediaStatus !== MediaPlayer.StalledMedia)
+                view._stalled = false
             if (mediaStatus === MediaPlayer.EndOfMedia && view.live)
                 retry.restart()
             if (mediaStatus === MediaPlayer.BufferedMedia || mediaStatus === MediaPlayer.LoadedMedia) {
                 view._error = ""
+                view._failures = 0
                 retry.interval = 2000
             }
         }
@@ -181,6 +204,7 @@ Rectangle {
             width: aspect > 0 ? Math.min(roomWidth, roomHeight * aspect) : roomWidth
             height: aspect > 0 ? width / aspect : roomHeight
             fillMode: aspect > 0 ? VideoOutput.Stretch : VideoOutput.PreserveAspectFit
+            endOfStreamPolicy: VideoOutput.KeepLastFrame
             visible: !view.adjusted
         }
         MultiEffect {
@@ -193,9 +217,26 @@ Rectangle {
         }
     }
 
+    // Until live video comes, and when it drops: the last picture, which
+    // fades into the video.
+    Loader {
+        id: lastPicture
+        readonly property bool wanted: view.live && view.liveCamera !== "" && !view._flowing && view.sources.length > 0
+        anchors.fill: frame
+        active: wanted || opacity > 0
+        opacity: wanted ? 1 : 0
+        Behavior on opacity { enabled: !lastPicture.wanted; NumberAnimation { duration: Kirigami.Units.longDuration } }
+        sourceComponent: LastPicture {
+            camera: view.liveCamera
+            reconnecting: view._flowed || view._failures > 0
+            video: view._flowed ? output : null
+            videoTime: view._lastSeen
+            latest: view.fallbackImage
+        }
+    }
     Controls.BusyIndicator {
         anchors.centerIn: parent
-        running: view._error === "" && view.sources.length > 0
+        running: view._error === "" && !lastPicture.wanted && view.sources.length > 0
                  && (media.mediaStatus === MediaPlayer.LoadingMedia
                      || media.mediaStatus === MediaPlayer.StalledMedia
                      || (media.mediaStatus === MediaPlayer.BufferingMedia && !media.hasVideo))
@@ -204,13 +245,15 @@ Rectangle {
     // Keeps the message readable over the snapshot shown meanwhile.
     Rectangle {
         anchors.fill: frame
-        visible: view._error !== ""
+        visible: message.visible
         color: Qt.rgba(0, 0, 0, 0.6)
     }
     Kirigami.PlaceholderMessage {
+        id: message
         anchors.centerIn: parent
         width: frame.width - Kirigami.Units.gridUnit * 4
-        visible: view._error !== ""
+        // A live view that lost its stream says why only if it stays lost.
+        visible: view._error !== "" && (!lastPicture.wanted || view._unplayable || view._failures > 2)
         icon.name: view._unplayable ? "data-warning" : view.live ? "network-disconnect" : "emblem-error"
         text: view._error
         helpfulAction: view.live ? null : retryAction

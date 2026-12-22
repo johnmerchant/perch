@@ -14,7 +14,8 @@
     unsafe_code,
     clippy::multiple_unsafe_ops_per_block,
     clippy::unnecessary_box_returns,
-    clippy::float_cmp
+    clippy::float_cmp,
+    clippy::too_many_arguments
 )]
 
 #[cxx_qt::bridge]
@@ -109,7 +110,6 @@ pub mod qobject {
         /// old layout); a picture is about `min_width` wide or more. A tile
         /// being dragged keeps its place (QML moves it).
         #[qinvokable]
-        #[allow(clippy::too_many_arguments)]
         fn placement(
             &self,
             camera: &QString,
@@ -152,7 +152,6 @@ pub mod qobject {
         /// (as for `placement`): the others make room where it would land.
         #[qinvokable]
         #[cxx_name = "dragTo"]
-        #[allow(clippy::too_many_arguments)]
         fn drag_to(
             self: Pin<&mut Self>,
             dx: f64,
@@ -526,7 +525,6 @@ impl qobject::LiveWall {
         live::layout(&tiles, columns, room)
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn placement(
         &self,
         camera: &QString,
@@ -604,7 +602,6 @@ impl qobject::LiveWall {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     pub fn drag_to(
         mut self: Pin<&mut Self>,
         dx: f64,

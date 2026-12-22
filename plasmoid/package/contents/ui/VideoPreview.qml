@@ -3,6 +3,7 @@
 // headless.
 import QtQuick
 import QtMultimedia
+import QtQuick.Effects
 import org.kde.kirigami as Kirigami
 
 Rectangle {
@@ -39,12 +40,32 @@ Rectangle {
     }
     Timer { id: retry; interval: 2000; onTriggered: { player.stop(); player.play() } }
 
+    readonly property bool waiting: !player.hasVideo || player.playbackState !== MediaPlayer.PlayingState
     Image {
+        id: posterImage
         anchors.fill: parent
         fillMode: Image.PreserveAspectFit
         source: preview.poster
-        visible: !player.hasVideo || player.playbackState !== MediaPlayer.PlayingState
+        retainWhileLoading: true
+        visible: preview.waiting && !preview.live
         asynchronous: true
+    }
+    // Not live yet: the last picture is grey, and says so.
+    MultiEffect {
+        anchors.fill: parent
+        source: posterImage
+        visible: preview.waiting && preview.live && posterImage.status === Image.Ready
+        saturation: -1
+        brightness: -0.25
+    }
+    Rectangle {
+        visible: preview.waiting && preview.live
+        anchors { left: parent.left; bottom: parent.bottom; margins: Kirigami.Units.smallSpacing }
+        width: connecting.implicitWidth + Kirigami.Units.largeSpacing * 2
+        height: connecting.implicitHeight + Kirigami.Units.smallSpacing
+        radius: height / 2
+        color: Qt.rgba(0, 0, 0, 0.6)
+        Text { id: connecting; anchors.centerIn: parent; text: qsTr("Connecting…"); color: "white"; font: Kirigami.Theme.smallFont }
     }
     VideoOutput {
         id: output

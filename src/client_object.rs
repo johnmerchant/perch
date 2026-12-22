@@ -182,6 +182,18 @@ pub mod qobject {
         #[cxx_name = "liveUnplayable"]
         fn live_unplayable(&self, url: &QUrl) -> bool;
 
+        /// The last picture of `camera` kept on this computer, to show while
+        /// its video connects, or empty. Asking has a newer one fetched, at
+        /// most once a minute.
+        #[qinvokable]
+        #[cxx_name = "lastPicture"]
+        fn last_picture(&self, camera: &QString) -> QUrl;
+
+        /// When it was taken (Unix seconds), or 0.
+        #[qinvokable]
+        #[cxx_name = "lastPictureTime"]
+        fn last_picture_time(&self, camera: &QString) -> f64;
+
         /// Why the live stream at `url` last failed to open; empty if it
         /// has not.
         #[qinvokable]
@@ -1757,6 +1769,16 @@ impl qobject::FrigateClient {
 
     pub fn live_unplayable(&self, url: &QUrl) -> bool {
         proxy::unplayable(&url.to_string())
+    }
+
+    pub fn last_picture(&self, camera: &QString) -> QUrl {
+        tray::last_picture(&camera.to_string())
+            .map_or_else(QUrl::default, |(url, _)| QUrl::from(url.as_str()))
+    }
+
+    pub fn last_picture_time(&self, camera: &QString) -> f64 {
+        #[allow(clippy::cast_precision_loss)]
+        tray::last_picture(&camera.to_string()).map_or(0.0, |(_, time)| time as f64)
     }
 
     pub fn live_problem(&self, url: &QUrl) -> QString {

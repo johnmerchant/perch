@@ -84,6 +84,7 @@ Controls.ItemDelegate {
                 sources: App.client.cameraLiveUrls(tile.camera, App.settings.liveStream, false)
                 aspect: App.client.cameraAspect(tile.camera)
                 live: true
+                liveCamera: tile.camera
                 color: "black"
                 controlsVisible: false
                 muted: true
