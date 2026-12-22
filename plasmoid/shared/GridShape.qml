@@ -1,5 +1,5 @@
 // The columns and rows that make `count` pictures of one shape largest in
-// a space.
+// a space. Qt Quick alone: the lock screen uses it too.
 import QtQuick
 
 QtObject {

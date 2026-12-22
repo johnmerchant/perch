@@ -85,10 +85,19 @@ isn't first on `PATH`.
   engine never sees it.
 - `plasmoid/`: Perch's Plasma parts, which run in plasmashell and hold no
   session: they ask the app. `package/` is the tray applet, `cameras/` the
-  desktop widget, and `shared/` the QML they have in common, which
+  desktop widget, `wallpaper/` the wallpaper, and `shared/` the QML they have in common, which
   `packaging/install.sh` puts in each, with the app's absolute path in place
   of `@PERCH@`. The widget asks with `perch --tray-status cameras`, which
   gives the cameras alone and does not count as the tray applet polling.
+- `src/lock.rs`: pictures for the lock screen. Its greeter takes the password
+  and is not sandboxed: it runs as the user, and only keeps Qt Quick off the
+  network. So the wallpaper asks the app for nothing there: while the screen
+  is locked, and only with the setting on, Perch writes the allowed cameras'
+  pictures to `$XDG_RUNTIME_DIR/perch-lock` (this user's, in memory), and
+  the wallpaper's `Lock.qml` draws those files. They are named by the minute
+  they are good for, and removed on unlocking. The greeter crashes if a
+  wallpaper's `main.qml` does not compile, so that file imports only what
+  Plasma's own wallpapers do, and the rest is behind a `Loader`.
 - `qml/`: the Kirigami UI. `App.qml` holds the shared state; `Main.qml` the
   window, navigation, tray and notifications. Files stay in one directory:
   cxx-qt names compiled QML by file name. Logic belongs in Rust, not here:

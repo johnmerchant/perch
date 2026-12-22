@@ -28,6 +28,7 @@ mod live;
 mod live_object;
 mod live_popup;
 mod live_popup_object;
+mod lock;
 mod logger;
 mod model;
 mod motion;
@@ -63,7 +64,9 @@ fn main() {
     }
     session::init_tls();
     client_object::migrate_autostart();
+    lock::remove();
     let code = native::run_app();
+    lock::allow(Vec::new());
     events::settle();
     std::process::exit(code);
 }

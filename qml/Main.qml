@@ -690,6 +690,11 @@ Kirigami.ApplicationWindow {
     }
     onTrayStateChanged: App.client.setTrayState(trayState)
 
+    // What the lock screen may show: nothing, unless Settings says so.
+    readonly property list<string> lockScreenCameras: App.connected && App.settings.lockScreen
+        ? App.client.lockScreenCameras(App.settings.lockScreenCameras, App.cameras) : []
+    onLockScreenCamerasChanged: App.client.allowOnLockScreen(lockScreenCameras)
+
     Connections {
         target: App.client
         function onTrayPolled(expanded: bool): void {

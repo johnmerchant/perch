@@ -224,6 +224,7 @@ FormCard.FormCardPage {
         }
     }
 
+    LockScreenSettings {}
     KRunnerSettings {}
 
     MotionPresets { id: presets; json: App.settings.motionPresets }

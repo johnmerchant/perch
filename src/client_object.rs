@@ -343,6 +343,34 @@ pub mod qobject {
         #[cxx_name = "withCameraMuted"]
         fn with_camera_muted(&self, muted: &QString, camera: &QString, on: bool) -> QString;
 
+        /// Whether this copy can put pictures on the lock screen (see
+        /// `lock`).
+        #[qinvokable]
+        #[cxx_name = "lockScreenAvailable"]
+        fn lock_screen_available(&self) -> bool;
+
+        /// Those of `cameras` that `chosen` (the setting) allows on the lock
+        /// screen, for the server in use.
+        #[qinvokable]
+        #[cxx_name = "lockScreenCameras"]
+        fn lock_screen_cameras(&self, chosen: &QString, cameras: &QStringList) -> QStringList;
+
+        /// Whether `chosen` allows `camera`, of the server in use.
+        #[qinvokable]
+        #[cxx_name = "onLockScreen"]
+        fn on_lock_screen(&self, chosen: &QString, camera: &QString) -> bool;
+
+        /// `chosen` with `camera`, of the server in use, allowed or not.
+        #[qinvokable]
+        #[cxx_name = "withOnLockScreen"]
+        fn with_on_lock_screen(&self, chosen: &QString, camera: &QString, on: bool) -> QString;
+
+        /// Let the lock screen show these cameras and no others; none turns
+        /// it off.
+        #[qinvokable]
+        #[cxx_name = "allowOnLockScreen"]
+        fn allow_on_lock_screen(&self, cameras: &QStringList);
+
         /// The colour a label's paths are drawn in: the one chosen in
         /// `colours` (the setting, `label=#rrggbb` pairs), else its own.
         #[qinvokable]
@@ -590,7 +618,7 @@ pub mod qobject {
 }
 
 use crate::variant::{from_variant, string_list, to_variant};
-use crate::{events, frigate, instance, model, movement, proxy, servers, session, tray};
+use crate::{events, frigate, instance, lock, model, movement, proxy, servers, session, tray};
 use core::pin::Pin;
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{QColor, QString, QStringList, QUrl, QVariant};
@@ -2043,6 +2071,33 @@ impl qobject::FrigateClient {
 
     pub fn with_camera_muted(&self, muted: &QString, camera: &QString, on: bool) -> QString {
         QString::from(frigate::with_muted(&muted.to_string(), &camera.to_string(), on).as_str())
+    }
+
+    pub fn lock_screen_available(&self) -> bool {
+        lock::available()
+    }
+
+    pub fn lock_screen_cameras(&self, chosen: &QString, cameras: &QStringList) -> QStringList {
+        let cameras: Vec<String> = cameras.iter().map(ToString::to_string).collect();
+        string_list(lock::chosen(
+            &chosen.to_string(),
+            &self.rust().active_server.to_string(),
+            &cameras,
+        ))
+    }
+
+    pub fn on_lock_screen(&self, chosen: &QString, camera: &QString) -> bool {
+        let server = self.rust().active_server.to_string();
+        !lock::chosen(&chosen.to_string(), &server, &[camera.to_string()]).is_empty()
+    }
+
+    pub fn with_on_lock_screen(&self, chosen: &QString, camera: &QString, on: bool) -> QString {
+        let entry = format!("{}/{camera}", self.rust().active_server);
+        QString::from(frigate::with_muted(&chosen.to_string(), &entry, on).as_str())
+    }
+
+    pub fn allow_on_lock_screen(&self, cameras: &QStringList) {
+        lock::allow(cameras.iter().map(ToString::to_string).collect());
     }
 
     pub fn label_colour(&self, colours: &QString, label: &QString) -> QColor {

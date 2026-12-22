@@ -77,6 +77,10 @@ Settings {
     property bool closeToTray: true
     property bool startHidden: false
     property bool showMenubar: true
+    // Cameras on Plasma's lock screen (LockScreenSettings): whether, and
+    // which, as `server/camera` comma-separated
+    property bool lockScreen: false
+    property string lockScreenCameras: ""
     // Cameras and tracked objects in KRunner's results
     property bool krunner: true
     // Motion search's saved regions: a JSON list of {name, camera, region},
