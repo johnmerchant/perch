@@ -992,7 +992,7 @@ mod tests {
         w.add(item("1.5-a", "front", "alert", &[], t), Duration::ZERO);
         for _ in 0..PATIENCE {
             w.next_job();
-            assert!(scratch.names().is_empty());
+            assert_eq!(scratch.names(), Vec::<String>::new());
         }
         w.next_job();
         assert_eq!(scratch.names().len(), 1);
