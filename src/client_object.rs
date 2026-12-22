@@ -770,6 +770,7 @@ static NETWORK_WATCHER: std::sync::Mutex<Option<cxx_qt::CxxQtThread<qobject::Fri
 /// The network changed (Qt's `QNetworkInformation`): check which of the
 /// server's addresses answers now.
 fn network_changed() {
+    crate::health_object::network_changed();
     if let Some(qt_thread) = crate::sync::lock(&NETWORK_WATCHER).as_ref() {
         let _ = qt_thread.queue(qobject::FrigateClient::recheck_soon);
     }

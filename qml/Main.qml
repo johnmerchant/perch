@@ -644,7 +644,8 @@ Kirigami.ApplicationWindow {
         }
     }
 
-    readonly property string trayTooltip: !App.connected ? qsTr("Not connected")
+    readonly property string trayTooltip: healthMonitor.problemSummary !== "" ? healthMonitor.problemSummary
+        : !App.connected ? qsTr("Not connected")
         : !App.client.online ? qsTr("Reconnecting…")
         : App.unreviewedAlerts > 0 ? (App.unreviewedAlerts === 1 ? qsTr("1 alert to review") : qsTr("%1 alerts to review").arg(App.unreviewedAlerts))
         : (App.cameras.length === 1 ? qsTr("Watching 1 camera") : qsTr("Watching %1 cameras").arg(App.cameras.length))
@@ -690,10 +691,28 @@ Kirigami.ApplicationWindow {
             if (name === "open") root.showMain()
             else if (name === "section") { if (root.sections[arg]) { root.go(arg); root.showMain() } }
             else if (name === "camera") { if (App.cameras.indexOf(arg) >= 0) root.openCamera(arg) }
+            else if (name === "history") { if (App.cameras.indexOf(arg) >= 0) root.openHistory(arg, 0) }
+            else if (name === "event") { if (App.connected) { root.openEventId(arg); root.showMain() } }
             else if (name === "review") reviewFetch.sendTo("GET", "/api/review/" + encodeURIComponent(arg), undefined)
             else if (name === "reviewed") App.client.markReviewed([arg])
             else if (name === "pause") root.pauseFor(parseInt(arg) || 0)
             else if (name === "resume") root.pausedUntil = 0
+        }
+    }
+
+    // Results in KRunner and the application launcher; choosing one is a
+    // command, as the tray's are.
+    KRunnerResults {
+        id: krunner
+        enabled: App.settings.krunner
+        cameras: App.client.cameras
+        titles: App.client.cameraNames(App.client.cameras)
+        labels: App.client.labels
+        timeFormat: Qt.locale().timeFormat(Locale.ShortFormat)
+        dateFormat: Qt.locale().dateFormat(Locale.ShortFormat)
+        onChosen: {
+            App.client.setActivationToken(krunner.token)
+            App.client.trayCommand(krunner.command, krunner.argument)
         }
     }
 
@@ -796,88 +815,70 @@ Kirigami.ApplicationWindow {
         }
     }
 
-    // Connection lost for a minute, and back.
-    property bool _lostNotified: false
-    Timer {
-        interval: 60000
-        running: App.connected && !App.client.online
-        onTriggered: {
-            if (!App.settings.notifyConnection) return
-            root._lostNotified = true
-            const note = connectionNotification.createObject(root, {
-                title: qsTr("Lost the connection to Frigate"),
-                text: qsTr("Perch keeps trying; alerts may be missed until it is back.")
-            }) as Notification
-            note.sendEvent()
-            root.rememberNotification({ title: qsTr("Lost the connection to Frigate"), text: "", severity: "connection" })
-        }
-    }
-    Connections {
-        target: App.client
-        function onOnlineChanged(): void {
-            if (App.client.online && root._lostNotified) {
-                root._lostNotified = false
-                const note = connectionNotification.createObject(root, {
-                    title: qsTr("Connected to Frigate again"),
-                    text: ""
-                }) as Notification
-                note.sendEvent()
-                root.rememberNotification({ title: qsTr("Connected to Frigate again"), text: "", severity: "connection" })
-            }
-        }
-    }
-    // Server health, read from Frigate while Perch runs: for the System
-    // page, and to say when a camera is offline for a minute (and back) or
-    // storage runs low. Rust decides when (health::Monitor).
+    // Is Frigate still watching? The server's health, read from Frigate
+    // while Perch runs, for the System page, and what is wrong with it or
+    // its cameras. Rust decides what to tell, and when (watch::Watch).
     readonly property FrigateHealth health: FrigateHealth {
         id: healthMonitor
         configJson: App.client.configJson
         cameraState: App.client.cameraState
         pushedStats: App.client.stats
-        notifyOffline: App.settings.notifyCameraOffline
+        connected: App.connected
+        online: App.client.online
+        needsLogin: App.client.needsLogin
+        unattended: App.settings.serverUrl !== "" && !root.visible
+        watching: App.settings.healthWatch
+        watchServer: App.settings.notifyConnection
+        watchFrames: App.settings.notifyCameraOffline
+        watchCovered: App.settings.watchCovered
+        watchMoved: App.settings.watchMoved
+        watchIgnored: App.settings.watchIgnored
+        watchMinutes: App.settings.watchMinutes
         lowStorageGb: App.settings.notifyLowStorage ? App.settings.lowStorageGb : 0
         paused: root.paused
         onNotice: {
-            const kind = healthMonitor.noticeKind, camera = healthMonitor.noticeCamera
-            const title = kind === "offline" ? qsTr("%1 is offline").arg(camera)
-                : kind === "online" ? qsTr("%1 is back online").arg(camera)
-                : qsTr("Storage for recordings is low")
-            const text = kind === "offline" ? qsTr("Frigate has had no frames from it for a minute.")
-                : kind === "online" ? ""
-                : qsTr("%1 free. Frigate removes the oldest recordings when it runs out.").arg(App.bytes(healthMonitor.noticeFree))
+            const storage = healthMonitor.noticeKind === "storage"
             const note = healthNotification.createObject(root, {
-                title: title, text: text, tab: kind === "storage" ? "storage" : "cameras",
-                iconName: kind === "offline" ? "network-disconnect" : kind === "online" ? "network-connect" : "drive-harddisk"
+                title: storage ? qsTr("Storage for recordings is low") : healthMonitor.noticeTitle,
+                text: storage ? qsTr("%1 free. Frigate removes the oldest recordings when it runs out.").arg(App.bytes(healthMonitor.noticeFree)) : healthMonitor.noticeText,
+                iconName: storage ? "drive-harddisk" : healthMonitor.noticeIcon,
+                eventId: healthMonitor.noticeKind === "server" ? "connection" : "health",
+                tab: healthMonitor.noticeKind,
+                moved: storage ? "" : healthMonitor.noticeMoved
             }) as Notification
             note.sendEvent()
-            root.rememberNotification({ title: title, text: text, severity: "connection" })
+            root.rememberNotification({ title: note.title, text: note.text, severity: "connection" })
         }
+    }
+    // Started in the tray before the server, or the network, was up.
+    Timer {
+        interval: 60000
+        repeat: true
+        running: healthMonitor.unattended && healthMonitor.watching && healthMonitor.watchServer
+            && !App.connected && !App.client.busy && !App.client.needsLogin
+        onTriggered: App.client.connectToServer()
     }
     Component {
         id: healthNotification
         Notification {
             id: hn
             property string tab
+            property string moved
             componentName: "perch"
-            eventId: "health"
             autoDelete: true
             defaultAction: NotificationAction {
-                label: qsTr("Open System")
+                label: hn.tab === "server" ? qsTr("Open Perch") : qsTr("Open System")
                 onActivated: {
                     App.client.setActivationToken(hn.xdgActivationToken)
-                    root.go("system", { tab: hn.tab })
+                    if (hn.tab !== "server") root.go("system", { tab: hn.tab })
                     root.showMain()
                 }
             }
-        }
-    }
-    Component {
-        id: connectionNotification
-        Notification {
-            componentName: "perch"
-            eventId: "connection"
-            iconName: "network-disconnect"
-            autoDelete: true
+            actions: hn.moved === "" ? [] : [acceptView]
+            readonly property NotificationAction acceptView: NotificationAction {
+                label: qsTr("Keep New View")
+                onActivated: healthMonitor.acceptView(hn.moved)
+            }
         }
     }
 }

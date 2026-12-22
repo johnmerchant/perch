@@ -162,6 +162,8 @@ pub mod ffi {
 
         #[Self = "QNetworkInformation"]
         fn instance() -> *mut QNetworkInformation;
+
+        fn reachability(self: &QNetworkInformation) -> Reachability;
     }
 
     // cxx-qt-lib's generic helpers, instantiated for the types above.
@@ -420,6 +422,18 @@ const _: fn(Pin<&mut ffi::QNetworkInformation>, NetworkReachability) =
     ffi::QNetworkInformation::reachability_changed;
 const _: fn(Pin<&mut ffi::QNetworkInformation>, NetworkTransportMedium) =
     ffi::QNetworkInformation::transport_medium_changed;
+
+/// Whether this computer has no network at all, as far as Qt knows. (A home
+/// network without the internet counts as one: Frigate may well be there.)
+/// For the Qt thread.
+pub fn network_down() -> bool {
+    /// `QNetworkInformation::Reachability::Disconnected`.
+    const DISCONNECTED: i32 = 1;
+    let info = ffi::QNetworkInformation::instance();
+    // SAFETY: Qt's own instance, which lives as long as the application;
+    // null when no backend loaded.
+    unsafe { info.as_ref() }.is_some_and(|i| i.reachability().0 == DISCONNECTED)
+}
 
 /// Call `changed` when the network's reachability or transport medium
 /// changes, if Qt has a network information backend here.
