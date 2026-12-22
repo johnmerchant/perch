@@ -476,10 +476,12 @@ mod tests {
 
     fn client(addr: std::net::SocketAddr) -> tungstenite::WebSocket<std::net::TcpStream> {
         let tcp = std::net::TcpStream::connect(addr).unwrap();
-        read_at_once(&tcp);
-        tungstenite::client(format!("ws://{addr}/ws"), tcp)
+        let ws = tungstenite::client(format!("ws://{addr}/ws"), tcp)
             .unwrap()
-            .0
+            .0;
+        // Not before: a busy machine may take longer over the handshake.
+        read_at_once(ws.get_ref());
+        ws
     }
 
     #[test]

@@ -53,6 +53,8 @@ Settings {
     property int livePopupLinger: 5
     property int livePopupLongest: 60
     property bool livePopupInstead: false // of a notification
+    // System-wide keys, assigned in the desktop's settings
+    property bool globalShortcuts: false
     // Tray and window
     property bool showTray: true
     property bool closeToTray: true

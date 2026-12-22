@@ -48,6 +48,8 @@ isn't first on `PATH`.
   opens and closes, from Frigate's `events` messages.
   `qml/LivePopupHost.qml` makes its window, and only then loads
   LayerShellQt (`qml/LivePopupLayer.qml`).
+- `src/shortcuts.rs` and `src/shortcuts_object.rs`: system-wide keys, from
+  Plasma or the desktop portal, over D-Bus. The tests run their own bus.
 - `src/instance.rs`: one instance per user; launching again raises it. The
   same socket answers the tray applet, for this user only.
 - `src/health.rs`, `src/health_object.rs`: the server's health (load,

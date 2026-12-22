@@ -36,6 +36,8 @@ mod proxy;
 mod request_object;
 mod servers;
 mod session;
+mod shortcuts;
+mod shortcuts_object;
 mod sync;
 mod timeline;
 mod tray;
@@ -56,6 +58,7 @@ fn main() {
     session::init_tls();
     client_object::migrate_autostart();
     let code = native::run_app();
+    shortcuts_object::stop();
     events::settle();
     std::process::exit(code);
 }

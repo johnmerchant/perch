@@ -112,6 +112,14 @@
   Sway, Hyprland, COSMIC and others). Elsewhere, GNOME included, it is an
   ordinary window: the desktop decides where it goes and whether it is on
   top, so alerts are always notified about as well.
+- **Global shortcuts** (off until you turn them on in Settings): keys that
+  work in any app, to show or hide Perch, to open or close each camera's
+  live pop-up, and to pause or resume notifications. Perch assigns none
+  itself: choose them in System Settings, Shortcuts, under Perch. In the
+  Flatpak or Snap, and on other desktops, the desktop's portal asks which
+  keys to use, where it supports that. The same actions are commands, for
+  any other way to run one: `perch --tray toggle`, `perch --tray popup
+  <camera>` and `perch --tray pausetoggle`.
 - **KRunner**: while Perch runs, type a camera's name in KRunner or the
   application launcher to open it or its history, or an object, camera and
   time to find what Frigate tracked: "person", "person yesterday", "car

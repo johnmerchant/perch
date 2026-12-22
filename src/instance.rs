@@ -31,8 +31,18 @@ pub enum Request {
 /// The tray's actions, and KRunner's. Arguments are camera names, review and
 /// tracked object ids, section names or minutes.
 pub const COMMANDS: &[&str] = &[
-    "open", "section", "camera", "history", "event", "review", "reviewed", "pause", "resume",
+    "open",
+    "section",
+    "camera",
+    "history",
+    "event",
+    "review",
+    "reviewed",
+    "pause",
+    "resume",
     "popup",
+    "toggle",
+    "pausetoggle",
 ];
 
 fn address() -> std::io::Result<SocketAddr> {
@@ -224,6 +234,10 @@ mod tests {
         assert_eq!(
             parse("command popup front_door"),
             Some(Request::Command("popup".into(), "front_door".into()))
+        );
+        assert_eq!(
+            parse("command pausetoggle"),
+            Some(Request::Command("pausetoggle".into(), String::new()))
         );
         assert_eq!(
             parse("command open"),
