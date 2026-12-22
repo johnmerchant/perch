@@ -9,6 +9,9 @@ use ureq::http;
 
 pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
+/// A WebSocket to Frigate.
+pub type Socket = tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<std::net::TcpStream>>;
+
 const KEYRING_SERVICE: &str = "perch";
 
 pub struct Session {
@@ -243,13 +246,7 @@ impl Session {
 
     /// Open a WebSocket on this server (e.g. `/ws`), with the token and the
     /// same one-time re-login on a refused handshake.
-    pub fn websocket(
-        &self,
-        path: &str,
-    ) -> Result<
-        tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<std::net::TcpStream>>,
-        BoxError,
-    > {
+    pub fn websocket(&self, path: &str) -> Result<Socket, BoxError> {
         use tungstenite::client::IntoClientRequest;
         let mut retried = false;
         loop {
@@ -288,6 +285,16 @@ impl Session {
                 Err(e) => return Err(e.to_string().into()),
             }
         }
+    }
+}
+
+/// The TCP connection under a WebSocket.
+pub fn tcp(ws: &Socket) -> Option<&std::net::TcpStream> {
+    use tungstenite::stream::MaybeTlsStream;
+    match ws.get_ref() {
+        MaybeTlsStream::NativeTls(s) => Some(s.get_ref()),
+        MaybeTlsStream::Plain(s) => Some(s),
+        _ => None,
     }
 }
 

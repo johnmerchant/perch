@@ -36,6 +36,12 @@ Kirigami.Page {
             onTriggered: App.window.openHistory(page.camera, 0)
         },
         Kirigami.Action {
+            icon.name: "media-seek-backward"
+            text: qsTr("Last %1 Seconds").arg(App.settings.preRollSeconds)
+            visible: App.preRoll.keeps(page.camera, App.preRoll.revision)
+            onTriggered: App.window.pageStack.push(Qt.resolvedUrl("PreRollPage.qml"), { camera: page.camera })
+        },
+        Kirigami.Action {
             icon.name: "search"
             text: qsTr("Motion Search")
             visible: motionSearch.available

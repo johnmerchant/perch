@@ -23,7 +23,15 @@ Kirigami.Page {
     // runs leave the server's data alone.)
     Component.onCompleted: if (!review.has_been_reviewed && App.client.env("PERCH_PAGE") === "") App.client.markReviewed([review.id])
 
+    readonly property int preRollClip: App.preRoll.clipFor(review.id, App.preRoll.revision)
+
     actions: [
+        Kirigami.Action {
+            icon.name: "media-seek-backward"
+            text: qsTr("What Led Up to This")
+            visible: page.preRollClip !== 0
+            onTriggered: App.window.pageStack.push(Qt.resolvedUrl("PreRollPage.qml"), { camera: page.review.camera, clip: page.preRollClip })
+        },
         Kirigami.Action {
             icon.name: "view-history"
             text: qsTr("Show in History")

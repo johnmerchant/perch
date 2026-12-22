@@ -59,7 +59,7 @@ const TIMING: Timing = Timing {
 const MAX_BACKOFF: Duration = Duration::from_secs(15);
 /// A connection that lasted this long was healthy: the next drop starts
 /// the backoff again.
-const HEALTHY: Duration = Duration::from_secs(30);
+pub const HEALTHY: Duration = Duration::from_secs(30);
 
 /// Why a connection ended.
 #[derive(Debug, PartialEq)]
@@ -70,16 +70,10 @@ enum Ended {
     Dropped(String),
 }
 
-type Socket = tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<std::net::TcpStream>>;
-
-fn set_poll(ws: &mut Socket, poll: Duration) {
-    use tungstenite::stream::MaybeTlsStream;
-    let tcp = match ws.get_mut() {
-        MaybeTlsStream::NativeTls(s) => s.get_ref(),
-        MaybeTlsStream::Plain(s) => &*s,
-        _ => return,
-    };
-    let _ = tcp.set_read_timeout(Some(poll));
+fn set_poll(ws: &session::Socket, poll: Duration) {
+    if let Some(tcp) = session::tcp(ws) {
+        let _ = tcp.set_read_timeout(Some(poll));
+    }
 }
 
 /// Read messages from an open socket until it ends, sending the outbox's
@@ -161,7 +155,7 @@ fn run(session: Arc<Session>, outbox: mpsc::Receiver<(String, String)>, on_event
                 if quiet {
                     log::info!("event socket: connected again");
                 }
-                set_poll(&mut ws, TIMING.poll);
+                set_poll(&ws, TIMING.poll);
                 let hello = envelope("onConnect", "");
                 let ended = match ws.send(tungstenite::Message::text(hello)) {
                     Ok(()) => pump(&mut ws, &outbox, &on_event, TIMING, &current),

@@ -7,8 +7,10 @@
 //!   Range through so clips seek and HLS (`/vod/...`) works.
 //! - `/<secret>/live/<stream>`: a camera's live stream as one endless
 //!   fragmented MP4, bridged from go2rtc's MSE WebSocket.
+//! - `/<secret>/preroll/<clip>`: a clip pre-roll keeps (see `preroll`),
+//!   which needs no Frigate.
 
-use crate::session;
+use crate::{preroll, session};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::io::Read;
@@ -152,6 +154,11 @@ pub fn live_url(stream: &str) -> String {
     format!("{}/live/{}", base(), percent_encode(stream))
 }
 
+/// A clip `preroll` keeps.
+pub fn clip_url(id: i32) -> String {
+    format!("{}/preroll/{id}", base())
+}
+
 fn handle(request: tiny_http::Request, prefix: &str) {
     let url = request.url().to_owned();
     let Some(rest) = url.strip_prefix(prefix) else {
@@ -162,6 +169,8 @@ fn handle(request: tiny_http::Request, prefix: &str) {
         forward(request, path)
     } else if let Some(stream) = rest.strip_prefix("live/") {
         live(request, &percent_decode(stream))
+    } else if let Some(id) = rest.strip_prefix("preroll/") {
+        kept_clip(request, id)
     } else {
         request.respond(Response::empty(404)).map_err(Into::into)
     };
@@ -252,34 +261,99 @@ impl Read for ChannelReader {
     }
 }
 
-fn live(request: tiny_http::Request, stream: &str) -> Result<(), session::BoxError> {
-    let Some(s) = session::current() else {
-        request.respond(Response::empty(503))?;
+/// The bytes a Range header asks for of `len`, first and last; None when it
+/// asks for none there are. Anything but one plain range is all of them.
+fn byte_range(header: Option<&str>, len: u64) -> Option<(u64, u64)> {
+    let last = len.checked_sub(1)?;
+    let all = Some((0, last));
+    let Some((from, to)) = header
+        .and_then(|h| h.trim().strip_prefix("bytes="))
+        .and_then(|r| r.split_once('-'))
+    else {
+        return all;
+    };
+    match (from.trim().parse::<u64>(), to.trim().parse::<u64>()) {
+        (Ok(from), Ok(to)) => (from <= to && from <= last).then(|| (from, to.min(last))),
+        (Ok(from), Err(_)) if to.trim().is_empty() => (from <= last).then_some((from, last)),
+        (Err(_), Ok(n)) if from.trim().is_empty() => (n > 0).then(|| (len.saturating_sub(n), last)),
+        _ => all,
+    }
+}
+
+fn kept_clip(request: tiny_http::Request, id: &str) -> Result<(), session::BoxError> {
+    let Some(clip) = id.parse().ok().and_then(preroll::clip) else {
+        request.respond(Response::empty(404))?;
         return Ok(());
     };
-    let path = format!("/live/mse/api/ws?src={}", percent_encode(stream));
-    let mut ws = match s.websocket(&path) {
-        Ok(ws) => ws,
-        Err(e) => {
-            // Frigate (go2rtc) could not be reached for it: the player
-            // tries again, backing off, and the tile says why.
-            failed(stream, &e.to_string());
-            request.respond(Response::from_string(e.to_string()).with_status_code(502))?;
-            return Ok(());
-        }
+    let len = clip.len();
+    let range = request
+        .headers()
+        .iter()
+        .find(|h| h.field.equiv("range"))
+        .map(|h| h.value.as_str().to_owned());
+    let Some((from, to)) = byte_range(range.as_deref(), len) else {
+        request.respond(Response::empty(416))?;
+        return Ok(());
     };
+    let mut headers: Vec<Header> = [
+        ("content-type", "video/mp4"),
+        ("cache-control", "no-store"),
+        ("accept-ranges", "bytes"),
+    ]
+    .into_iter()
+    .filter_map(|(k, v)| header(k, v))
+    .collect();
+    if range.is_some() {
+        headers.extend(header("content-range", &format!("bytes {from}-{to}/{len}")));
+    }
+    let size = to - from + 1;
+    let response = Response::new(
+        StatusCode(if range.is_some() { 206 } else { 200 }),
+        headers,
+        clip.reader(from).take(size),
+        usize::try_from(size).ok(),
+        None,
+    );
+    // The player wants to know the length.
+    request.respond(response.with_chunked_threshold(usize::MAX))?;
+    Ok(())
+}
+
+/// Why go2rtc gives no video for a stream.
+pub enum Refusal {
+    /// Frigate (or go2rtc) could not be reached for it.
+    Unreachable(String),
+    /// go2rtc said no: no such stream, or none of its codecs offered.
+    Refused(String),
+    /// It hung up without a word.
+    Closed,
+    Broken(tungstenite::Error),
+}
+
+/// Open the WebSocket for a stream's live video.
+pub fn dial(s: &session::Session, stream: &str) -> Result<session::Socket, Refusal> {
+    let path = format!("/live/mse/api/ws?src={}", percent_encode(stream));
+    s.websocket(&path).map_err(|e| {
+        // The player tries again, backing off, and the tile says why.
+        failed(stream, &e.to_string());
+        Refusal::Unreachable(e.to_string())
+    })
+}
+
+/// Ask for the video in a codec this system plays. go2rtc answers with the
+/// codec it chose, or an error when the camera's codec is not among those
+/// offered. Any video that came with the answer is returned.
+pub fn negotiate(ws: &mut session::Socket, stream: &str) -> Result<Option<Vec<u8>>, Refusal> {
     let codecs = mse_codecs(
         DECODES_H264.load(Ordering::Relaxed),
         DECODES_H265.load(Ordering::Relaxed),
     );
     ws.send(tungstenite::Message::text(
         serde_json::json!({ "type": "mse", "value": codecs }).to_string(),
-    ))?;
-    // go2rtc answers with the codec it chose, or an error when the camera's
-    // codec is not among those offered: tell the player before any video.
-    let mut first = None;
+    ))
+    .map_err(Refusal::Broken)?;
     loop {
-        match ws.read()? {
+        match ws.read().map_err(Refusal::Broken)? {
             tungstenite::Message::Text(t) => {
                 let v: serde_json::Value = serde_json::from_str(&t).unwrap_or_default();
                 if v["type"] == "mse" {
@@ -287,7 +361,7 @@ fn live(request: tiny_http::Request, stream: &str) -> Result<(), session::BoxErr
                     if crate::sync::lock(&PROBLEMS).remove(stream).is_some() {
                         log::info!("live video {stream}: playing again");
                     }
-                    break;
+                    return Ok(None);
                 }
                 log::debug!("live {stream}: {t}");
                 if v["type"] == "error" {
@@ -296,22 +370,65 @@ fn live(request: tiny_http::Request, stream: &str) -> Result<(), session::BoxErr
                         crate::sync::lock(&UNPLAYABLE).insert(stream.to_owned());
                     }
                     failed(stream, &format!("go2rtc: {message}"));
-                    request.respond(Response::from_string(message).with_status_code(415))?;
                     let _ = ws.close(None);
-                    return Ok(());
+                    return Err(Refusal::Refused(message));
                 }
             }
-            tungstenite::Message::Binary(data) => {
-                first = Some(data.to_vec());
-                break;
-            }
-            tungstenite::Message::Close(_) => {
-                request.respond(Response::empty(502))?;
-                return Ok(());
-            }
+            tungstenite::Message::Binary(data) => return Ok(Some(data.to_vec())),
+            tungstenite::Message::Close(_) => return Err(Refusal::Closed),
             _ => {}
         }
     }
+}
+
+/// Answer with live video, as it comes from `rx`.
+fn stream_video(
+    request: tiny_http::Request,
+    rx: mpsc::Receiver<Vec<u8>>,
+) -> Result<(), session::BoxError> {
+    let reader = ChannelReader {
+        rx,
+        buf: Vec::new(),
+        pos: 0,
+    };
+    let headers: Vec<Header> = [("content-type", "video/mp4"), ("cache-control", "no-store")]
+        .into_iter()
+        .filter_map(|(k, v)| header(k, v))
+        .collect();
+    request.respond(Response::new(StatusCode(200), headers, reader, None, None))?;
+    Ok(())
+}
+
+fn live(request: tiny_http::Request, stream: &str) -> Result<(), session::BoxError> {
+    let Some(s) = session::current() else {
+        request.respond(Response::empty(503))?;
+        return Ok(());
+    };
+    // Pre-roll may be downloading this stream already: one is enough.
+    if let Some(rx) = preroll::join(stream) {
+        return stream_video(request, rx);
+    }
+    // Tell the player of a refusal before any video.
+    let opened = dial(&s, stream).and_then(|mut ws| {
+        let first = negotiate(&mut ws, stream)?;
+        Ok((ws, first))
+    });
+    let (mut ws, first) = match opened {
+        Ok(opened) => opened,
+        Err(Refusal::Unreachable(e)) => {
+            request.respond(Response::from_string(e).with_status_code(502))?;
+            return Ok(());
+        }
+        Err(Refusal::Refused(message)) => {
+            request.respond(Response::from_string(message).with_status_code(415))?;
+            return Ok(());
+        }
+        Err(Refusal::Closed) => {
+            request.respond(Response::empty(502))?;
+            return Ok(());
+        }
+        Err(Refusal::Broken(e)) => return Err(e.into()),
+    };
     // A few seconds of video at most; if the player stops reading, the
     // bridge blocks rather than buffering without bound.
     let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(256);
@@ -343,17 +460,7 @@ fn live(request: tiny_http::Request, stream: &str) -> Result<(), session::BoxErr
         }
         let _ = ws.close(None);
     });
-    let reader = ChannelReader {
-        rx,
-        buf: Vec::new(),
-        pos: 0,
-    };
-    let headers: Vec<Header> = [("content-type", "video/mp4"), ("cache-control", "no-store")]
-        .into_iter()
-        .filter_map(|(k, v)| header(k, v))
-        .collect();
-    request.respond(Response::new(StatusCode(200), headers, reader, None, None))?;
-    Ok(())
+    stream_video(request, rx)
 }
 
 /// How long a live bridge waits for a player that has stopped reading
@@ -445,6 +552,31 @@ mod tests {
         assert_eq!(percent_decode("%🐦"), "%🐦");
         assert_eq!(percent_decode("a%4"), "a%4");
         assert_eq!(percent_decode("%41%2f"), "A/");
+    }
+
+    #[test]
+    fn ranges_of_a_clip() {
+        let r = |h: &str| byte_range(Some(h), 100);
+        assert_eq!(byte_range(None, 100), Some((0, 99)));
+        assert_eq!(r("bytes=0-"), Some((0, 99)));
+        assert_eq!(r("bytes=10-19"), Some((10, 19)));
+        assert_eq!(r("bytes=90-900"), Some((90, 99)));
+        assert_eq!(r("bytes=-10"), Some((90, 99)));
+        assert_eq!(r("bytes=-900"), Some((0, 99)));
+        assert_eq!(r("bytes=100-"), None);
+        assert_eq!(r("bytes=20-10"), None);
+        assert_eq!(r("bytes=-0"), None);
+        for odd in [
+            "",
+            "bytes=",
+            "bytes=-",
+            "bytes=a-b",
+            "bytes=0-1,5-6",
+            "lines=1-2",
+        ] {
+            assert_eq!(r(odd), Some((0, 99)), "{odd}");
+        }
+        assert_eq!(byte_range(None, 0), None);
     }
 
     #[test]

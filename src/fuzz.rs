@@ -5,8 +5,8 @@
 
 #![allow(clippy::many_single_char_names)]
 use crate::{
-    cases, chat_object, events, explore_object, faces_object, frigate, health, instance, live,
-    model, motion, movement, movement_object, period, proxy, timeline,
+    cases, chat_object, events, explore_object, faces_object, fmp4, frigate, health, instance,
+    live, model, motion, movement, movement_object, period, preroll, proxy, timeline,
 };
 use serde_json::{json, Map, Value};
 
@@ -835,5 +835,74 @@ fn movement_never_panics() {
         let set = movement::with_colour(&colours, &label, &r.text());
         let _ = movement::colour(&set, &label);
         assert!(movement::valid_colour(&movement::colour(&set, &r.text())).is_some());
+    }
+}
+
+/// Live video with bytes changed, cut out, repeated and split anywhere:
+/// pre-roll's ring stays within its limits, and what it cuts still parses.
+#[test]
+fn damaged_live_video_never_panics() {
+    use fmp4::{sample, Part, Reader};
+    use std::io::Read;
+    use std::time::Duration;
+    let mut r = Rng(0x4d50_3420_4d50_3420);
+    for _ in 0..ROUNDS / 3 {
+        let mut stream = sample::init(0);
+        for n in 0..30_u64 {
+            stream.extend(match r.below(12) {
+                0 => sample::frame(2, r.next(), 1024, sample::KEY, b"sound"),
+                1 => sample::full(u32::try_from(n * 9000).unwrap(), sample::KEY),
+                2 => sample::init(1),
+                3 => sample::frame(1, r.next(), 9000, sample::KEY, b"leap"),
+                _ => sample::video(n, r.below(300)),
+            });
+        }
+        for _ in 0..r.below(5) {
+            let at = r.below(stream.len());
+            match r.below(3) {
+                0 => stream[at] = u8::try_from(r.below(256)).unwrap(),
+                1 => {
+                    let to = (at + r.below(100)).min(stream.len());
+                    stream.drain(at..to);
+                }
+                _ => stream[at] ^= 0x80,
+            }
+        }
+        let cap = 500 + r.below(6000) as u64;
+        let mut ring = preroll::Ring::new(Duration::from_millis(900), cap).unwrap();
+        let mut reader = Reader::default();
+        let mut now = Duration::ZERO;
+        let mut rest = &stream[..];
+        while !rest.is_empty() {
+            let (piece, more) = rest.split_at(1 + r.below(rest.len().min(700)));
+            rest = more;
+            now += Duration::from_millis(r.below(200) as u64);
+            if reader.feed(piece, |p| ring.push(p, now).unwrap()).is_err() {
+                break;
+            }
+            assert!(ring.len() <= cap);
+            if r.chance(10) {
+                let after = Duration::from_millis(r.below(500) as u64);
+                let Some(clip) = ring.cut(now, after, 0.0).unwrap() else {
+                    continue;
+                };
+                let mut bytes = Vec::new();
+                clip.reader(0).read_to_end(&mut bytes).unwrap();
+                let mut damaged = false;
+                Reader::default()
+                    .feed(&bytes, |p| damaged |= p == Part::Damaged)
+                    .unwrap();
+                assert!(!damaged);
+            }
+        }
+    }
+    // Nothing like video at all.
+    for _ in 0..ROUNDS {
+        let mut reader = Reader::default();
+        let junk: Vec<u8> = (0..r.below(200))
+            .map(|_| r.next().to_le_bytes()[0])
+            .collect();
+        let _ = reader.feed(&junk, |_| {});
+        let _ = reader.feed(r.text().as_bytes(), |_| {});
     }
 }

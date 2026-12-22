@@ -6,6 +6,7 @@ mod events;
 mod explore_object;
 mod exports_object;
 mod faces_object;
+mod fmp4;
 mod frigate;
 #[cfg(test)]
 mod fuzz;
@@ -24,6 +25,8 @@ mod movement_object;
 mod native;
 mod period;
 mod popup;
+mod preroll;
+mod preroll_object;
 mod proxy;
 mod request_object;
 mod servers;

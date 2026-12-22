@@ -42,6 +42,17 @@ QtObject {
         layout: app.settings.liveLayout
         onLayoutChanged: app.settings.liveLayout = app.live.layout
     }
+    /// The last seconds of some cameras' video, kept on this computer.
+    readonly property PreRoll preRoll: PreRoll {
+        configJson: app.client.configJson
+        cameras: app.settings.preRollCameras
+        seconds: app.settings.preRollSeconds
+        full: app.settings.preRollFull
+        detections: app.settings.notifyDetections
+        active: app.settings.preRoll && app.client.connected
+        onSaved: saveError === "" ? app.noticeRaised(qsTr("Saved %1").arg(app.client.fileName(savedTo)))
+            : app.errorRaised(qsTr("Could not save: %1").arg(saveError))
+    }
     /// A camera in a window of its own: `createObject(App.client, { camera })`
     /// (owned by the client, so the garbage collector leaves it).
     readonly property Component cameraWindow: Component { CameraWindow {} }

@@ -1183,7 +1183,10 @@ fn upgrade(
 
 /// Frigate's event socket: every camera's state, then the new state of
 /// whatever Perch switches.
-fn events_socket(request: tiny_http::Request) {
+///
+/// With `alert_after`, a person comes to the front door that many seconds
+/// after Perch connects, and again each time it is due when Perch pings.
+fn events_socket(request: tiny_http::Request, alert_after: Option<f64>) {
     let Some(mut ws) = upgrade(request) else {
         return;
     };
@@ -1208,7 +1211,21 @@ fn events_socket(request: tiny_http::Request) {
     }
     let _ = send(&mut ws, "front_door/motion", "ON");
     let _ = send(&mut ws, "front_door/all", "1");
+    let mut alerted = now();
     loop {
+        if let Some(wait) = alert_after.filter(|w| alerted + w <= now()) {
+            alerted = now();
+            let id = format!("{alerted:.6}-alert");
+            let after = json!({
+                "id": id, "camera": "front_door", "start_time": alerted, "end_time": null,
+                "severity": "alert", "has_been_reviewed": false, "thumb_path": "",
+                "data": {"detections": [], "objects": ["person"], "sub_labels": [],
+                         "zones": ["porch"], "audio": []},
+            });
+            let update = json!({"type": "new", "before": after, "after": after}).to_string();
+            eprintln!("alert {id} after {wait} s");
+            let _ = send(&mut ws, "reviews", &update);
+        }
         // Answer "camera/feature/set" with its new state, as Frigate does.
         match ws.read() {
             Ok(tungstenite::Message::Text(t)) => {
@@ -1232,8 +1249,11 @@ fn events_socket(request: tiny_http::Request) {
     }
 }
 
-/// go2rtc's MSE socket: the codec, then the camera's fragmented MP4 in real
-/// time, a fragment a second.
+/// How long the live video made by tools/mock-frigate-media.sh is.
+const LIVE_SECONDS: f64 = 600.0;
+
+/// go2rtc's MSE socket: the codec, then the camera's ten minutes of
+/// fragmented MP4 in real time, a frame to a fragment.
 fn live_socket(request: tiny_http::Request, media: &Path, src: &str) {
     let camera = camera_in(src);
     let name = if src.ends_with("_sub") {
@@ -1267,6 +1287,9 @@ fn live_socket(request: tiny_http::Request, media: &Path, src: &str) {
         boxes.push((&data[at + 4..at + 8], &data[at..at + size]));
         at += size;
     }
+    let fragments = boxes.iter().filter(|(kind, _)| *kind == b"mdat").count();
+    let start = std::time::Instant::now();
+    let mut sent = 0.0;
     let mut chunk = Vec::new();
     for (kind, bytes) in boxes {
         chunk.extend_from_slice(bytes);
@@ -1278,7 +1301,9 @@ fn live_socket(request: tiny_http::Request, media: &Path, src: &str) {
                 return;
             }
             if kind == b"mdat" {
-                std::thread::sleep(Duration::from_secs(1));
+                sent += 1.0;
+                let due = Duration::from_secs_f64(LIVE_SECONDS * sent / fragments as f64);
+                std::thread::sleep(due.saturating_sub(start.elapsed()));
             }
         }
     }
@@ -1302,6 +1327,7 @@ fn main() {
     let mut viewer = false;
     let mut auth = false;
     let mut refuse_websockets = false;
+    let mut alert_after = None;
     let mut media = PathBuf::from(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../target/mock-frigate"
@@ -1322,9 +1348,13 @@ fn main() {
             // As a proxy that drops the Upgrade header: every WebSocket
             // (events and live video) is refused with a 400.
             "--refuse-websockets" => refuse_websockets = true,
+            "--alert-after" => {
+                alert_after = args.next().and_then(|s| s.parse().ok());
+                assert!(alert_after.is_some(), "--alert-after SECONDS");
+            }
             _ => {
                 eprintln!(
-                    "usage: mock_frigate [--port N] [--media DIR] [--require-header 'Name: value'] [--viewer] [--auth] [--refuse-websockets]"
+                    "usage: mock_frigate [--port N] [--media DIR] [--require-header 'Name: value'] [--viewer] [--auth] [--refuse-websockets] [--alert-after SECONDS]"
                 );
                 std::process::exit(2);
             }
@@ -1368,7 +1398,7 @@ fn main() {
                 return;
             }
             if path == "/ws" {
-                return events_socket(request);
+                return events_socket(request, alert_after);
             }
             if path == "/live/mse/api/ws" {
                 let src = q.get("src").cloned().unwrap_or_default();
