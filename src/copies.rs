@@ -49,7 +49,7 @@ const CHECK_EVERY: u64 = 16 << 20;
 /// Frigate cuts a clip before it answers, and a clip may come slowly, but
 /// neither for ever.
 const ANSWER_WITHIN: Duration = Duration::from_secs(300);
-const WHOLE_WITHIN: Duration = Duration::from_secs(3600);
+const WHOLE_WITHIN: Duration = Duration::from_secs(1800);
 
 /// What the user chose.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -848,7 +848,7 @@ mod tests {
     fn frigate(
         reviews: Value,
         recorded_to: f64,
-        clip: impl Fn(usize) -> (u16, Vec<u8>, Option<usize>) + Send + 'static,
+        clip: impl Fn(usize) -> (u16, Vec<u8>) + Send + 'static,
     ) -> (Arc<Session>, Arc<tiny_http::Server>) {
         let server = Arc::new(tiny_http::Server::http("127.0.0.1:0").unwrap());
         let port = server.server_addr().to_ip().unwrap().port();
@@ -857,16 +857,16 @@ mod tests {
             let mut asked = 0;
             for request in serving.incoming_requests() {
                 let url = request.url().to_owned();
-                let (status, body, length) = if url.starts_with("/api/review") {
-                    (200, reviews.to_string().into_bytes(), None)
+                let (status, body) = if url.starts_with("/api/review") {
+                    (200, reviews.to_string().into_bytes())
                 } else if url.contains("/recordings") {
                     let segments = json!([{"start_time": 0.0, "end_time": recorded_to}]);
-                    (200, segments.to_string().into_bytes(), None)
+                    (200, segments.to_string().into_bytes())
                 } else {
                     asked += 1;
                     clip(asked - 1)
                 };
-                let length = length.or(Some(body.len()));
+                let length = Some(body.len());
                 let _ = request.respond(tiny_http::Response::new(
                     status.into(),
                     Vec::new(),
@@ -913,7 +913,7 @@ mod tests {
     fn a_clip_is_saved_whole_and_once() {
         let scratch = Scratch::new("saved");
         let t = now() - 100.0;
-        let (session, server) = frigate(json!([]), t + 100.0, |_| (200, video(200_000), None));
+        let (session, server) = frigate(json!([]), t + 100.0, |_| (200, video(200_000)));
         let mut w = worker(&scratch, &session);
         let i = item("1.5-abcdef", "front_door", "alert", &["person"], t);
         w.add(i.clone(), Duration::ZERO);
@@ -945,15 +945,14 @@ mod tests {
         let scratch = Scratch::new("retry");
         let t = now() - 100.0;
         let (session, server) = frigate(json!([]), t + 100.0, |n| match n {
-            0 => (404, b"{}".to_vec(), None),
-            // An error in place of a video, and one cut short.
-            1 => (200, br#"{"success": false}"#.to_vec(), None),
-            2 => (200, video(1000), Some(5000)),
-            _ => (200, video(1000), None),
+            0 => (404, b"{}".to_vec()),
+            // An error in place of a video.
+            1 => (200, br#"{"success": false}"#.to_vec()),
+            _ => (200, video(1000)),
         });
         let mut w = worker(&scratch, &session);
         w.add(item("1.5-a", "front", "alert", &[], t), Duration::ZERO);
-        for tries in 1..=3 {
+        for tries in 1..=2 {
             w.next_job();
             assert_eq!(scratch.names(), Vec::<String>::new());
             assert_eq!(w.jobs[0].tries, tries);
@@ -966,10 +965,30 @@ mod tests {
     }
 
     #[test]
+    fn a_clip_cut_short_or_too_large_is_refused() {
+        let scratch = Scratch::new("short");
+        let closed = "http://127.0.0.1:9";
+        let mut w = worker(&scratch, &Session::new(closed, "", closed, Vec::new()));
+        let part = scratch.0.join("part");
+        let mut write = |length, max| {
+            let _ = std::fs::remove_file(&part);
+            w.options.max_bytes = max;
+            w.write(video(1000).as_slice(), length, &part, &scratch.0)
+        };
+        assert_eq!(write(Some(1000), 5000), Ok(1000));
+        assert_eq!(write(None, 5000), Ok(1000));
+        assert!(matches!(write(Some(5000), 5000), Err(Fault::Retry(_))));
+        assert!(matches!(write(None, 500), Err(Fault::GiveUp(_))));
+        // A file already there is never written over.
+        let e = w.write(video(9).as_slice(), None, &part, &scratch.0);
+        assert!(matches!(e, Err(Fault::Rest(_))));
+    }
+
+    #[test]
     fn a_clip_that_never_comes_is_given_up() {
         let scratch = Scratch::new("never");
         let t = now() - 100.0;
-        let (session, server) = frigate(json!([]), t + 100.0, |_| (404, Vec::new(), None));
+        let (session, server) = frigate(json!([]), t + 100.0, |_| (404, Vec::new()));
         let mut w = worker(&scratch, &session);
         w.add(item("1.5-a", "front", "alert", &[], t), Duration::ZERO);
         for _ in 0..=RETRIES.len() {
@@ -987,7 +1006,7 @@ mod tests {
         let scratch = Scratch::new("recording");
         let t = now() - 30.0;
         // Recorded only to the middle of it.
-        let (session, server) = frigate(json!([]), t + 5.0, |_| (200, video(1000), None));
+        let (session, server) = frigate(json!([]), t + 5.0, |_| (200, video(1000)));
         let mut w = worker(&scratch, &session);
         w.add(item("1.5-a", "front", "alert", &[], t), Duration::ZERO);
         for _ in 0..PATIENCE {
@@ -1035,7 +1054,7 @@ mod tests {
             review("detection", "detection", 5000.0, true),
             review("before", "alert", 9000.0, true),
         ]);
-        let (session, server) = frigate(reviews, t, |_| (404, Vec::new(), None));
+        let (session, server) = frigate(reviews, t, |_| (404, Vec::new()));
         let mut w = worker(&scratch, &session);
         w.index.since = t - 8000.0;
         w.index.seen.insert("seen".into(), t - 4000.0);
@@ -1111,7 +1130,7 @@ mod tests {
     #[test]
     fn only_perchs_own_untouched_files_are_deleted() {
         let scratch = Scratch::new("own");
-        let (session, server) = frigate(json!([]), 0.0, |_| (404, Vec::new(), None));
+        let (session, server) = frigate(json!([]), 0.0, |_| (404, Vec::new()));
         let mut w = worker(&scratch, &session);
         let old = now() - 90.0 * 86_400.0;
         let mut saved = |name: &str, bytes: u64| {
@@ -1148,7 +1167,7 @@ mod tests {
     fn a_hold_stops_a_clip_and_keeps_it_for_later() {
         let scratch = Scratch::new("hold");
         let t = now() - 100.0;
-        let (session, server) = frigate(json!([]), t + 100.0, |_| (200, video(1000), None));
+        let (session, server) = frigate(json!([]), t + 100.0, |_| (200, video(1000)));
         let mut w = worker(&scratch, &session);
         w.add(item("1.5-a", "front", "alert", &[], t), Duration::ZERO);
         w.signals.hold.store(true, Ordering::Relaxed);
@@ -1172,7 +1191,7 @@ mod tests {
         let t = now() - 1000.0;
         let missed = json!([{"id": "1.5-a", "camera": "front", "severity": "alert",
             "start_time": t, "end_time": t + 5.0, "data": {}}]);
-        let (session, server) = frigate(missed, now(), |_| (200, video(1000), None));
+        let (session, server) = frigate(missed, now(), |_| (200, video(1000)));
         let index = scratch.0.join("copies.json");
         std::fs::write(&index, json!({"since": t - 1.0}).to_string()).unwrap();
         let options = Options {
