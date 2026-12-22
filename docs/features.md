@@ -8,7 +8,7 @@
   each group, give a camera more room (Wide), and pick the number of
   columns; tiles have their cameras' own shapes, and Automatic arranges
   them to show the pictures largest. While a camera connects, its last
-  picture is shown in grey with how old it is.
+  picture is shown dimmed with how old it is.
   A camera view with low-latency live video from go2rtc, digital zoom and
   pan (Ctrl and the wheel or a pinch, up to 8×; +, − and 0 on the
   keyboard), brightness, contrast and saturation kept per camera, the
@@ -197,14 +197,16 @@
   must be running and signed in. The Flatpak and the Snap cannot do it.
 - **Task manager**: the icon's menu goes to Live, Review and History, and
   pauses notifications for an hour or resumes them, starting Perch if it
-  isn't running. The icon shows how many alerts wait for review, and how far
+  isn't running. The icon shows how many alerts wait for review (or, if you
+  choose, only those since you last looked at Perch), and how far
   a clip, export or case is downloaded when Frigate says how large it is.
   While a recording is open, the window's preview has play and pause, and in
   History next and previous (alert or detection); so have the Media Player
   widget, the lock screen and the media keys. They go when it ends, is
-  closed or is hidden to the tray, which pauses it; live video is never a
-  media player. Settings turns off the number and the controls. The
-  window's title says what it shows.
+  closed or is hidden to the tray, which pauses it. Settings turns off the
+  number and the controls, and can turn them on for a live camera's page
+  too: pause, and the next and previous camera. The window's title says what
+  it shows, and at a camera what is going on ("Person now").
 - **Servers**: several Frigate servers, switched from the sidebar; each
   with a home and an away address, chosen by which answers, and optional
   HTTP headers for a proxy in front of it.

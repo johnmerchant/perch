@@ -82,6 +82,17 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.3.1" date="2026-12-22">
+      <description>
+        <ul>
+          <li>While a camera connects, its last picture is dimmed rather than grey, and fades into the video and back.</li>
+          <li>Live cameras can be paused and, if you want, paused and switched from the task manager's preview and the media keys.</li>
+          <li>The window's title says what is going on at the camera, and the number on the icon can count only new alerts.</li>
+          <li>The camera's settings slide in from the side, with a button that says so.</li>
+          <li>Icons for bicycles, birds, cats, dogs and motorcycles.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.3.0" date="2026-12-22">
       <description>
         <ul>

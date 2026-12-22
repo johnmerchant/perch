@@ -16,6 +16,7 @@ Kirigami.ApplicationWindow {
     // adds "— Perch" to it, but not to "Perch" itself.
     title: (pageStack.currentItem as HistoryPage)?.windowTitle
         || (pageStack.currentItem as LivePage)?.windowTitle
+        || (pageStack.currentItem as CameraPage)?.view.caption
         || (pageStack.currentItem as Kirigami.Page)?.title
         || qsTr("Perch")
     width: Kirigami.Units.gridUnit * 64
@@ -665,9 +666,13 @@ Kirigami.ApplicationWindow {
         }
     }
 
-    // The number of alerts to review on the task manager's icon.
+    // The number of alerts to review on the task manager's icon: all, or
+    // those since Perch was last looked at.
+    Binding { target: App.client; property: "alertsSince"; value: App.settings.taskBadge && App.settings.badgeNewOnly ? root.lastOpened / 1000 : 0 }
     TaskBadge {
-        count: App.settings.taskBadge && App.connected ? App.unreviewedAlerts : 0
+        count: !App.settings.taskBadge || !App.connected ? 0
+            : !App.settings.badgeNewOnly ? App.unreviewedAlerts
+            : root.active ? 0 : App.client.newAlerts
         windowShown: root.visible
     }
 

@@ -173,6 +173,15 @@ pub mod qobject {
         #[qinvokable]
         fn activity(&self, camera: &QString, revision: i32) -> QString;
 
+        /// What goes on at the camera now, "Person", or "".
+        #[qinvokable]
+        fn happening(&self, camera: &QString, revision: i32) -> QString;
+
+        /// The next (1) or previous (-1) camera, as the grid has them,
+        /// without those turned off.
+        #[qinvokable]
+        fn neighbour(&self, camera: &QString, by: i32) -> QString;
+
         /// 0 not known, 1 online, 2 offline (no frames), 3 turned off.
         #[qinvokable]
         fn status(&self, camera: &QString, revision: i32) -> i32;
@@ -670,6 +679,30 @@ impl qobject::LiveWall {
                 .activity
                 .text(&camera.to_string(), now(), &self.motion_text().to_string());
         QString::from(text.as_str())
+    }
+
+    pub fn happening(&self, camera: &QString, _revision: i32) -> QString {
+        let motion = self.motion_text().to_string();
+        let text = self.rust().activity.happening(&camera.to_string(), &motion);
+        QString::from(text.as_str())
+    }
+
+    pub fn neighbour(&self, camera: &QString, by: i32) -> QString {
+        let r = self.rust();
+        let here = camera.to_string();
+        let all = if r.order.contains(&here) {
+            &r.order
+        } else {
+            &r.cameras
+        };
+        let on: Vec<&str> = all
+            .iter()
+            .map(String::as_str)
+            .filter(|c| {
+                *c == here || live::status(&r.stats_value, &r.state_value, c) != live::Status::Off
+            })
+            .collect();
+        QString::from(live::neighbour(&on, &here, by).unwrap_or(&here))
     }
 
     pub fn release_memory(&self) {

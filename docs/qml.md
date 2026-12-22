@@ -111,7 +111,7 @@ functions (33 untyped), 32 arrow functions, 52 `property var`s, 5 loops and
 - `ZoomPan`: a camera view's digital zoom and pan, from the wheel, a pinch,
   a drag or the keyboard.
 - `TaskBadge`: the number on the task manager's icon; `RecordingPlayer`: an
-  open recording as a media player other programs can control.
+  open recording or live camera as a media player other programs can control.
 - `GamepadPtz`: moves a camera with a gamepad while `active`, and says which
   one is in use. Its commands do not pass through QML.
 - `CameraTalk`: speaks through a camera while `held`, and says whether it

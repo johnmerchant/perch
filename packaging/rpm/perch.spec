@@ -6,7 +6,7 @@
 %global debug_package %{nil}
 
 Name:           perch
-Version:        %{!?perch_version:0.3.0}%{?perch_version}
+Version:        %{!?perch_version:0.3.1}%{?perch_version}
 Release:        1%{?dist}
 Summary:        Desktop client for the Frigate NVR
 License:        GPL-3.0-or-later
@@ -109,6 +109,10 @@ appstreamcli validate --no-net %{buildroot}%{_datadir}/metainfo/dev.johnmerchant
 %{_datadir}/icons/hicolor/*/apps/dev.johnmerchant.Perch*
 
 %changelog
+* Tue Dec 22 2026 John Merchant <john@johnmerchant.dev> - 0.3.1-1
+- Pause live cameras, and control them from the task manager
+- The last picture fades in and out as a camera connects
+
 * Tue Dec 22 2026 John Merchant <john@johnmerchant.dev> - 0.3.0-1
 - Live pop-up, global shortcuts, desktop widget, wallpaper, two-way talk and
   more; far less memory and no downloads from the tray

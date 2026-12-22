@@ -555,6 +555,13 @@ pub fn unreviewed(summary: &Value) -> Option<(i64, i64)> {
     ))
 }
 
+/// How many of `items` are alerts to review that began after `since`.
+pub fn alerts_since(items: &[Review], since: f64) -> usize {
+    let new =
+        |r: &&Review| r.severity == Severity::Alert && !r.has_been_reviewed && r.start_time > since;
+    items.iter().filter(new).count()
+}
+
 /// The latest review segments seen on the event socket, newest first: the
 /// update's `after`, replacing an older copy, at most 30.
 pub fn track_review(recent: &mut Vec<Value>, update: &Value) {
@@ -1082,6 +1089,13 @@ mod tests {
                                         "total_detection": 1, "reviewed_detection": 3}});
         assert_eq!(unreviewed(&s), Some((3, 0)));
         assert_eq!(unreviewed(&json!({})), None);
+        let items = json!([
+            {"id": "1", "severity": "alert", "start_time": 20.0},
+            {"id": "2", "severity": "alert", "start_time": 10.0},
+            {"id": "3", "severity": "alert", "start_time": 20.0, "has_been_reviewed": true},
+            {"id": "4", "severity": "detection", "start_time": 20.0},
+        ]);
+        assert_eq!(alerts_since(&model::reviews(&items), 15.0), 1);
         let mut recent = vec![json!({"id": "a"}), json!({"id": "b"})];
         track_review(&mut recent, &json!({"after": {"id": "b", "n": 2}}));
         assert_eq!(recent, [json!({"id": "b", "n": 2}), json!({"id": "a"})]);
