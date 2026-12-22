@@ -31,6 +31,8 @@ apps:
       - home
       # The login is kept in the desktop's secret store (KWallet, GNOME Keyring).
       - password-manager-service
+      # A gamepad, to move PTZ cameras. Not connected automatically.
+      - joystick
     slots:
       # Being a media player while a recording is open, for the desktop's
       # playback controls (org.mpris.MediaPlayer2.perch).

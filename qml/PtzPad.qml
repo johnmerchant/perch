@@ -11,6 +11,8 @@ import dev.johnmerchant.perch
 ColumnLayout {
     id: pad
     required property string camera
+    /// Its page is the one shown.
+    property bool current: true
     readonly property list<string> presets: info.ok && info.result.presets ? info.result.presets : []
 
     function send(command: string): void { App.client.publish(camera + "/ptz", command) }
@@ -20,8 +22,9 @@ ColumnLayout {
     component MoveButton: Controls.ToolButton {
         property string command
         display: Controls.AbstractButton.IconOnly
-        onPressed: pad.send(command)
-        onReleased: pad.send("STOP")
+        // Released, or no longer pressed for any other reason.
+        onPressedChanged: pad.send(pressed ? command : "STOP")
+        Component.onDestruction: if (pressed) pad.send("STOP")
         Controls.ToolTip.text: text
         Controls.ToolTip.visible: hovered
     }
@@ -45,5 +48,15 @@ ColumnLayout {
         model: pad.presets
         displayText: qsTr("Go to preset…")
         onActivated: pad.send("preset_" + currentText)
+    }
+    Loader {
+        Layout.fillWidth: true
+        active: App.settings.gamepadPtz && App.client.hasPtz(pad.camera)
+        visible: active
+        sourceComponent: GamepadControl {
+            camera: pad.camera
+            presets: pad.presets
+            active: pad.current && pad.Window.active
+        }
     }
 }

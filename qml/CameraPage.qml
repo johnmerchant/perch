@@ -175,7 +175,7 @@ Kirigami.Page {
                     visible: App.client.hasPtz(page.camera)
                     FormCard.AbstractFormDelegate {
                         background: null
-                        contentItem: PtzPad { camera: page.camera }
+                        contentItem: PtzPad { camera: page.camera; current: page.isCurrentPage }
                     }
                 }
 
