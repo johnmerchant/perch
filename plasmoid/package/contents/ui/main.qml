@@ -31,6 +31,8 @@ PlasmoidItem {
     readonly property var cameras: connected && status.cameras ? status.cameras : []
     readonly property var recent: connected && status.recent ? status.recent : []
     readonly property var notifications: running && status.notifications ? status.notifications : []
+    /// What is wrong with Frigate or its cameras now (perch's health watch).
+    readonly property var problems: running && status.problems ? status.problems : []
     property real now: Date.now() / 1000
 
     // In the tray while Perch runs; asking for attention while alerts wait.
@@ -205,6 +207,7 @@ PlasmoidItem {
             anchors.centerIn: parent
             width: parent.width - Kirigami.Units.gridUnit * 4
             visible: !root.connected
+            explanation: root.problems.length > 0 ? root.problems[0].text : ""
             iconName: !root.running ? "dev.johnmerchant.Perch" : "network-disconnect"
             text: !root.status ? i18n("Asking Perch…")
                 : !root.running ? i18n("Perch is not running")
@@ -223,6 +226,12 @@ PlasmoidItem {
             id: home
             ColumnLayout {
                 spacing: 0
+
+                ProblemList {
+                    Layout.fillWidth: true
+                    problems: root.problems
+                    onOpened: root.openInApp("section", "system")
+                }
 
                 GridLayout {
                     Layout.fillWidth: true

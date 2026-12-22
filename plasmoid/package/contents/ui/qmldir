@@ -2,3 +2,4 @@ TrayIcon 1.0 TrayIcon.qml
 TimelineStrip 1.0 TimelineStrip.qml
 VideoPreview 1.0 VideoPreview.qml
 ItemRow 1.0 ItemRow.qml
+ProblemList 1.0 ProblemList.qml
