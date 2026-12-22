@@ -33,6 +33,8 @@ apps:
       - password-manager-service
       # Whether the computer is on battery, for the option to save power.
       - upower-observe
+      # A gamepad, to move PTZ cameras. Not connected automatically.
+      - joystick
 
 plugs:
   ffmpeg-2404:

@@ -1326,6 +1326,10 @@ fn events_socket(request: tiny_http::Request, state: &Mutex<State>, alert_after:
             Ok(tungstenite::Message::Text(t)) => {
                 let v: Value = serde_json::from_str(&t).unwrap_or(Value::Null);
                 if let (Some(topic), Some(payload)) = (v["topic"].as_str(), v["payload"].as_str()) {
+                    // Told to a PTZ camera: said, for tests to check.
+                    if topic.ends_with("/ptz") {
+                        eprintln!("{topic} {payload}");
+                    }
                     if let Some(base) = topic.strip_suffix("/set") {
                         let _ = send(&mut ws, &format!("{base}/state"), payload);
                     }
