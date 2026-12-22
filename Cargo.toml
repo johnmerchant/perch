@@ -30,10 +30,11 @@ rustix = { version = "1.1", features = ["event", "process"] }
 # an eventfd, to wait for a device or socket and a message at once.
 nix = { version = "0.32", default-features = false, features = ["socket", "event", "poll"] }
 log = "0.4"
-# The task manager's badge (src/taskbar.rs) and playback controls
-# (src/recording.rs), and KRunner's interface (src/krunner.rs): the system's
-# libdbus, which keyring already uses.
-dbus = "0.9"
+# D-Bus, over the system's libdbus, which keyring already uses: KRunner's
+# interface (src/krunner.rs), the portal that hands dragged files to
+# sandboxed apps (src/drag_object.rs), and the task manager's badge
+# (src/taskbar.rs) and playback controls (src/recording.rs).
+dbus = { version = "0.9", features = ["stdfd"] }
 
 [build-dependencies]
 cxx-qt-build = "0.10"

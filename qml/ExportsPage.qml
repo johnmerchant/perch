@@ -176,6 +176,10 @@ Kirigami.ScrollablePage {
             padding: Kirigami.Units.smallSpacing
             enabled: !inProgress
             onClicked: App.window.fullscreen([App.client.mediaUrl(card.video)], false, 0, 0, card.name, card.camera)
+            ClipDrag {
+                picture: App.client.image(card.thumb)
+                onPulled: App.window.dragOut.source.exported(card.video, card.exportId, card.name)
+            }
 
             contentItem: ColumnLayout {
                 spacing: Kirigami.Units.smallSpacing
