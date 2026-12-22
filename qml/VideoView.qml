@@ -184,13 +184,20 @@ Rectangle {
     // Behind the picture, in its shape, while there is one to come.
     Rectangle {
         id: frame
-        readonly property real shape: view.aspect > 0 ? view.aspect
-            : output.sourceRect.height > 0 ? output.sourceRect.width / output.sourceRect.height
-            : view.shape
-        readonly property bool fitted: shape > 0 && view.zoom <= 1
+        // Its own copies, as in the output below.
+        property real told: view.aspect
+        property real expected: view.shape
+        property bool whole: view.zoom <= 1
+        readonly property real roomWidth: parent?.width ?? 0
+        readonly property real roomHeight: parent?.height ?? 0
+        readonly property rect video: output?.sourceRect ?? Qt.rect(0, 0, 0, 0)
+        readonly property real shape: told > 0 ? told
+            : video.height > 0 ? video.width / video.height
+            : expected
+        readonly property bool fitted: shape > 0 && whole
         anchors.centerIn: parent
-        width: fitted ? Math.min(view.width, view.height * shape) : view.width
-        height: fitted ? width / shape : view.height
+        width: fitted ? Math.min(roomWidth, roomHeight * shape) : roomWidth
+        height: fitted ? width / shape : roomHeight
         visible: view.sources.length > 0 || view.fallbackImage.toString() !== ""
         color: "black"
     }
