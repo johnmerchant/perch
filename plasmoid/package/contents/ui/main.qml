@@ -71,6 +71,14 @@ PlasmoidItem {
     }
 
     function cameraItems(camera) { return recent.filter(r => r.camera === camera) }
+    /// How long ago `ts` was, by the applet's own clock: the app's word for
+    /// it is from when the item last changed.
+    function ago(ts) {
+        const s = now - ts
+        return s < 60 ? i18n("just now")
+            : s < 3600 ? i18n("%1 min ago", Math.floor(s / 60))
+            : i18n("%1 h ago", Math.floor(s / 3600))
+    }
     /// The camera to watch live for an item still going on, or null. A
     /// notification is a copy from when it was sent: the day's items know.
     function ongoing(item) {
@@ -351,6 +359,7 @@ PlasmoidItem {
                                 Layout.fillWidth: true
                                 item: modelData
                                 shown: root.expanded
+                                subtitle: modelData.cameraTitle + " · " + root.ago(modelData.start)
                                 liveUrl: root.ongoing(modelData)?.live ?? ""
                                 liveAspect: root.ongoing(modelData)?.aspect ?? 0
                                 onOpened: item => stack.push(clipPage, { item: item })
@@ -446,7 +455,7 @@ PlasmoidItem {
                                 shown: root.expanded
                                 liveUrl: root.ongoing(modelData)?.live ?? ""
                                 liveAspect: root.ongoing(modelData)?.aspect ?? 0
-                                subtitle: modelData.time + " · " + modelData.ago
+                                subtitle: modelData.time + " · " + root.ago(modelData.start)
                                 onOpened: item => stack.push(clipPage, { item: item })
                                 onMarkReviewed: id => root.command("reviewed", id)
                             }
@@ -482,7 +491,7 @@ PlasmoidItem {
                 PlasmaComponents3.Label {
                     Layout.fillWidth: true
                     Layout.leftMargin: Kirigami.Units.largeSpacing
-                    text: (page.item.cameraTitle || "") + " · " + (page.item.time || "") + " · " + (page.item.ago || "")
+                    text: (page.item.cameraTitle || "") + " · " + (page.item.time || "") + " · " + (page.item.start ? root.ago(page.item.start) : "")
                     elide: Text.ElideRight
                 }
                 // Frigate's generative AI summary, once written.
