@@ -81,8 +81,8 @@ stop() { kill "$perch" 2>/dev/null || true; wait "$perch" 2>/dev/null || true; p
 call() { dbus-send --session --print-reply=literal --dest="$1" /org/mpris/MediaPlayer2 "${@:2}" 2>/dev/null; }
 named() { dbus-send --session --print-reply --dest=org.freedesktop.DBus / org.freedesktop.DBus.ListNames | grep -q "$player\""; }
 unnamed() { ! named; }
-has() { call $player org.freedesktop.DBus.Properties.GetAll string:org.mpris.MediaPlayer2.Player | tr '\n' ' ' | grep -qE "$1"; }
-ask() { call $player "org.mpris.MediaPlayer2.Player.$1" "${@:2}" >/dev/null || true; }
+has() { call "$player" org.freedesktop.DBus.Properties.GetAll string:org.mpris.MediaPlayer2.Player | tr '\n' ' ' | grep -qE "$1"; }
+ask() { call "$player" "org.mpris.MediaPlayer2.Player.$1" "${@:2}" >/dev/null || true; }
 said() { tr '\n' ' ' < "$heard" | grep -qE "$1"; }
 badge='application://dev.johnmerchant.PerchTest.desktop.*string "count" +variant +int64 [1-9][0-9]*.*'
 running() { target/debug/perch --tray-status | grep -q '"connected":true'; }

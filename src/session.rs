@@ -3,6 +3,7 @@
 //! Frigate (QML requests, the media proxy, the event socket) goes through
 //! the current session, so a token that expires is renewed in one place.
 
+use std::io::Read;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 use ureq::http;
@@ -252,7 +253,7 @@ impl Session {
         let mut done = 0;
         loop {
             // A megabyte at a time.
-            let n = std::io::copy(&mut (&mut reader).take(1 << 20), &mut file)?;
+            let n = std::io::copy(&mut reader.by_ref().take(1 << 20), &mut file)?;
             if n == 0 {
                 break;
             }
