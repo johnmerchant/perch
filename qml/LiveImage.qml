@@ -7,7 +7,7 @@ Item {
     id: root
     property string camera
     property int frameHeight: 360
-    property int interval: App.settings.snapshotInterval
+    property int interval: App.snapshotInterval
     property bool active: visible
     property int fillMode: Image.PreserveAspectCrop
     readonly property bool ready: a.status === Image.Ready || b.status === Image.Ready

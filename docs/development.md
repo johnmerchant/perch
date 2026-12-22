@@ -41,6 +41,12 @@ isn't first on `PATH`.
 - `src/live.rs` and `src/live_object.rs`: the Live grid (camera groups,
   the user's arrangement, each camera's latest activity and status) and a
   camera view's zoom, pan and picture adjustments.
+- `src/preroll.rs`, `src/preroll_object.rs`: pre-roll: a thread per camera
+  filling a bounded ring in a memory file, and the clips cut from it.
+  `src/fmp4.rs` splits go2rtc's fragmented MP4 and moves its times.
+- `src/power.rs`, `src/power_object.rs`: whether to spare the battery or a
+  metered network: UPower, the desktop portal and Qt's network
+  information, watched only while an option needs them.
 - `src/instance.rs`: one instance per user; launching again raises it. The
   same socket answers the tray applet, for this user only.
 - `src/health.rs`, `src/health_object.rs`: the server's health (load,
@@ -99,15 +105,18 @@ For screenshots and headless checks (for example under
   `event[:label]`, `popup` (the tray popup), `datepicker`, `export`,
   `exports:<case id>` (or `exports:unfiled`), `motionsearch` (or
   `motionsearch:run`, which searches at once), `fullscreen`,
+  `preroll[:camera]` (turns pre-roll on for a camera and plays what it has),
   `livevideo`, `signout`, `servers` (the server menu), `addserver`, or
   `notify` (sends the latest alert as a notification). `livevideo`,
-  `signout`, `group`, `columns` and `timeline` change saved settings, so run
+  `signout`, `group`, `columns`, `timeline` and `preroll` change saved settings, so run
   them with a scratch `XDG_CONFIG_HOME`.
 - `PERCH_INSTANCE` names a separate copy, so a test can run beside the
   user's own Perch (one copy runs per user otherwise).
 - `PERCH_SCREENSHOT=file.png` saves the window after
   `PERCH_SCREENSHOT_DELAY` milliseconds and quits; other open windows go
   beside it as `file-1.png` and so on.
+- `PERCH_POWER` pretends to be on `battery`, in `powersaver` mode or on a
+  `metered` network (several with commas; anything else for none).
 - `PERCH_LOG` sets how much Perch says on standard error: `error`, `warn`,
   `info` (the default) or `debug`; `trace` adds the libraries' own.
 

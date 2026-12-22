@@ -25,6 +25,8 @@ mod movement_object;
 mod native;
 mod period;
 mod popup;
+mod power;
+mod power_object;
 mod preroll;
 mod preroll_object;
 mod proxy;

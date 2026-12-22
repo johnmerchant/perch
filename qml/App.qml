@@ -50,9 +50,30 @@ QtObject {
         full: app.settings.preRollFull
         detections: app.settings.notifyDetections
         active: app.settings.preRoll && app.client.connected
+        held: app.preRollSaver.saving
         onSaved: saveError === "" ? app.noticeRaised(qsTr("Saved %1").arg(app.client.fileName(savedTo)))
             : app.errorRaised(qsTr("Could not save: %1").arg(saveError))
     }
+    /// Holds it off on battery or a metered network.
+    readonly property PowerSaver preRollSaver: PowerSaver {
+        onPower: app.settings.preRoll && !app.settings.preRollAlways
+        onMetered: app.settings.preRoll && !app.settings.preRollAlways
+    }
+    /// Holds back the grid's live video on battery or a metered network.
+    readonly property PowerSaver saver: PowerSaver {
+        onPower: app.settings.saveOnBattery
+        onMetered: app.settings.saveOnMetered
+    }
+    /// What the grid shows now: live video, and otherwise how often the
+    /// snapshots refresh.
+    readonly property bool gridVideo: settings.gridVideo && !saver.saving
+    readonly property int snapshotInterval: saver.saving ? Math.max(settings.snapshotInterval, settings.savingInterval) : settings.snapshotInterval
+    /// Why there are snapshots where the user chose video, or "".
+    readonly property string videoHeld: !settings.gridVideo || !saver.saving ? ""
+        : saver.reason === "battery" ? qsTr("On battery")
+        : saver.reason === "powersaver" ? qsTr("Power Saver mode")
+        : qsTr("Metered network")
+
     /// A camera in a window of its own: `createObject(App.client, { camera })`
     /// (owned by the client, so the garbage collector leaves it).
     readonly property Component cameraWindow: Component { CameraWindow {} }

@@ -13,6 +13,21 @@
   camera's switches (detection, recording, snapshots, audio, alerts,
   detections), PTZ controls where the camera has them, and its recent
   activity. Open any camera in a window of its own, as many as you like.
+- **Pre-roll** (Settings, off by default): Perch keeps the last seconds
+  (10 to 120) of the cameras you choose in this computer's memory, so what
+  led up to an alert can be watched at once, even if Frigate is slow or
+  gone: from the notification, the review item, or a camera's own page.
+  It downloads those cameras' streams all the time, also from the tray
+  (the sub-stream unless you choose the main one), but not on battery or a
+  metered network unless allowed. Settings shows the data and memory used:
+  at most 32 MB a camera, 128 MB for all, and 64 MB for the last alerts'
+  clips. All of it goes when it is turned off, on signing out or changing
+  server, and when Perch quits; save a clip to keep it.
+- **Saving power and data** (Settings, off by default): on battery or in
+  Power Saver mode, and on a metered network, the grid shows snapshots in
+  place of live video, less often if you like. The Live page's button says
+  why, and plays video for now when clicked. A camera opened on its own
+  still plays live.
 - **Review**: a grid of alerts and detections, filtered by camera, day,
   object and zone, with unreviewed counts; hover one for what happened; play an item, mark it reviewed (or not), save its clip,
   export it, or delete it.

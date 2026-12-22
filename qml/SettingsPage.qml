@@ -144,7 +144,8 @@ FormCard.FormCardPage {
         }
     }
 
-    PreRollSettings { Layout.fillWidth: true }
+    PowerSettings {}
+    PreRollSettings {}
 
     FormCard.FormHeader { title: qsTr("Object Colours") }
     FormCard.FormCard {

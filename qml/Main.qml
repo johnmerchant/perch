@@ -352,8 +352,8 @@ Kirigami.ApplicationWindow {
         tooltip: qsTr("Play every camera's live video in the grid, instead of snapshots")
         shortcut: "Ctrl+L"
         checkable: true
-        checked: App.settings.gridVideo
-        onToggled: App.settings.gridVideo = checked
+        checked: App.gridVideo
+        onToggled: App.settings.gridVideo = App.saver.switched(App.settings.gridVideo, checked)
     }
     Kirigami.Action {
         id: menubarAction

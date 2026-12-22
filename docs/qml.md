@@ -129,6 +129,8 @@ functions (33 untyped), 32 arrow functions, 52 `property var`s, 5 loops and
   SVG path data for `QtQuick.Shapes`, labels with counts, hourly bars, a
   tracked object's lifecycle), so delegates take typed roles as
   `required property`s.
+- `PreRoll` (`App.preRoll`): pre-roll's settings turned into what is kept,
+  the clips of what led up to alerts, and what it uses.
 
 A second pass typed every function that was left (32 of them) and moved
 the History grid's three loops over its tiles into `GridPlayback`.
