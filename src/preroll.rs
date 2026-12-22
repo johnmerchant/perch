@@ -34,9 +34,9 @@ pub const PER_CAMERA: u64 = 32 << 20;
 pub const ALL_CAMERAS: u64 = 128 << 20;
 /// The clips kept, the oldest going first, and all their bytes.
 const MAX_CLIPS: usize = 10;
+const ALL_CLIPS: u64 = 64 << 20;
 /// The least `recent` keeps while more is coming.
 const ENOUGH: Duration = Duration::from_secs(5);
-const ALL_CLIPS: u64 = 64 << 20;
 /// How long after an alert its clip goes on, and how much that may add.
 const AFTER: Duration = Duration::from_secs(5);
 const AFTER_BYTES: u64 = 8 << 20;
