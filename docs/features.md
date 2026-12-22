@@ -89,6 +89,14 @@
   open the item or mark it reviewed; they can be paused from the tray or
   the menu. Closing the window keeps Perch running, and it can start with
   the session.
+- **KRunner**: while Perch runs, type a camera's name in KRunner or the
+  application launcher to open it or its history, or an object, camera and
+  time to find what Frigate tracked: "person", "person yesterday", "car
+  driveway today", "dog last night", "front door last 2 hours". Each result
+  shows its picture, camera and time, and opens in Perch. Every word has to
+  be one Perch knows, so nothing else you type is sent to Frigate. Settings,
+  Search turns it off. KRunner looks for new sources when it starts, so log
+  out and in once after installing. The Snap can't offer this.
 - **Servers**: several Frigate servers, switched from the sidebar; each
   with a home and an away address, chosen by which answers, and optional
   HTTP headers for a proxy in front of it.
