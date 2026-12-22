@@ -60,22 +60,30 @@
 
       devShells = forAll (pkgs:
         let
-          qml = pkgs.lib.concatMapStringsSep ":" (p: "${p}/lib/qt-6/qml") (qtDeps pkgs);
-          plugins = pkgs.lib.concatMapStringsSep ":" (p: "${p}/lib/qt-6/plugins") (qtDeps pkgs);
+          shell = deps: more:
+            let
+              qml = pkgs.lib.concatMapStringsSep ":" (p: "${p}/lib/qt-6/qml") deps;
+              plugins = pkgs.lib.concatMapStringsSep ":" (p: "${p}/lib/qt-6/plugins") deps;
+            in
+            pkgs.mkShell {
+              # Debug C++ builds trip glibc's _FORTIFY_SOURCE warning on every file.
+              hardeningDisable = [ "fortify" ];
+              packages = (with pkgs; [ cargo rustc clippy rustfmt rust-analyzer pkg-config dbus openssl jq ffmpeg ]) ++ deps ++ more;
+              # Ours first, then the session's own (Plasma's platform theme).
+              shellHook = ''
+                export QMAKE=${qtEnv pkgs}/bin/qmake
+                export QML_IMPORT_PATH=${qml}''${QML_IMPORT_PATH:+:$QML_IMPORT_PATH}
+                export QT_PLUGIN_PATH=${plugins}''${QT_PLUGIN_PATH:+:$QT_PLUGIN_PATH}
+                # perch.notifyrc, the desktop file and the icon, from the tree.
+                export XDG_DATA_DIRS=$PWD/data:''${XDG_DATA_DIRS:-/usr/local/share:/usr/share}
+              '';
+            };
         in {
-          default = pkgs.mkShell {
-            # Debug C++ builds trip glibc's _FORTIFY_SOURCE warning on every file.
-            hardeningDisable = [ "fortify" ];
-            packages = (with pkgs; [ cargo rustc clippy rustfmt rust-analyzer pkg-config dbus openssl jq ffmpeg ]) ++ qtDeps pkgs;
-            # Ours first, then the session's own (Plasma's platform theme).
-            shellHook = ''
-              export QMAKE=${qtEnv pkgs}/bin/qmake
-              export QML_IMPORT_PATH=${qml}''${QML_IMPORT_PATH:+:$QML_IMPORT_PATH}
-              export QT_PLUGIN_PATH=${plugins}''${QT_PLUGIN_PATH:+:$QT_PLUGIN_PATH}
-              # perch.notifyrc, the desktop file and the icon, from the tree.
-              export XDG_DATA_DIRS=$PWD/data:''${XDG_DATA_DIRS:-/usr/local/share:/usr/share}
-            '';
-          };
+          default = shell (qtDeps pkgs) [ ];
+          # With Plasma itself, for tools/plasma-check.sh.
+          plasma = shell (qtDeps pkgs ++ (with pkgs.kdePackages; [
+            plasma-desktop plasma-workspace libplasma plasma5support kwindowsystem kcmutils kconfig
+          ])) [ pkgs.kdePackages.plasma-sdk ];
         });
     };
 }

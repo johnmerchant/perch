@@ -87,11 +87,11 @@ cargo build --release --locked
 sh packaging/install.sh %{buildroot} %{_prefix}
 # rpm's own %%license handles the licence file.
 rm -rf %{buildroot}%{_datadir}/licenses/perch
-# The tray applet is installed only once plasmoid/package exists.
 echo '%%dir %{_datadir}/knotifications6' > extra.files
-if [ -d %{buildroot}%{_datadir}/plasma/plasmoids/dev.johnmerchant.perch.tray ]; then
-    echo %{_datadir}/plasma/plasmoids/dev.johnmerchant.perch.tray >> extra.files
-fi
+# Perch's Plasma parts: the tray applet and the desktop widget.
+for part in plasmoids/dev.johnmerchant.perch.tray plasmoids/dev.johnmerchant.perch.cameras; do
+    echo "%{_datadir}/plasma/$part" >> extra.files
+done
 
 %check
 desktop-file-validate %{buildroot}%{_datadir}/applications/dev.johnmerchant.Perch.desktop
