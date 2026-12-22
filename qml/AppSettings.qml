@@ -62,4 +62,9 @@ Settings {
     property string motionPresets: "[]"
     // Movement: colours chosen for labels, `label=#rrggbb` comma-separated
     property string labelColours: ""
+    // PTZ with a gamepad; the dead zone in percent of a stick's travel
+    property bool gamepadPtz: false
+    property bool gamepadInvertPan: false
+    property bool gamepadInvertTilt: false
+    property int gamepadDeadZone: 30
 }

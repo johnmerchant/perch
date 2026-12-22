@@ -12,6 +12,9 @@ finish-args:
   - --socket=wayland
   - --socket=fallback-x11
   - --device=dri
+  # Gamepads, to move PTZ cameras (off unless turned on in Settings). Only
+  # what the desktop lets the user read: not keyboards or mice.
+  - --device=input
   # Frigate, of course. Sharing the network namespace also shares the
   # abstract Unix socket namespace, which src/instance.rs uses to keep one
   # copy running and to raise it.
