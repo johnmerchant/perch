@@ -34,6 +34,8 @@ pub const PER_CAMERA: u64 = 32 << 20;
 pub const ALL_CAMERAS: u64 = 128 << 20;
 /// The clips kept, the oldest going first, and all their bytes.
 const MAX_CLIPS: usize = 10;
+/// The least `recent` keeps while more is coming.
+const ENOUGH: Duration = Duration::from_secs(5);
 const ALL_CLIPS: u64 = 64 << 20;
 /// How long after an alert its clip goes on, and how much that may add.
 const AFTER: Duration = Duration::from_secs(5);
@@ -828,9 +830,14 @@ pub fn keeps(camera: &str) -> bool {
 }
 
 /// Keep `camera`'s video up to now, however old; its id, or 0 when there
-/// is none (yet).
+/// is none, or not yet enough to be worth watching with more on its way.
 pub fn recent(camera: &str) -> i32 {
+    let enough = |from: &Shared| {
+        let ring = lock(&from.ring);
+        !ring.connected || ring.span() >= ENOUGH
+    };
     shared(camera)
+        .filter(|from| enough(from))
         .and_then(|from| keep(&from, "", from.cut(Duration::ZERO, Duration::MAX)?))
         .unwrap_or(0)
 }
@@ -1234,6 +1241,8 @@ mod tests {
         configure(Some(settings.clone()), || {});
         let shared = super::shared("a").unwrap();
         soon("video", || lock(&shared.ring).groups.len() > 2);
+        // Too little yet, and more is coming.
+        assert_eq!(recent("a"), 0);
         // A live view of the same stream takes no connection of its own.
         let live = join("a_sub").unwrap();
         assert!(!live.recv_timeout(KEEP).unwrap().is_empty());
