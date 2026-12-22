@@ -163,6 +163,8 @@ pub mod ffi {
 
         #[cxx_name = "isMetered"]
         fn is_metered(self: &QNetworkInformation) -> bool;
+
+        fn reachability(self: &QNetworkInformation) -> Reachability;
     }
 
     // cxx-qt-lib's generic helpers, instantiated for the types above.
@@ -419,6 +421,18 @@ fn network() -> Option<Pin<&'static mut ffi::QNetworkInformation>> {
     let info = unsafe { info.as_mut() }?;
     // SAFETY: as above; Qt never moves it.
     Some(unsafe { Pin::new_unchecked(info) })
+}
+
+/// Whether this computer has no network at all, as far as Qt knows. (A home
+/// network without the internet counts as one: Frigate may well be there.)
+/// For the Qt thread.
+pub fn network_down() -> bool {
+    /// `QNetworkInformation::Reachability::Disconnected`.
+    const DISCONNECTED: i32 = 1;
+    let info = ffi::QNetworkInformation::instance();
+    // SAFETY: Qt's own instance, which lives as long as the application;
+    // null when no backend loaded.
+    unsafe { info.as_ref() }.is_some_and(|i| i.reachability().0 == DISCONNECTED)
 }
 
 /// Call `changed` when the network's reachability or transport medium
