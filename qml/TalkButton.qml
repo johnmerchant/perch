@@ -44,12 +44,10 @@ ColumnLayout {
         id: button
         Layout.alignment: Qt.AlignHCenter
         focusPolicy: Qt.StrongFocus
-        icon.name: "audio-input-microphone"
+        icon.name: camtalk.onAir ? "media-record" : "audio-input-microphone"
         text: camtalk.onAir ? qsTr("On Air") : camtalk.connecting ? qsTr("Connecting…") : qsTr("Hold to Talk")
         highlighted: camtalk.onAir
         font.bold: camtalk.onAir
-        Kirigami.Theme.inherit: false
-        Kirigami.Theme.highlightColor: Kirigami.Theme.negativeTextColor
         Controls.ToolTip.text: qsTr("Hold this button or Space to speak through the camera")
         Controls.ToolTip.visible: hovered && !pressed
         Controls.ToolTip.delay: Kirigami.Units.toolTipDelay
