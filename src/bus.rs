@@ -5,6 +5,7 @@
 
 use dbus::arg::{Arg, Get, Variant};
 use dbus::channel::{BusType, Channel};
+use dbus::strings::{BusName, Interface, Member, Path};
 use dbus::Message;
 use rustix::event::{poll, PollFd, PollFlags, Timespec};
 use std::io::{ErrorKind, Read};
@@ -30,8 +31,14 @@ pub struct At<'a> {
 impl At<'_> {
     /// A call of `method`, to add arguments to and send with `Bus::call`.
     pub fn method(&self, method: &str) -> Result<Message, Error> {
-        Message::new_method_call(self.service, self.path, self.interface, method)
-            .map_err(|e| Error::new_failed(&e))
+        // Checked here: the crate panics on a name that cannot be.
+        let bad = |e: String| Error::new_failed(&e);
+        Ok(Message::method_call(
+            &BusName::new(self.service).map_err(bad)?,
+            &Path::new(self.path).map_err(bad)?,
+            &Interface::new(self.interface).map_err(bad)?,
+            &Member::new(method).map_err(bad)?,
+        ))
     }
 }
 
