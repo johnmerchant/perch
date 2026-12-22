@@ -43,7 +43,7 @@ Rectangle {
     property real startPosition: -1
 
     /// A recording's subject and camera, for the desktop's own playback
-    /// controls (RecordingControls); without a subject it has none.
+    /// controls (RecordingPlayer); without a subject it has none.
     property string recordingOf: ""
     property string recordingCamera: ""
     /// Playing or paused: not finished, failed or yet to load.
@@ -53,7 +53,22 @@ Rectangle {
     onWindowHiddenChanged: if (windowHidden && !live && playing) media.pause()
     Loader {
         active: !view.live && view.recordingOf !== "" && App.settings.mediaControls
-        sourceComponent: RecordingControls { video: view }
+        // Here and not in a file of its own: Qt 6.8 takes no two
+        // types that name each other.
+        sourceComponent: RecordingPlayer {
+            id: controls
+            open: view.opened && !view.windowHidden
+            playing: view.playing
+            title: view.recordingOf
+            subtitle: App.whereAndWhen(App.client.cameraName(view.recordingCamera), view.startTime)
+            position: media.position / 1000
+            length: media.duration / 1000
+            rate: view.playbackRate
+            onPlay: media.play()
+            onPause: media.pause()
+            onSeek: view.seekTo(controls.target)
+            onRaise: App.window.showMain()
+        }
     }
 
     readonly property bool playing: media.playbackState === MediaPlayer.PlayingState

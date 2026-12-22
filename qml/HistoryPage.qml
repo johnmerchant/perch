@@ -67,7 +67,7 @@ Kirigami.Page {
     /// The grid pauses and plays together: each tile follows this.
     signal gridPlay(bool play)
 
-    // The desktop's own playback controls (see RecordingControls), here for
+    // The desktop's own playback controls (see VideoView), here for
     // one camera or all, stretch after stretch.
     RecordingPlayer {
         id: recording
