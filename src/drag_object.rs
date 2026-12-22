@@ -331,7 +331,7 @@ mod tests {
         assert!(!source.growing);
         let picture = event_source(&event(), "Front Door", true).unwrap();
         assert!(picture.path.ends_with("/snapshot.jpg?bbox=1"));
-        assert!(picture.name.ends_with(".jpg"));
+        assert_eq!(picture.name, source.name.replace(".mp4", ".jpg"));
 
         let mut only = event();
         only["has_clip"] = json!(false);
@@ -366,7 +366,7 @@ mod tests {
             "text/uri-list",
             "file:///home/a%20b/%C3%BC%231.mp4\r\n".to_owned(),
         );
-        assert_eq!(mime(file, None), [url.clone()]);
+        assert_eq!(mime(file, None), std::slice::from_ref(&url));
         let portal = ("application/vnd.portal.filetransfer", "k".to_owned());
         assert_eq!(mime(file, Some("k")), [url, portal]);
     }
