@@ -69,6 +69,12 @@ PlasmoidItem {
     }
 
     function cameraItems(camera) { return recent.filter(r => r.camera === camera) }
+    /// The camera to watch live for an item still going on, or null. A
+    /// notification is a copy from when it was sent: the day's items know.
+    function ongoing(item) {
+        const now = recent.find(r => r.id === item.id)
+        return now && now.end === 0 ? cameraOf(now.camera) : null
+    }
     function cameraOf(name) { return cameras.find(c => c.name === name) || null }
 
     P5Support.DataSource {
@@ -338,6 +344,9 @@ PlasmoidItem {
                                 required property var modelData
                                 Layout.fillWidth: true
                                 item: modelData
+                                shown: root.expanded
+                                liveUrl: root.ongoing(modelData)?.live ?? ""
+                                liveAspect: root.ongoing(modelData)?.aspect ?? 0
                                 onOpened: item => stack.push(clipPage, { item: item })
                                 onMarkReviewed: id => root.command("reviewed", id)
                             }
@@ -358,6 +367,9 @@ PlasmoidItem {
                                 required property var modelData
                                 Layout.fillWidth: true
                                 item: modelData
+                                shown: root.expanded
+                                liveUrl: root.ongoing(modelData)?.live ?? ""
+                                liveAspect: root.ongoing(modelData)?.aspect ?? 0
                                 title: modelData.title || ""
                                 subtitle: new Date(modelData.at).toLocaleTimeString(Qt.locale(), Locale.ShortFormat)
                                     + (modelData.severity !== "connection" && modelData.text ? " · " + modelData.text : "")
@@ -425,6 +437,9 @@ PlasmoidItem {
                                 required property var modelData
                                 Layout.fillWidth: true
                                 item: modelData
+                                shown: root.expanded
+                                liveUrl: root.ongoing(modelData)?.live ?? ""
+                                liveAspect: root.ongoing(modelData)?.aspect ?? 0
                                 subtitle: modelData.time + " · " + modelData.ago
                                 onOpened: item => stack.push(clipPage, { item: item })
                                 onMarkReviewed: id => root.command("reviewed", id)

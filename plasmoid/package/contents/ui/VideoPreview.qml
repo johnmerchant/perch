@@ -19,6 +19,9 @@ Rectangle {
     /// How tall to be when `width` wide: the picture's shape, but a tall
     /// one leaves room for what is below.
     function heightFor(width: real): real { return Math.min(width / (shape > 0 ? shape : 16 / 9), width * 0.8) }
+    /// In a row's thumbnail: the picture alone, filling it, over and over.
+    property bool compact: false
+    readonly property bool started: player.hasVideo && player.position > 0
     /// A picture to show until the video starts (a snapshot or thumbnail).
     property url poster
 
@@ -30,6 +33,7 @@ Rectangle {
         id: player
         source: preview.active ? preview.source : ""
         videoOutput: output
+        loops: preview.compact && !preview.live ? MediaPlayer.Infinite : 1
         audioOutput: AudioOutput { muted: true }
         onSourceChanged: if (source.toString() !== "") play()
         // A live stream that ends or fails: start it again shortly.
@@ -47,19 +51,19 @@ Rectangle {
         fillMode: Image.PreserveAspectFit
         source: preview.poster
         retainWhileLoading: true
-        visible: preview.waiting && !preview.live
+        visible: preview.waiting && !preview.live && !preview.compact
         asynchronous: true
     }
     // Not live yet: the last picture is grey, and says so.
     MultiEffect {
         anchors.fill: parent
         source: posterImage
-        visible: preview.waiting && preview.live && posterImage.status === Image.Ready
+        visible: preview.waiting && preview.live && !preview.compact && posterImage.status === Image.Ready
         saturation: -1
         brightness: -0.25
     }
     Rectangle {
-        visible: preview.waiting && preview.live
+        visible: preview.waiting && preview.live && !preview.compact
         anchors { left: parent.left; bottom: parent.bottom; margins: Kirigami.Units.smallSpacing }
         width: connecting.implicitWidth + Kirigami.Units.largeSpacing * 2
         height: connecting.implicitHeight + Kirigami.Units.smallSpacing
@@ -73,17 +77,18 @@ Rectangle {
         // Its own copies: these are worked out again as the window closes,
         // when `preview` is already gone.
         property real aspect: preview.aspect
+        property bool filling: preview.compact
         readonly property real roomWidth: parent?.width ?? 0
         readonly property real roomHeight: parent?.height ?? 0
-        width: aspect > 0 ? Math.min(roomWidth, roomHeight * aspect) : roomWidth
+        width: aspect > 0 ? (filling ? Math.max(roomWidth, roomHeight * aspect) : Math.min(roomWidth, roomHeight * aspect)) : roomWidth
         height: aspect > 0 ? width / aspect : roomHeight
-        fillMode: aspect > 0 ? VideoOutput.Stretch : VideoOutput.PreserveAspectFit
+        fillMode: aspect > 0 ? VideoOutput.Stretch : filling ? VideoOutput.PreserveAspectCrop : VideoOutput.PreserveAspectFit
     }
 
     // Clips pause, play, or play again on a click; live video only plays.
     MouseArea {
         anchors.fill: parent
-        enabled: !preview.live
+        enabled: !preview.live && !preview.compact
         cursorShape: Qt.PointingHandCursor
         onClicked: {
             if (player.playbackState === MediaPlayer.PlayingState) {
@@ -96,7 +101,7 @@ Rectangle {
     }
     Rectangle {
         anchors.centerIn: parent
-        visible: !preview.live && player.hasVideo && player.playbackState !== MediaPlayer.PlayingState
+        visible: !preview.live && !preview.compact && player.hasVideo && player.playbackState !== MediaPlayer.PlayingState
         width: Kirigami.Units.gridUnit * 2.5; height: width; radius: width / 2
         color: Qt.rgba(0, 0, 0, 0.5)
         Kirigami.Icon {
@@ -108,7 +113,7 @@ Rectangle {
         }
     }
     Rectangle {
-        visible: preview.live && player.hasVideo
+        visible: preview.live && player.hasVideo && !preview.compact
         anchors { top: parent.top; left: parent.left; margins: Kirigami.Units.smallSpacing }
         width: liveLabel.implicitWidth + Kirigami.Units.smallSpacing * 2
         height: liveLabel.implicitHeight + 2
@@ -126,7 +131,7 @@ Rectangle {
     }
     Text {
         anchors.centerIn: parent
-        visible: player.error !== MediaPlayer.NoError && !preview.live && !player.hasVideo
+        visible: player.error !== MediaPlayer.NoError && !preview.live && !preview.compact && !player.hasVideo
         text: qsTr("Could not play")
         color: "white"
     }
