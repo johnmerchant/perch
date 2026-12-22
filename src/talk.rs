@@ -33,6 +33,8 @@ const CONNECT_WITHIN: Duration = Duration::from_secs(10);
 pub const LONGEST: Duration = Duration::from_secs(60);
 /// A microphone that gives nothing for this long is not going to.
 const SILENT: Duration = Duration::from_secs(3);
+/// How long ending a talk may take.
+const HANG_UP_WITHIN: Duration = Duration::from_secs(2);
 /// Sound goes out in packets this long: `FRAME` samples.
 const PACKET: Duration = Duration::from_millis(20);
 const FRAME: usize = 160;
@@ -165,6 +167,8 @@ struct Talk<'a> {
     connected: Option<Instant>,
     /// Samples sent: the sound's own clock.
     sent: u64,
+    /// The websocket has something to read.
+    signalled: bool,
     control: &'a Control,
 }
 
@@ -186,9 +190,7 @@ pub fn run(
     match Talk::start(session, stream, accepts, control) {
         Ok(mut talk) => {
             let ended = talk.go(tone, on_air).unwrap_or_else(|e| e);
-            talk.rtc.disconnect();
-            let _ = talk.ws.close(None);
-            let _ = talk.ws.flush();
+            talk.hang_up(ended == Ended::Released);
             ended
         }
         Err(e) => e,
@@ -242,6 +244,8 @@ impl<'a> Talk<'a> {
             pending: Some(pending),
             connected: None,
             sent: 0,
+            // What came with the handshake shows only by reading.
+            signalled: true,
             control,
         })
     }
@@ -249,8 +253,6 @@ impl<'a> Talk<'a> {
     fn go(&mut self, tone: bool, on_air: impl FnOnce()) -> Result<Ended, Ended> {
         let started = Instant::now();
         let mut on_air = Some(on_air);
-        // What came with the handshake shows only by reading.
-        let mut signalled = true;
         loop {
             let next = self.poll_output()?;
             if self.control.ended() {
@@ -292,15 +294,43 @@ impl<'a> Talk<'a> {
                 }
                 until = until.min(started + CONNECT_WITHIN);
             }
-            if signalled {
-                self.read_signals()?;
-            }
-            signalled = self.wait(until.saturating_duration_since(Instant::now()));
-            self.read_packets()?;
-            self.rtc
-                .handle_input(Input::Timeout(Instant::now()))
-                .map_err(failed)?;
+            self.step(until)?;
         }
+    }
+
+    /// Take what comes in, waiting for it no later than `until`.
+    fn step(&mut self, until: Instant) -> Result<(), Ended> {
+        if self.signalled {
+            self.read_signals()?;
+        }
+        self.signalled = self.wait(until.saturating_duration_since(Instant::now()));
+        self.read_packets()?;
+        self.rtc
+            .handle_input(Input::Timeout(Instant::now()))
+            .map_err(failed)
+    }
+
+    /// Tell go2rtc it is over, so it lets go of the camera now and not
+    /// when it notices the silence: until then it may refuse the next talk.
+    /// It can only be told once connected, so a talk let go before that is
+    /// first seen through (`finish`), without sound.
+    fn hang_up(&mut self, finish: bool) {
+        let give_up = Instant::now() + HANG_UP_WITHIN;
+        while finish && self.connected.is_none() && Instant::now() < give_up {
+            let Ok(next) = self.poll_output() else { break };
+            if self.step(next.min(give_up)).is_err() {
+                break;
+            }
+        }
+        let _ = self.rtc.close();
+        while self.rtc.is_alive() && Instant::now() < give_up {
+            let Ok(next) = self.poll_output() else { break };
+            if self.rtc.is_alive() && self.step(next.min(give_up)).is_err() {
+                break;
+            }
+        }
+        let _ = self.ws.close(None);
+        let _ = self.ws.flush();
     }
 
     /// Send what waits to go out; when `str0m` next wants the time.
@@ -320,6 +350,9 @@ impl<'a> Talk<'a> {
                     IceConnectionState::Disconnected,
                 )) if self.connected.is_some() => {
                     return Err(failed("the connection to go2rtc was lost"));
+                }
+                Output::Event(Event::Closed) => {
+                    return Err(failed("go2rtc ended the connection"));
                 }
                 Output::Event(_) => {}
             }
@@ -610,7 +643,7 @@ mod tests {
     }
 
     /// Against a real go2rtc, at the stream `PERCH_GO2RTC_STREAM`,
-    /// behind Frigate's routes at `PERCH_GO2RTC`. Twice, as someone
+    /// behind Frigate's routes at `PERCH_GO2RTC`. Three times, as someone
     /// who lets go and presses again. What it heard is for the caller to
     /// check.
     #[test]
@@ -619,13 +652,17 @@ mod tests {
         let base = std::env::var("PERCH_GO2RTC").unwrap();
         let stream = std::env::var("PERCH_GO2RTC_STREAM").unwrap();
         let session = Session::new(&base, "", &base, Vec::new());
-        for _ in 0..2 {
+        // Let go before it connects, first.
+        for held in [0, 2, 2] {
             let control = Arc::new(Control::new().unwrap());
             let ending = Arc::clone(&control);
+            if held == 0 {
+                control.end();
+            }
             let accepts = Accepts { a: true, mu: true };
             let ended = run(&session, &stream, accepts, &control, true, move || {
                 std::thread::spawn(move || {
-                    std::thread::sleep(Duration::from_secs(2));
+                    std::thread::sleep(Duration::from_secs(held));
                     ending.end();
                 });
             });

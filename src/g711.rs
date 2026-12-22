@@ -91,14 +91,14 @@ mod tests {
     }
 
     /// Every sample comes back as near as the scale allows: within a 32nd
-    /// of itself, or the smallest step.
+    /// of itself (μ-law's starts 132 below zero), or the smallest step.
     #[test]
     fn round_trips() {
         for law in [Law::A, Law::Mu] {
             for sample in (i16::MIN..=i16::MAX).step_by(7) {
                 let back = i32::from(decode(law, encode(law, sample)));
                 let off = (back - i32::from(sample)).abs();
-                let most = (i32::from(sample).abs() / 31).max(16);
+                let most = ((i32::from(sample).abs() + 132) / 32).max(16);
                 assert!(off <= most + 1, "{law:?} {sample} came back as {back}");
             }
         }
