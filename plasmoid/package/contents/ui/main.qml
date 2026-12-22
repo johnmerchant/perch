@@ -399,6 +399,7 @@ PlasmoidItem {
                     live: true
                     active: root.expanded && page.QQC2.StackView.status === QQC2.StackView.Active
                     source: page.info ? page.info.live : ""
+                    aspect: page.info?.aspect ?? 0
                     poster: page.info && page.info.snapshot ? page.info.snapshot + "#" + page.info.snapshotTime : ""
                 }
                 TimelineStrip {
