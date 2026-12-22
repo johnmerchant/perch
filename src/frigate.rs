@@ -205,15 +205,36 @@ pub fn labels_text(item: &Review) -> String {
     seen.join(", ")
 }
 
+/// Where Perch's own icons of objects are, which build.rs puts there.
+macro_rules! own_icon {
+    ($name:literal) => {
+        concat!(
+            "qrc:/qt/qml/dev/johnmerchant/perch/data/objects/",
+            $name,
+            ".svg"
+        )
+    };
+}
+
+/// An object's icon: from the desktop's theme, or Perch's own of what
+/// Breeze has no icon of.
 pub fn label_icon(label: &str) -> &'static str {
+    match label {
+        "bicycle" => own_icon!("bicycle"),
+        "motorcycle" => own_icon!("motorcycle"),
+        "dog" => own_icon!("dog"),
+        "cat" => own_icon!("cat"),
+        "bird" => own_icon!("bird"),
+        _ => theme_icon(label),
+    }
+}
+
+/// The nearest in the desktop's theme, for programs that can't have Perch's.
+pub fn theme_icon(label: &str) -> &'static str {
     match label {
         "person" => "im-user",
         "car" => "car",
-        "bicycle" => "bicycle",
-        "motorcycle" => "motorbike",
-        "dog" => "animal-dog",
-        "cat" => "animal-cat",
-        "bird" => "bird",
+        "dog" | "cat" | "bird" => "animal",
         "package" => "package",
         _ => "tag",
     }
@@ -832,6 +853,16 @@ mod tests {
         assert_eq!(row["about"], "Motion\nYard");
         assert_eq!(row["length"], -1.0);
         assert_eq!(row["icons"], "");
+    }
+
+    #[test]
+    fn perchs_own_icons_are_built_in() {
+        let build = include_str!("../build.rs");
+        for label in ["bicycle", "motorcycle", "dog", "cat", "bird"] {
+            let (_, file) = label_icon(label).split_once("/perch/").unwrap();
+            assert!(build.contains(file), "{file} is not in build.rs");
+        }
+        assert_eq!(label_icon("car"), theme_icon("car"));
     }
 
     #[test]

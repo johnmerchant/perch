@@ -129,8 +129,9 @@ within 5 "it pauses" has 'PlaybackStatus +variant +Paused'
 within 2 "and says so" said 'PropertiesChanged.*"Paused"'
 ask PlayPause
 within 5 "it plays again" has 'PlaybackStatus +variant +Playing'
-ask Seek int64:3600000000
-within 20 "finished, it is no media player" unnamed
+# Asked again: a player that has only just resumed may miss it.
+finished() { ask Seek int64:3600000000; sleep 1; unnamed; }
+within 20 "finished, it is no media player" finished
 stop
 
 echo "== History"
