@@ -13,6 +13,11 @@
   camera's switches (detection, recording, snapshots, audio, alerts,
   detections), PTZ controls where the camera has them, and its recent
   activity. Open any camera in a window of its own, as many as you like.
+- **Saving power and data** (Settings, off by default): on battery or in
+  Power Saver mode, and on a metered network, the grid shows snapshots in
+  place of live video, less often if you like. The Live page's button says
+  why, and plays video for now when clicked. A camera opened on its own
+  still plays live.
 - **Review**: a grid of alerts and detections, filtered by camera, day,
   object and zone, with unreviewed counts; hover one for what happened; play an item, mark it reviewed (or not), save its clip,
   export it, or delete it.
