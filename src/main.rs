@@ -9,9 +9,9 @@ mod faces_object;
 mod frigate;
 #[cfg(test)]
 mod fuzz;
+mod g711;
 mod gamepad;
 mod gamepad_object;
-mod g711;
 mod grid_object;
 mod health;
 mod health_object;
