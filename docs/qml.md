@@ -103,10 +103,19 @@ functions (33 untyped), 32 arrow functions, 52 `property var`s, 5 loops and
   of each (order, wide tiles, columns) and where each tile goes, a tile
   being dragged, and each camera's latest activity, status and picture
   adjustments.
+- `LivePopup`: which camera the live pop-up shows and why, and whether an
+  alert is shown there or notified about; its window says when the video
+  plays.
+- `GlobalShortcuts`: the system-wide keys, as the same commands the tray
+  sends.
 - `ZoomPan`: a camera view's digital zoom and pan, from the wheel, a pinch,
   a drag or the keyboard.
+- `TaskBadge`: the number on the task manager's icon; `RecordingPlayer`: an
+  open recording as a media player other programs can control.
 - `GamepadPtz`: moves a camera with a gamepad while `active`, and says which
   one is in use. Its commands do not pass through QML.
+- `CameraTalk`: speaks through a camera while `held`, and says whether it
+  can (`available`), is `onAir`, or what went wrong.
 - `GridPlayback`: History's grid of cameras; each tile reports to it, and
   it gives the grid's clock, whether it plays, and when the stretch is done.
 - `TimelineView`: History's timeline: the window shown (zoom, pan, paging
@@ -138,6 +147,8 @@ functions (33 untyped), 32 arrow functions, 52 `property var`s, 5 loops and
   SVG path data for `QtQuick.Shapes`, labels with counts, hourly bars, a
   tracked object's lifecycle), so delegates take typed roles as
   `required property`s.
+- `PreRoll` (`App.preRoll`): pre-roll's settings turned into what is kept,
+  the clips of what led up to alerts, and what it uses.
 
 A second pass typed every function that was left (32 of them) and moved
 the History grid's three loops over its tiles into `GridPlayback`.

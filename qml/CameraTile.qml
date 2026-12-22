@@ -12,7 +12,7 @@ import dev.johnmerchant.perch
 Controls.ItemDelegate {
     id: tile
     required property string camera
-    property bool video: App.settings.gridVideo
+    property bool video: App.gridVideo
 
     readonly property var state_: App.client.cameraState[camera] || ({})
     readonly property bool enabled_: !state_.config || state_.config.enabled !== false
@@ -36,12 +36,12 @@ Controls.ItemDelegate {
         onTriggered: tile.exposed = App.live.windowExposed(tile.Window.window)
     }
     /// Out of sight for a while: the live player is unloaded, its decoders
-    /// with it. Pausing (at once, when out of sight) already stops the
-    /// download; this gives back the memory.
+    /// with it. The view already closes its stream (see VideoView); this
+    /// gives back the memory.
     property bool dormant: false
     onSeenChanged: if (seen) dormant = false
     Timer {
-        interval: 60000
+        interval: 10000
         running: !tile.seen && !tile.dormant
         onTriggered: tile.dormant = true
     }
@@ -55,7 +55,10 @@ Controls.ItemDelegate {
     signal openRequested()
     signal historyRequested()
 
-    padding: 0
+    // Each side by name: the desktop style sets its own, which win over
+    // `padding`, and the picture must fill the tile.
+    topPadding: 0; bottomPadding: 0; leftPadding: 0; rightPadding: 0
+    topInset: 0; bottomInset: 0; leftInset: 0; rightInset: 0
     hoverEnabled: true
     Accessible.name: App.client.cameraName(camera)
     onClicked: openRequested()
@@ -63,8 +66,6 @@ Controls.ItemDelegate {
     background: Rectangle {
         color: "black"
         radius: Kirigami.Units.cornerRadius
-        border.width: tile.visualFocus || tile.hovered ? 2 : 0
-        border.color: Kirigami.Theme.highlightColor
     }
 
     contentItem: Item {
@@ -84,6 +85,8 @@ Controls.ItemDelegate {
                 sources: App.client.cameraLiveUrls(tile.camera, App.settings.liveStream, false)
                 aspect: App.client.cameraAspect(tile.camera)
                 live: true
+                liveCamera: tile.camera
+                color: "black"
                 controlsVisible: false
                 muted: true
                 onFullscreenRequested: tile.openRequested()
@@ -176,13 +179,13 @@ Controls.ItemDelegate {
                             anchors.verticalCenter: parent.verticalCenter
                         }
                         Controls.Label {
-                            text: qsTr("Every %1 s").arg(App.settings.snapshotInterval)
+                            text: qsTr("Every %1 s").arg(App.snapshotInterval)
                             color: "white"
                             font.pointSize: Kirigami.Theme.smallFont.pointSize
                             anchors.verticalCenter: parent.verticalCenter
                         }
                     }
-                    Controls.ToolTip.text: qsTr("A snapshot, refreshed every %1 seconds. Turn on Live Video to watch it live.").arg(App.settings.snapshotInterval)
+                    Controls.ToolTip.text: qsTr("A snapshot, refreshed every %1 seconds. Turn on Live Video to watch it live.").arg(App.snapshotInterval)
                     Controls.ToolTip.visible: snapshotHover.hovered
                     HoverHandler { id: snapshotHover }
                 }
@@ -218,6 +221,14 @@ Controls.ItemDelegate {
                 font: Kirigami.Theme.smallFont
                 verticalAlignment: Text.AlignBottom
             }
+        }
+
+        // Over the picture, which fills the tile.
+        Rectangle {
+            anchors.fill: parent
+            visible: tile.visualFocus || tile.hovered
+            color: "transparent"
+            border { width: 2; color: Kirigami.Theme.highlightColor }
         }
     }
 

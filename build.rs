@@ -45,23 +45,33 @@ fn main() {
         .qt_module("Network")
         .files([
             "src/client_object.rs",
+            "src/actions_object.rs",
             "src/request_object.rs",
             "src/chat_object.rs",
             "src/grid_object.rs",
             "src/timeline.rs",
             "src/live_object.rs",
+            "src/live_popup_object.rs",
+            "src/copies_object.rs",
+            "src/power_object.rs",
             "src/exports_object.rs",
             "src/motion_object.rs",
+            "src/shortcuts_object.rs",
             "src/explore_object.rs",
             "src/drag_object.rs",
             "src/faces_object.rs",
             "src/krunner_object.rs",
             "src/health_object.rs",
             "src/gamepad_object.rs",
+            "src/talk_object.rs",
+            "src/microphone.rs",
             "src/movement_object.rs",
+            "src/taskbar_object.rs",
+            "src/preroll_object.rs",
             "src/native.rs",
         ])
         .qt_module("Widgets")
+        .qt_module("Multimedia")
         .qt_module("QuickControls2")
         .qt_module("Quick")
         .build();

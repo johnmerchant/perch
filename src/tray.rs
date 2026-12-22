@@ -132,8 +132,24 @@ fn refresh(camera: &str, every: Duration) {
     });
 }
 
+/// The saved picture of `camera` as a URL and when it was taken (Unix
+/// seconds), if there is one; a newer one is fetched for next time.
+pub fn last_picture(camera: &str) -> Option<(String, u64)> {
+    if !instance::valid_argument(camera) {
+        return None;
+    }
+    refresh(camera, Duration::from_secs(60));
+    let path = snapshot_path(camera);
+    let taken = std::fs::metadata(&path).and_then(|m| m.modified()).ok()?;
+    let secs = taken.duration_since(SystemTime::UNIX_EPOCH).ok()?.as_secs();
+    // The time makes each new picture a new URL.
+    Some((format!("file://{}#{secs}", path.display()), secs))
+}
+
 /// `perch --tray-status [expanded|cameras]` and `perch --tray <command> [arg]`:
-/// talk to the running app and print its answer. Returns the exit code.
+/// talk to the running app and print its answer. Returns the exit code, or
+/// None to start the app: with none running, most commands start it and are
+/// done then.
 pub fn cli(args: &[String]) -> Option<i32> {
     match args.first().map(String::as_str) {
         Some("--tray-status") => {
@@ -155,9 +171,20 @@ pub fn cli(args: &[String]) -> Option<i32> {
                 eprintln!("perch: unknown tray command");
                 return Some(2);
             }
-            Some(i32::from(
-                instance::ask(&format!("command {name} {arg}")).is_none(),
-            ))
+            // From a menu or launcher, with leave to bring a window forward.
+            let token = std::env::var("XDG_ACTIVATION_TOKEN").unwrap_or_default();
+            // (Brought forward first, "toggle" would hide it again.)
+            if !token.is_empty() && !instance::in_background(name) && name != "toggle" {
+                instance::ask(&format!("activate {token}"));
+            }
+            if instance::ask(&format!("command {name} {arg}")).is_some() {
+                return Some(0);
+            }
+            if !instance::starts_perch(name) {
+                return Some(1);
+            }
+            instance::start_for(name, arg);
+            None
         }
         _ => None,
     }

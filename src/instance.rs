@@ -31,8 +31,52 @@ pub enum Request {
 /// The tray's actions, and KRunner's. Arguments are camera names, review and
 /// tracked object ids, section names or minutes.
 pub const COMMANDS: &[&str] = &[
-    "open", "section", "camera", "history", "event", "review", "reviewed", "pause", "resume",
+    "open",
+    "section",
+    "camera",
+    "history",
+    "event",
+    "review",
+    "reviewed",
+    "pause",
+    "resume",
+    "popup",
+    "toggle",
+    "pausetoggle",
 ];
+
+/// A command this copy was started to do, because no copy ran.
+static STARTED_FOR: Mutex<Option<(String, String)>> = Mutex::new(None);
+
+/// Whether to start Perch for a command when no copy runs. (There is
+/// nothing to mark reviewed from outside it.)
+pub fn starts_perch(command: &str) -> bool {
+    command != "reviewed"
+}
+
+/// Whether a command does its work without the window.
+pub fn in_background(command: &str) -> bool {
+    matches!(
+        command,
+        "reviewed" | "pause" | "resume" | "pausetoggle" | "popup"
+    )
+}
+
+/// Whether a command waits for the connection to Frigate: it shows
+/// something of Frigate's.
+pub fn needs_frigate(command: &str) -> bool {
+    command == "popup" || !(in_background(command) || matches!(command, "open" | "toggle"))
+}
+
+pub fn start_for(command: &str, argument: &str) {
+    // Not there is hidden, so this shows it.
+    let command = if command == "toggle" { "open" } else { command };
+    *crate::sync::lock(&STARTED_FOR) = Some((command.to_owned(), argument.to_owned()));
+}
+
+pub fn started_for() -> Option<(String, String)> {
+    crate::sync::lock(&STARTED_FOR).clone()
+}
 
 fn address() -> std::io::Result<SocketAddr> {
     // PERCH_INSTANCE (a test hook) names a separate copy, so a test can run
@@ -221,6 +265,14 @@ mod tests {
             ))
         );
         assert_eq!(
+            parse("command popup front_door"),
+            Some(Request::Command("popup".into(), "front_door".into()))
+        );
+        assert_eq!(
+            parse("command pausetoggle"),
+            Some(Request::Command("pausetoggle".into(), String::new()))
+        );
+        assert_eq!(
             parse("command open"),
             Some(Request::Command("open".into(), String::new()))
         );
@@ -268,6 +320,23 @@ mod tests {
         assert!(!claimed);
         // Nobody listening at all, and the name never frees: run anyway.
         assert!(claim_with(|| false, || None, Duration::from_millis(300)));
+    }
+
+    #[test]
+    fn what_commands_need() {
+        for command in ["section", "camera", "review"] {
+            assert!(needs_frigate(command) && starts_perch(command) && !in_background(command));
+        }
+        // From the task manager's menu, with no Perch running.
+        for command in ["pause", "resume", "pausetoggle"] {
+            assert!(starts_perch(command) && in_background(command) && !needs_frigate(command));
+        }
+        for command in ["open", "toggle"] {
+            assert!(!needs_frigate(command) && !in_background(command));
+        }
+        // It has a window of its own.
+        assert!(needs_frigate("popup") && in_background("popup"));
+        assert!(!starts_perch("reviewed"));
     }
 
     #[test]

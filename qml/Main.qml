@@ -12,7 +12,12 @@ import dev.johnmerchant.perch
 Kirigami.ApplicationWindow {
     id: root
 
-    title: qsTr("Perch")
+    // What is shown, for the task manager, task switcher and Overview. Qt
+    // adds "— Perch" to it, but not to "Perch" itself.
+    title: (pageStack.currentItem as HistoryPage)?.windowTitle
+        || (pageStack.currentItem as LivePage)?.windowTitle
+        || (pageStack.currentItem as Kirigami.Page)?.title
+        || qsTr("Perch")
     width: Kirigami.Units.gridUnit * 64
     height: Kirigami.Units.gridUnit * 40
     minimumWidth: Kirigami.Units.gridUnit * 22
@@ -32,6 +37,19 @@ Kirigami.ApplicationWindow {
     /// asks, it is the tray, and the plain tray icon stays hidden.
     property real appletSeen: 0
     readonly property bool appletHosted: now - appletSeen < 45000
+    /// When Perch was last looked at, in the applet's popup or its own
+    /// window (ms). The applet asks for attention only for what Perch has
+    /// notified since, reviewed or not.
+    property real lastOpened: Date.now()
+    onActiveChanged: lastOpened = Date.now()
+    readonly property bool newNotifications: !active && trayNotifications.length > 0 && trayNotifications[0].at > lastOpened
+    // In the tray, once the video and the graphics are gone: give the
+    // memory they used back to the system. The live pop-up's too.
+    Timer {
+        interval: 15000
+        running: !root.visible && livePopup.window === null
+        onTriggered: App.live.releaseMemory()
+    }
     readonly property bool trayInUse: appletHosted || (App.settings.showTray && tray.available)
 
     pageStack.globalToolBar.style: Kirigami.ApplicationHeaderStyle.ToolBar
@@ -143,20 +161,29 @@ Kirigami.ApplicationWindow {
     // "collapsed:<section>" collapses the sidebar. "servers" opens the
     // server menu at the foot of the sidebar, "addserver" the page adding one.
     // "zoom[:steps]" opens the first camera zoomed in, "popout[:camera]" a
-    // camera's own window, and "group:<name>" a camera group in Live (which
+    // camera's own window, "livepopup[:camera]" the live pop-up, "detection"
+    // the same as something comes into view (which saves that setting; the
+    // mock sends one when asked for its state), and "group:<name>" a camera group in Live (which
     // saves that setting). "motionsearch" opens motion search on the first
     // camera ("motionsearch:run" searches at once) and "exports:<case id>"
     // (or "exports:unfiled") one case. "similar" finds objects like the
     // latest one; "people:first" opens the first person, and
     // "people:unknown" the unrecognised faces. "filter:<review or explore>"
     // opens that page's filters, and "label:<label>" Explore's list of one.
+    // "talk[:camera]" speaks through a camera (which saves that setting):
+    // only a tone, with PERCH_TALK_TONE set.
+    // "preroll[:camera]" turns pre-roll on for a camera (saving that
+    // setting) and plays what it has as soon as there is any.
     function _testPage(): void {
         const page = Array.from(App.client.testPage())
         if (page.length === 0) return
         const kind = page[0], arg = page[1]
         if (kind === "camera") openCamera(arg || App.cameras[0])
         else if (kind === "zoom") { openCamera(App.cameras[0]); (pageStack.currentItem as CameraPage).view.zoomPan.zoomBy(Number(arg) || 6) }
+        else if (kind === "talk") { App.settings.twoWayTalk = true; openCamera(arg || App.cameras[0]); (pageStack.currentItem as CameraPage).talkDemo = true }
         else if (kind === "popout") { go("live"); App.cameraWindow.createObject(App.client, { camera: arg || App.cameras[0] }) }
+        else if (kind === "livepopup") { go("live"); livePopup.popup.toggle(arg || App.cameras[0]) }
+        else if (kind === "detection") { App.settings.livePopup = true; App.client.publish("onConnect", ""); go("settings") }
         else if (kind === "group") { App.settings.liveGroup = arg; go("live") }
         else if (kind === "columns") { go("live"); App.settings.liveColumns = Number(arg) }
         else if (kind === "movement") go("movement", { camera: arg || App.cameras[0] })
@@ -177,7 +204,7 @@ Kirigami.ApplicationWindow {
         else if (kind === "filter") { go(arg || "review"); arg === "explore" ? (pageStack.currentItem as ExplorePage).filterButton.click() : (pageStack.currentItem as ReviewPage).filterButton.click() }
         else if (kind === "label") go("explore", { label: arg })
         else if (kind === "export") { go("live"); exportRange(App.cameras[0], Date.now() / 1000 - 600, Date.now() / 1000 - 300) }
-        else if (kind === "fullscreen") fullscreen(App.client.cameraLiveUrls(App.cameras[0], App.settings.liveStream, true), true, 0, 0)
+        else if (kind === "fullscreen") fullscreen(App.client.cameraLiveUrls(App.cameras[0], App.settings.liveStream, true), true, 0, 0, "", App.cameras[0])
         else if (kind === "livevideo") { App.settings.gridVideo = true; go("live") }
         else if (kind === "signout") { go("settings"); App.client.logout(false); showConnect() }
         else if (kind === "ask") { go("ask"); if (arg) (pageStack.currentItem as AskPage).ask(arg) }
@@ -191,6 +218,8 @@ Kirigami.ApplicationWindow {
         else if (kind === "servers") { go("live"); serverSwitcher.menu.popup(serverSwitcher, 0, -serverSwitcher.menu.implicitHeight) }
         else if (kind === "addserver") { showConnect(); const add = pageStack.currentItem as ConnectPage; add.serverId = "" }
         else if (kind === "motionsearch") { go("live"); pageStack.push(Qt.resolvedUrl("MotionSearchPage.qml"), { camera: App.cameras[0], demo: arg === "run" }) }
+        else if (kind === "alertrule") { go("settings"); pageStack.push(Qt.resolvedUrl("AlertRulePage.qml"), { key: Number(arg || -1) }) }
+        else if (kind === "preroll") { App.settings.preRollCameras = arg || App.cameras[0]; App.settings.preRoll = true; pageStack.push(Qt.resolvedUrl("PreRollPage.qml"), { camera: arg || App.cameras[0] }) }
         else if (kind === "exports" && arg) go("exports", { initialFilter: arg === "unfiled" ? "unassigned" : arg })
         else go(kind)
     }
@@ -201,9 +230,10 @@ Kirigami.ApplicationWindow {
         exportDialog.end = end
         exportDialog.open()
     }
-    function fullscreen(sources: var, live: bool, startTime: real, position: real): void {
+    /// `subject` is what a recording shows, or "" for live video.
+    function fullscreen(sources: var, live: bool, startTime: real, position: real, subject: string, camera: string): void {
         // Parented to the window, or the garbage collector may take it.
-        const view = fullscreenComponent.createObject(root, { sources: sources, live: live, startTime: startTime, position: position }) as FullscreenVideo
+        const view = fullscreenComponent.createObject(root, { sources: sources, live: live, startTime: startTime, position: position, recordingOf: subject, recordingCamera: camera }) as FullscreenVideo
         view.show()
     }
 
@@ -261,7 +291,7 @@ Kirigami.ApplicationWindow {
         }
     }
 
-    Shortcut { sequence: StandardKey.Quit; onActivated: Qt.quit() }
+    Shortcut { sequences: [StandardKey.Quit]; onActivated: Qt.quit() }
     // F5: reload the page shown, if it can.
     Shortcut {
         sequence: "F5"
@@ -353,8 +383,8 @@ Kirigami.ApplicationWindow {
         tooltip: qsTr("Play every camera's live video in the grid, instead of snapshots")
         shortcut: "Ctrl+L"
         checkable: true
-        checked: App.settings.gridVideo
-        onToggled: App.settings.gridVideo = checked
+        checked: App.gridVideo
+        onToggled: App.settings.gridVideo = App.saver.switched(App.settings.gridVideo, checked)
     }
     Kirigami.Action {
         id: menubarAction
@@ -588,9 +618,17 @@ Kirigami.ApplicationWindow {
         // blank slot. White, as symbolic tray icons are on Plasma's panels.
         icon.source: root.iconBase + (App.unreviewedAlerts > 0 ? "dev.johnmerchant.Perch-alert-symbolic.svg" : "dev.johnmerchant.Perch-symbolic.svg")
         tooltip: root.trayTooltip
+        // A double click comes as two: the second leaves the window shown.
+        property real shownAt: 0
         onActivated: reason => {
-            if (reason === Platform.SystemTrayIcon.Trigger || reason === Platform.SystemTrayIcon.MiddleClick)
-                root.visible && root.active ? root.hide() : root.showMain()
+            if (reason !== Platform.SystemTrayIcon.Trigger && reason !== Platform.SystemTrayIcon.MiddleClick)
+                return
+            if (!root.visible || !root.active) {
+                tray.shownAt = Date.now()
+                root.showMain()
+            } else if (Date.now() - tray.shownAt > Application.styleHints.mouseDoubleClickInterval) {
+                root.hide()
+            }
         }
         menu: Platform.Menu {
             id: trayMenu
@@ -627,6 +665,12 @@ Kirigami.ApplicationWindow {
         }
     }
 
+    // The number of alerts to review on the task manager's icon.
+    TaskBadge {
+        count: App.settings.taskBadge && App.connected ? App.unreviewedAlerts : 0
+        windowShown: root.visible
+    }
+
     readonly property string trayTooltip: healthMonitor.problemSummary !== "" ? healthMonitor.problemSummary
         : !App.connected ? qsTr("Not connected")
         : !App.client.online ? qsTr("Reconnecting…")
@@ -648,6 +692,7 @@ Kirigami.ApplicationWindow {
         online: App.client.online,
         tooltip: trayTooltip,
         unreviewedAlerts: App.unreviewedAlerts,
+        newNotifications: newNotifications,
         paused: paused,
         pausedUntil: pausedUntil === Infinity ? -1 : pausedUntil,
         // Live video and clips play through the app's local proxy (for this
@@ -663,9 +708,17 @@ Kirigami.ApplicationWindow {
     }
     onTrayStateChanged: App.client.setTrayState(trayState)
 
+    // What the lock screen may show: nothing, unless Settings says so.
+    readonly property list<string> lockScreenCameras: App.connected && App.settings.lockScreen
+        ? App.client.lockScreenCameras(App.settings.lockScreenCameras, App.cameras) : []
+    onLockScreenCamerasChanged: App.client.allowOnLockScreen(lockScreenCameras)
+
     Connections {
         target: App.client
-        function onTrayPolled(): void { root.appletSeen = root.now = Date.now() }
+        function onTrayPolled(expanded: bool): void {
+            root.appletSeen = root.now = Date.now()
+            if (expanded) root.lastOpened = root.now
+        }
         function onTrayCommand(name: string, arg: string): void {
             if (name === "open") root.showMain()
             else if (name === "section") { if (root.sections[arg]) { root.go(arg); root.showMain() } }
@@ -676,6 +729,47 @@ Kirigami.ApplicationWindow {
             else if (name === "reviewed") App.client.markReviewed([arg])
             else if (name === "pause") root.pauseFor(parseInt(arg) || 0)
             else if (name === "resume") root.pausedUntil = 0
+            else if (name === "popup") { if (App.cameras.indexOf(arg) >= 0) livePopup.popup.toggle(arg) }
+            else if (name === "toggle") root.active ? root.hide() : root.showMain()
+            else if (name === "pausetoggle") {
+                const resumed = root.paused
+                resumed ? root.pausedUntil = 0 : root.pauseFor(0)
+                // Said on screen: a key gives no other sign.
+                const note = pauseNotification.createObject(root, {
+                    title: resumed ? qsTr("Notifications are on again") : qsTr("Notifications are paused until you resume them")
+                }) as Notification
+                note.sendEvent()
+            }
+        }
+    }
+
+    // The live pop-up on detection, or from the command line and shortcuts.
+    LivePopupHost {
+        id: livePopup
+        paused: root.paused
+        onNotify: root._shown[popup.offered]?.sendEvent()
+        onTaken: {
+            root._shown[popup.offered]?.destroy()
+            delete root._shown[popup.offered]
+        }
+    }
+
+    Component {
+        id: pauseNotification
+        Notification { componentName: "perch"; eventId: "paused"; iconName: "dev.johnmerchant.Perch"; autoDelete: true }
+    }
+
+    // Keys that work in any window, while turned on (Settings).
+    readonly property GlobalShortcuts shortcuts: GlobalShortcuts {
+        cameras: App.client.cameras
+        cameraNames: App.client.cameraNames(App.client.cameras)
+        cameraText: qsTr("Show or Hide %1 in a Corner")
+        showText: qsTr("Show or Hide Perch")
+        pauseText: qsTr("Pause or Resume Notifications")
+        active: App.settings.globalShortcuts
+        onPressed: {
+            App.client.setActivationToken(token)
+            App.client.trayCommand(command, argument)
         }
     }
 
@@ -709,8 +803,9 @@ Kirigami.ApplicationWindow {
             text: App.client.labelNamesText(zones),
         }) as Notification
         if (image) n.urls = [new URL(image)]
-        n.sendEvent()
         _shown[item.id] = n
+        // Sent at once, unless the live pop-up may show it instead.
+        livePopup.popup.offer(item, n.title)
         rememberNotification(Object.assign(withTimes(App.client.trayItem(item, thumb)), { title: n.title, text: n.text }))
     }
 
@@ -721,13 +816,18 @@ Kirigami.ApplicationWindow {
     function summarizeNotification(item: var): void {
         const meta = item.data && item.data.metadata
         const n = _shown[item.id]
-        if (!meta || !meta.title || !n)
+        if (!meta || !meta.title)
             return
-        n.title = qsTr("%1 · %2").arg(meta.title).arg(App.client.cameraName(item.camera))
-        n.text = meta.shortSummary || meta.scene || n.text
-        if ((meta.potential_threat_level || 0) > 1)
-            n.urgency = Notification.CriticalUrgency
-        trayNotifications = trayNotifications.map(t => t.id === item.id ? Object.assign({}, t, { title: n.title, text: n.text }) : t)
+        const title = qsTr("%1 · %2").arg(meta.title).arg(App.client.cameraName(item.camera))
+        const text = meta.shortSummary || meta.scene || ""
+        if (n) {
+            n.title = title
+            n.text = text || n.text
+            if ((meta.potential_threat_level || 0) > 1)
+                n.urgency = Notification.CriticalUrgency
+        }
+        // The live pop-up may have shown it in the notification's place.
+        trayNotifications = trayNotifications.map(t => t.id === item.id ? Object.assign({}, t, { title: title, text: text || t.text }) : t)
     }
 
     Component {
@@ -740,6 +840,7 @@ Kirigami.ApplicationWindow {
             iconName: "dev.johnmerchant.Perch"
             autoDelete: true
             urgency: review && review.severity === "alert" ? Notification.HighUrgency : Notification.NormalUrgency
+            readonly property int preRollClip: App.preRoll.clipFor(review ? review.id : "", App.preRoll.revision)
             defaultAction: NotificationAction {
                 label: qsTr("Open")
                 onActivated: {
@@ -747,12 +848,19 @@ Kirigami.ApplicationWindow {
                     root.openReview(n.review)
                 }
             }
-            actions: [
-                NotificationAction {
-                    label: qsTr("Mark Reviewed")
-                    onActivated: App.client.markReviewed([n.review.id])
+            actions: preRollClip !== 0 ? [preRollAction, reviewedAction] : [reviewedAction]
+            readonly property NotificationAction reviewedAction: NotificationAction {
+                label: qsTr("Mark Reviewed")
+                onActivated: App.client.markReviewed([n.review.id])
+            }
+            readonly property NotificationAction preRollAction: NotificationAction {
+                label: qsTr("What Led Up to This")
+                onActivated: {
+                    App.client.setActivationToken(n.xdgActivationToken)
+                    root.pageStack.push(Qt.resolvedUrl("PreRollPage.qml"), { camera: n.review.camera, kept: n.preRollClip })
+                    root.showMain()
                 }
-            ]
+            }
         }
     }
 

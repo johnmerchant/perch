@@ -17,8 +17,8 @@ for cam in "${!pattern[@]}"; do
     out=$dir/$cam
     mkdir -p "$out/hls"
     src=(-f lavfi -i "${pattern[$cam]}")
-    # Ten minutes of live video, a fragment a second, as go2rtc sends it.
-    frag=(-movflags frag_keyframe+empty_moov+default_base_moof -frag_duration 1000000)
+    # Ten minutes of live video, a fragment for each frame, as go2rtc sends it.
+    frag=(-movflags frag_every_frame+empty_moov+default_base_moof)
     "${ff[@]}" "${src[@]}" -t 600 "${h264[@]}" -b:v 600k "${frag[@]}" "$out/live.mp4"
     "${ff[@]}" "${src[@]}" -t 600 -vf scale=640:360 "${h264[@]}" -b:v 200k "${frag[@]}" "$out/sub.mp4"
     # A minute of recording: a clip, and the same as HLS.

@@ -98,6 +98,10 @@ FormCard.FormCardPage {
         }
     }
 
+    LivePopupSettings {}
+    ShortcutSettings {}
+    AlertActionsSettings {}
+    LocalCopiesSettings {}
     HealthWatchSettings {}
 
     FormCard.FormHeader { title: qsTr("Live View") }
@@ -132,7 +136,10 @@ FormCard.FormCardPage {
         }
     }
 
+    PowerSettings {}
+    PreRollSettings {}
     GamepadSettings {}
+    TalkSettings {}
 
     FormCard.FormHeader { title: qsTr("Object Colours") }
     FormCard.FormCard {
@@ -160,6 +167,13 @@ FormCard.FormCardPage {
                         radius: Kirigami.Units.cornerRadius
                         color: App.client.labelColour(App.settings.labelColours, labelColour.modelData)
                         border.color: Qt.alpha(Kirigami.Theme.textColor, 0.3)
+                    }
+                    Kirigami.Icon {
+                        source: App.client.labelIcon(labelColour.modelData)
+                        isMask: true
+                        color: Kirigami.Theme.textColor
+                        implicitWidth: Kirigami.Units.iconSizes.smallMedium
+                        implicitHeight: implicitWidth
                     }
                     Controls.Label {
                         Layout.fillWidth: true
@@ -213,7 +227,11 @@ FormCard.FormCardPage {
         }
     }
 
+    LockScreenSettings {}
     KRunnerSettings {}
+
+    FormCard.FormHeader { title: qsTr("Task Manager") }
+    TaskManagerSettings {}
 
     MotionPresets { id: presets; json: App.settings.motionPresets }
     FormCard.FormHeader { title: qsTr("Motion Search Regions") }
