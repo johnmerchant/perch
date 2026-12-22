@@ -110,6 +110,16 @@ impl Config {
             .is_some_and(|c| !c.onvif.host.is_empty())
     }
 
+    /// The picture's shape, width over height, or 0 when Frigate doesn't
+    /// say. A camera's sub-stream may be squashed (a wide picture sent as
+    /// 704x576), so it is drawn in this shape instead of its own.
+    pub fn aspect(&self, camera: &str) -> f64 {
+        self.camera(camera)
+            .map(|c| &c.detect)
+            .filter(|d| d.width > 0 && d.height > 0)
+            .map_or(0.0, |d| f64::from(d.width) / f64::from(d.height))
+    }
+
     /// The go2rtc stream to watch at `quality` ("auto", "main" or "sub"):
     /// "auto" is the sub-stream where the picture is small (a grid tile,
     /// the tray) and the main stream where it is `large`.
@@ -777,7 +787,8 @@ mod tests {
                          "zones": {"lawn": {}, "path": {}}},
                 "front_door": {"friendly_name": "", "ui": {"order": 1},
                                "live": {"streams": {"Main": "front_main", "Sub": "front_sub"}},
-                               "onvif": {"host": "10.0.0.2"}, "zones": {"step": {}}},
+                               "onvif": {"host": "10.0.0.2"}, "zones": {"step": {}},
+                               "detect": {"width": 1280, "height": 720}},
                 "attic": {"ui": {"order": 1}},
                 "hidden": {"ui": {"dashboard": false}},
                 "off": {"enabled_in_config": false},
@@ -881,6 +892,8 @@ mod tests {
         assert_eq!(c.live_stream("front_door", "main"), "front_main");
         assert_eq!(c.live_stream("front_door", "sub"), "front_sub");
         assert_eq!(c.live_stream("yard", "sub"), "yard");
+        assert!((c.aspect("front_door") - 16.0 / 9.0).abs() < 1e-9);
+        assert!(c.aspect("yard").abs() < 1e-9);
         assert_eq!(c.live_stream_for("front_door", "auto", false), "front_sub");
         assert_eq!(c.live_stream_for("front_door", "auto", true), "front_main");
         assert_eq!(c.live_stream_for("front_door", "main", false), "front_main");

@@ -92,6 +92,8 @@ pub struct Camera {
     pub live: Live,
     #[serde(default, deserialize_with = "lenient")]
     pub onvif: Onvif,
+    #[serde(default, deserialize_with = "lenient")]
+    pub detect: Detect,
 }
 
 #[derive(Deserialize, Default, Debug)]
@@ -114,6 +116,15 @@ pub struct Live {
     /// `serde_json` keeps it with `preserve_order`.
     #[serde(default, deserialize_with = "lenient")]
     pub streams: Map<String, Value>,
+}
+
+/// The size Frigate detects at: the picture's true shape.
+#[derive(Deserialize, Default, Debug)]
+pub struct Detect {
+    #[serde(default, deserialize_with = "lenient")]
+    pub width: u32,
+    #[serde(default, deserialize_with = "lenient")]
+    pub height: u32,
 }
 
 #[derive(Deserialize, Default, Debug)]
