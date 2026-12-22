@@ -62,31 +62,53 @@ expect() {
     if [ "$got" = "driveway/ptz $1" ]; then
         echo "✓ $2: $1"
     else
-        echo "✗ $2: wanted $1, got '${got:-nothing}'"; cat "$work/perch.log"; exit 1
+        echo "✗ $2: wanted $1, got '${got:-nothing}'"
+        echo "All it heard:"; grep '/ptz ' "$work/mock.log"; cat "$work/perch.log"; exit 1
     fi
 }
 start() { # quits by itself after $1 ms
     PERCH_PAGE=camera:driveway PERCH_SCREENSHOT=$work/shot.png PERCH_SCREENSHOT_DELAY=$1 \
         target/debug/perch 3>&- > "$work/perch.log" 2>&1 &
     perch_pid=$!
-    for _ in $(seq 200); do
-        grep -q 'gamepad: using Test Pad' "$work/perch.log" && return
-        sleep 0.1
+    ready 0
+}
+# Wait for Perch to open the pad (more than $1 times in all) and to keep it
+# open: a page opens it again as it loads, and a pipe, unlike a device,
+# does not then say where its sticks are.
+opened() { grep -c 'gamepad: using Test Pad' "$work/perch.log" || true; }
+ready() {
+    last=$1 same=0
+    for _ in $(seq 120); do
+        sleep 0.5
+        now=$(opened)
+        if [ "$now" -gt "$1" ] && [ "$now" = "$last" ]; then same=$((same + 1)); else same=0; fi
+        last=$now
+        [ "$same" -ge 6 ] && return
     done
     echo "✗ the gamepad was not found"; cat "$work/perch.log"; exit 1
 }
 
 plug
-start 15000
+start 60000
 stick 00 00 00
 stick 01 80 00; expect MOVE_LEFT "stick pushed left"
 stick 00 00 00; expect STOP "stick let go"
 stick ff 7f 00; expect MOVE_RIGHT "stick pushed right"
+before=$(opened)
 unplug;         expect STOP "gamepad unplugged"
 plug
-sleep 3
+ready "$before"
 stick 00 00 01
 stick ff 7f 01; expect MOVE_DOWN "plugged in again"
+before=$(opened)
+target/debug/perch --tray section live 3>&-
+expect STOP "page left with the stick held"
+target/debug/perch --tray camera driveway 3>&-
+ready "$before"
+stick ff 7f 01 # still held: nothing, until let go
+sleep 1
+stick 00 00 01
+stick 01 80 01; expect MOVE_UP "page opened again, let go, pushed up"
 wait "$perch_pid" || { echo "✗ Perch failed"; cat "$work/perch.log"; exit 1; }
 perch_pid=
 expect STOP "Perch quit with the stick held"

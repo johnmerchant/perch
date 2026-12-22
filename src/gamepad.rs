@@ -234,8 +234,8 @@ struct Event {
 const EVENT_SIZE: usize = 8;
 
 impl Event {
-    fn parse(b: &[u8; EVENT_SIZE]) -> Option<Self> {
-        let &[_, _, _, _, low, high, kind, number] = b;
+    fn parse(b: [u8; EVENT_SIZE]) -> Option<Self> {
+        let [_, _, _, _, low, high, kind, number] = b;
         let axis = match kind & 0x7f {
             1 => false,
             2 => true,
@@ -254,6 +254,8 @@ impl Event {
 #[derive(Clone, Copy, Default)]
 struct Input {
     value: f32,
+    /// The device has said where it is.
+    heard: bool,
     /// It has been at rest since the device was opened (or the camera was
     /// stopped or sent to a preset): until then it moves nothing, so a
     /// stick already held, or stuck, does not.
@@ -308,6 +310,7 @@ impl Driver {
             let at_rest = value.abs() < self.dead_zone();
             if let Some(input) = self.axes.get_mut(e.number) {
                 input.value = value;
+                input.heard = true;
                 input.armed |= at_rest;
             }
             return self.steer(now);
@@ -318,6 +321,7 @@ impl Driver {
         };
         if let Some(input) = self.buttons.get_mut(e.number) {
             input.value = if pressed { 1.0 } else { 0.0 };
+            input.heard = true;
             input.armed |= !pressed;
         }
         if let Button::Hold(_) = button {
@@ -362,7 +366,7 @@ impl Driver {
         self.moving = None;
         let dead_zone = self.dead_zone();
         for input in self.axes.iter_mut().chain(&mut self.buttons) {
-            input.armed = input.value.abs() < dead_zone;
+            input.armed = input.heard && input.value.abs() < dead_zone;
         }
     }
 
@@ -580,7 +584,7 @@ fn read(device: &mut File) -> std::io::Result<Vec<Event>> {
             .as_chunks()
             .0
             .iter()
-            .filter_map(Event::parse)
+            .filter_map(|b| Event::parse(*b))
             .collect()),
         Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) => {
             Ok(Vec::new())
@@ -770,10 +774,10 @@ mod tests {
     #[test]
     fn parses_events() {
         let [low, high] = (-32767i16).to_ne_bytes();
-        let e = Event::parse(&[1, 2, 3, 4, low, high, 0x82, 5]).unwrap();
+        let e = Event::parse([1, 2, 3, 4, low, high, 0x82, 5]).unwrap();
         assert!(e.axis && e.initial);
         assert_eq!((e.number, e.value), (5, -32767));
-        assert_eq!(Event::parse(&[0; 8]), None);
+        assert_eq!(Event::parse([0; 8]), None);
     }
 
     #[test]
@@ -864,6 +868,21 @@ mod tests {
     }
 
     #[test]
+    fn a_change_of_settings_does_not_free_a_stick_not_heard_from() {
+        let now = Instant::now();
+        let mut d = Driver::new(
+            Layout::new(PAD_ABS, PAD_KEY).unwrap(),
+            Options::default(),
+            now,
+        );
+        // The presets arrive before the device has said where it is.
+        assert_eq!(d.halt(), NOTHING);
+        assert_eq!(d.event(axis(0, 32000), now), NOTHING);
+        assert_eq!(d.event(axis(0, 0), now), NOTHING);
+        assert_eq!(d.event(axis(0, 32000), now), ["MOVE_RIGHT"]);
+    }
+
+    #[test]
     fn a_silent_device_stops_the_camera() {
         let (mut d, t) = driver(PAD_ABS, PAD_KEY);
         assert_eq!(d.event(axis(0, 32767), t), ["MOVE_RIGHT"]);
@@ -909,7 +928,7 @@ mod tests {
                 let [kind, number, ..] = next().to_le_bytes();
                 let kind = [1, 2, 2, 2, 0x81, 0x82][usize::from(kind) % 6];
                 let raw = [0, 0, 0, 0, low, high, kind, number % 16];
-                let commands = d.event(Event::parse(&raw).unwrap(), now);
+                let commands = d.event(Event::parse(raw).unwrap(), now);
                 check(commands);
                 if next().is_multiple_of(50) {
                     let commands = d.halt();
