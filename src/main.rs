@@ -1,12 +1,17 @@
 mod about;
+mod actions;
+mod actions_object;
 mod cases;
 mod chat_object;
 mod client_object;
+mod copies;
+mod copies_object;
 mod drag_object;
 mod events;
 mod explore_object;
 mod exports_object;
 mod faces_object;
+mod feed;
 mod frigate;
 #[cfg(test)]
 mod fuzz;
@@ -33,6 +38,8 @@ mod native;
 mod period;
 mod pictures;
 mod popup;
+mod power;
+mod power_object;
 mod proxy;
 mod request_object;
 mod servers;

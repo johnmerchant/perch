@@ -1258,7 +1258,9 @@ impl qobject::FrigateClient {
             let _ = qt_thread.queue(move |mut this| match event {
                 events::Event::Connected(up) => {
                     this.as_mut().set_online(up);
-                    if !up {
+                    if up {
+                        crate::feed::publish(&crate::feed::News::Connected);
+                    } else {
                         this.as_mut().recheck_soon();
                     }
                 }
@@ -1574,6 +1576,7 @@ impl qobject::FrigateClient {
                 if update["type"] != "genai" {
                     self.as_mut().maybe_notify(&update);
                 }
+                crate::feed::publish(&crate::feed::News::Review(&update));
                 self.as_mut().review_update(to_variant(&update));
             }
             frigate::Event::Stats(stats) => self.as_mut().set_stats(to_variant(&stats)),

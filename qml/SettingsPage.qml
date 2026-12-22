@@ -99,6 +99,8 @@ FormCard.FormCardPage {
     }
 
     LivePopupSettings {}
+    AlertActionsSettings {}
+    LocalCopiesSettings {}
     HealthWatchSettings {}
 
     FormCard.FormHeader { title: qsTr("Live View") }
@@ -133,6 +135,7 @@ FormCard.FormCardPage {
         }
     }
 
+    PowerSettings {}
     GamepadSettings {}
 
     FormCard.FormHeader { title: qsTr("Object Colours") }

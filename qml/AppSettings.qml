@@ -8,6 +8,11 @@ Settings {
     // Live view
     property bool gridVideo: false
     property int snapshotInterval: 5
+    // Snapshots in place of the grid's live video on battery (or in Power
+    // Saver mode) and on a metered network, and how often then, at most.
+    property bool saveOnBattery: false
+    property bool saveOnMetered: false
+    property int savingInterval: 5
     // "auto": the sub-stream in the grid, the main stream on its own;
     // or "main" or "sub" everywhere. (Replaces streamQuality, which
     // defaulted to "main".)
@@ -53,6 +58,20 @@ Settings {
     property int livePopupLinger: 5
     property int livePopupLongest: 60
     property bool livePopupInstead: false // of a notification
+    // Acting on alerts: a JSON list of rules, read and written by
+    // AlertActions and AlertRule.
+    property bool alertActions: false
+    property string alertRules: "[]"
+    // Clips of alerts saved to a folder on this computer. Cameras and
+    // objects to leave out are comma-separated.
+    property bool localCopies: false
+    property string copiesFolder: ""
+    property bool copiesDetections: false
+    property string copiesSkipCameras: ""
+    property string copiesSkipLabels: ""
+    property int copiesDays: 30
+    property int copiesLimitGb: 10
+    property bool copiesSpareMetered: true
     // Tray and window
     property bool showTray: true
     property bool closeToTray: true

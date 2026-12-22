@@ -48,6 +48,15 @@ isn't first on `PATH`.
   opens and closes, from Frigate's `events` messages.
   `qml/LivePopupHost.qml` makes its window, and only then loads
   LayerShellQt (`qml/LivePopupLayer.qml`).
+- `src/actions.rs`, `src/actions_object.rs`: the user's rules for acting on
+  alerts, which hear of them from `src/feed.rs`, the event socket's news
+  for Rust.
+- `src/power.rs`, `src/power_object.rs`: whether to spare the battery or a
+  metered network: UPower, the desktop portal and Qt's network
+  information, watched only while an option needs them.
+- `src/copies.rs`, `src/copies_object.rs`: local copies of alerts, saved
+  by one thread while turned on. `copies.json` in Perch's data folder
+  lists them.
 - `src/instance.rs`: one instance per user; launching again raises it. The
   same socket answers the tray applet, for this user only.
 - `src/health.rs`, `src/health_object.rs`: the server's health (load,
@@ -106,6 +115,9 @@ with `QT_QPA_PLATFORM=wayland`, the video plays too, which is how the
 README's screenshots are made. `mock-frigate --visits` has people and a dog
 come and go, for the live pop-up.
 
+The mock's `--alerts` option makes a new alert every 15 seconds or so, for
+what happens when one comes in.
+
 `tools/gamepad-check.sh` (also in CI) moves the mock's PTZ camera with a
 made-up gamepad and checks that every way of letting go stops it.
 
@@ -145,7 +157,8 @@ For screenshots and headless checks (for example under
   frame), `movement[:name]`, `movementclip`, `eventclip`, `playback`,
   `event[:label]`, `popup` (the tray popup), `datepicker`, `export`,
   `exports:<case id>` (or `exports:unfiled`), `motionsearch` (or
-  `motionsearch:run`, which searches at once), `fullscreen`,
+  `motionsearch:run`, which searches at once), `alertrule` (a new rule for
+  acting on alerts), `fullscreen`,
   `livevideo`, `signout`, `servers` (the server menu), `addserver`, or
   `notify` (sends the latest alert as a notification). `livevideo`,
   `signout`, `detection`, `group`, `columns` and `timeline` change saved settings, so run
@@ -155,6 +168,8 @@ For screenshots and headless checks (for example under
 - `PERCH_SCREENSHOT=file.png` saves the window after
   `PERCH_SCREENSHOT_DELAY` milliseconds and quits; other open windows go
   beside it as `file-1.png` and so on.
+- `PERCH_POWER` pretends to be on `battery`, in `powersaver` mode or on a
+  `metered` network (several with commas; anything else for none).
 - `PERCH_INPUT_ROOT` is a directory to look for gamepads in, in place of `/`
   (`sys/class/input/js0/device/...` and `dev/input/js0`, which can be a
   pipe).

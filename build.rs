@@ -45,12 +45,15 @@ fn main() {
         .qt_module("Network")
         .files([
             "src/client_object.rs",
+            "src/actions_object.rs",
             "src/request_object.rs",
             "src/chat_object.rs",
             "src/grid_object.rs",
             "src/timeline.rs",
             "src/live_object.rs",
             "src/live_popup_object.rs",
+            "src/copies_object.rs",
+            "src/power_object.rs",
             "src/exports_object.rs",
             "src/motion_object.rs",
             "src/explore_object.rs",
