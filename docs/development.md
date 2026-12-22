@@ -53,6 +53,11 @@ isn't first on `PATH`.
   `src/pictures.rs` gets the pictures.
 - `src/tray.rs`: what the applet shows (`perch --tray-status`) and its
   actions (`perch --tray <command>`).
+- `src/krunner.rs`: answers KRunner over D-Bus (`org.kde.krunner1`), on a
+  thread that sleeps until asked and is there only while the setting is on;
+  `src/krunner_query.rs` reads what was typed. A copy with
+  `PERCH_INSTANCE=x` takes the name `dev.johnmerchant.PerchTest.xx.KRunner`,
+  which KRunner doesn't look for: call it with `busctl` or `gdbus`.
 - `src/native.rs`: the application setup, bound straight to Qt (the
   QApplication, the QML engine, the network watch, the screenshot hook).
   `src/theme_icon.h` is the one line of C++ cxx can't express. Images in
