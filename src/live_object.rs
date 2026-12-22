@@ -673,11 +673,7 @@ impl qobject::LiveWall {
     }
 
     pub fn release_memory(&self) {
-        #[cfg(all(target_os = "linux", target_env = "gnu"))]
-        // SAFETY: malloc_trim only hands free memory back to the system.
-        unsafe {
-            libc::malloc_trim(0);
-        }
+        crate::memory::give_back();
     }
 
     /// # Safety

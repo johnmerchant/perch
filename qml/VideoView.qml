@@ -110,6 +110,7 @@ Rectangle {
     property bool _unplayable: false // needs a codec this system lacks
     property int _failures: 0 // in a row, of a live stream
     property bool _stalled: false // for more than a moment
+    property bool _opened: false // this source has played
     /// Live video is moving.
     readonly property bool _flowing: live && media.hasVideo && playing && media.position > 0 && !_stalled
     property bool _flowed: false
@@ -136,6 +137,7 @@ Rectangle {
         if (live && !seen)
             return
         media.stop()
+        _opened = false
         // Through "" so that the same URL opens again (a live retry).
         media.source = ""
         media.source = sources.length > _index ? sources[_index] : ""
@@ -165,7 +167,9 @@ Rectangle {
         videoOutput: output
         audioOutput: AudioOutput { id: audio; muted: App.settings.muted; volume: view.hushed ? 0 : 1 }
         onErrorOccurred: (error, message) => {
-            if (view._index + 1 < view.sources.length) {
+            // The next source is for one that never opened. A live stream
+            // that drops comes back as it was, not as the camera's largest.
+            if (view._index + 1 < view.sources.length && !(view.live && view._opened)) {
                 view._index++
                 view._open()
             } else if (view.live) {
@@ -193,6 +197,7 @@ Rectangle {
             if (mediaStatus === MediaPlayer.EndOfMedia && view.live)
                 retry.restart()
             if (mediaStatus === MediaPlayer.BufferedMedia || mediaStatus === MediaPlayer.LoadedMedia) {
+                view._opened = true
                 view._error = ""
                 view._failures = 0
                 retry.interval = 2000
