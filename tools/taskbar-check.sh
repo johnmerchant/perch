@@ -94,6 +94,29 @@ sleep 3
 within 1 "live video is no media player" unnamed
 stop
 
+echo "== A live camera"
+start camera
+sleep 8
+within 1 "it is no media player unless wanted" unnamed
+stop
+sed -i '/^liveControls=/d; /^\[General\]/a liveControls=true' "$XDG_CONFIG_HOME/perch/perch.conf"
+start camera
+within 30 "wanted, it is one" named
+within 1 "it is live" has 'PlaybackStatus +variant +Playing.*|xesam:artist.*Live'
+within 1 "it has no length" bash -c "! grep -q mpris:length '$heard'"
+title() { call "$player" org.freedesktop.DBus.Properties.GetAll string:org.mpris.MediaPlayer2.Player | tr '\n' ' ' | grep -oE 'xesam:title +variant +[A-Za-z ]+'; }
+first=$(title) || true
+ask Pause
+within 5 "it pauses" has 'PlaybackStatus +variant +Paused'
+ask Next
+other() { [ -n "$(title)" ] && [ "$(title)" != "$first" ]; }
+within 5 "the next camera" other
+within 2 "which plays" has 'PlaybackStatus +variant +Playing'
+ask Previous
+back() { [ "$(title)" = "$first" ]; }
+within 5 "and back" back
+stop
+
 echo "== A review item"
 start playback
 within 30 "its recording is a media player" named

@@ -72,6 +72,10 @@ pub mod qobject {
         /// Unreviewed alerts and detections in the last 24 hours.
         #[qproperty(i32, unreviewed_alerts, cxx_name = "unreviewedAlerts")]
         #[qproperty(i32, unreviewed_detections, cxx_name = "unreviewedDetections")]
+        /// Count the unreviewed alerts since this time (Unix seconds) as
+        /// `newAlerts`; 0 not to.
+        #[qproperty(f64, alerts_since, cxx_name = "alertsSince", READ, WRITE = set_alerts_since, NOTIFY)]
+        #[qproperty(i32, new_alerts, cxx_name = "newAlerts")]
         /// Review segments seen on the event socket, newest first.
         #[qproperty(QVariant, recent_reviews, cxx_name = "recentReviews")]
         /// Frigate's latest stats.
@@ -225,6 +229,9 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "setFeature"]
         fn set_feature(self: Pin<&mut Self>, camera: &QString, feature: &QString, on: bool);
+
+        #[cxx_name = "setAlertsSince"]
+        fn set_alerts_since(self: Pin<&mut Self>, value: f64);
 
         /// Ask Frigate again for the unreviewed counts.
         #[qinvokable]
@@ -672,6 +679,8 @@ pub struct FrigateClientRust {
     camera_state: QVariant,
     unreviewed_alerts: i32,
     unreviewed_detections: i32,
+    alerts_since: f64,
+    new_alerts: i32,
     recent_reviews: QVariant,
     stats: QVariant,
     config: frigate::Config,
@@ -1120,6 +1129,7 @@ impl qobject::FrigateClient {
         self.as_mut().set_semantic_search(false);
         self.as_mut().set_unreviewed_alerts(0);
         self.as_mut().set_unreviewed_detections(0);
+        self.as_mut().set_new_alerts(0);
         self.as_mut()
             .set_camera_state(to_variant(&serde_json::json!({})));
         self.as_mut().set_stats(to_variant(&serde_json::json!({})));
@@ -1914,9 +1924,37 @@ impl qobject::FrigateClient {
         });
     }
 
+    pub fn set_alerts_since(mut self: Pin<&mut Self>, value: f64) {
+        let before = self.rust().alerts_since;
+        if before.total_cmp(&value).is_eq() {
+            return;
+        }
+        self.as_mut().rust_mut().alerts_since = value;
+        self.as_mut().alerts_since_changed();
+        // It moves on as Perch is looked at: none are new then.
+        self.as_mut().set_new_alerts(0);
+        if before <= 0.0 && self.connected {
+            self.refresh_summary();
+        }
+    }
+
     pub fn refresh_summary(self: Pin<&mut Self>) {
         let qt_thread = self.qt_thread();
+        let since = self.rust().alerts_since;
         std::thread::spawn(move || {
+            if since > 0.0 {
+                let path = format!("/api/review?severity=alert&reviewed=0&limit=100&after={since}");
+                let (status, text) = http("GET", &path, None);
+                if let (true, Ok(items)) = (success(status), serde_json::from_str::<Value>(&text)) {
+                    let count = frigate::alerts_since(&model::reviews(&items), since);
+                    let _ = qt_thread.queue(move |mut this| {
+                        if this.rust().alerts_since.total_cmp(&since).is_eq() {
+                            this.as_mut()
+                                .set_new_alerts(i32::try_from(count).unwrap_or(i32::MAX));
+                        }
+                    });
+                }
+            }
             let (status, text) = http("GET", "/api/review/summary", None);
             let counts = serde_json::from_str::<Value>(&text)
                 .ok()

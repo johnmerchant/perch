@@ -90,10 +90,14 @@ Settings {
     // which, as `server/camera` comma-separated
     property bool lockScreen: false
     property string lockScreenCameras: ""
-    // The task manager: alerts to review on the icon, and playback controls
-    // while a recording is open (MPRIS, so media keys too).
+    // The task manager: alerts to review on the icon (all, or only those
+    // since Perch was last looked at), and playback controls while a
+    // recording or, if wanted, a live camera is open (MPRIS, so media keys
+    // too).
     property bool taskBadge: true
+    property bool badgeNewOnly: false
     property bool mediaControls: true
+    property bool liveControls: false
     // Cameras and tracked objects in KRunner's results
     property bool krunner: true
     // Motion search's saved regions: a JSON list of {name, camera, region},

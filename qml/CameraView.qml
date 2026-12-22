@@ -16,6 +16,13 @@ VideoView {
     /// Its keyboard shortcuts (+, −, 0) work.
     property bool shortcutsEnabled: true
     readonly property ZoomPan zoomPan: zoomer
+    onCameraChanged: zoomer.reset()
+    /// Its window's title: the camera, and what is going on.
+    readonly property string caption: _state === "" ? App.client.cameraName(camera) : App.client.cameraName(camera) + " · " + _state
+    readonly property string _happening: App.live.happening(camera, App.live.revision)
+    readonly property string _state: held ? qsTr("Paused")
+        : reconnecting || !App.client.online ? qsTr("Reconnecting…")
+        : _happening !== "" ? qsTr("%1 now").arg(_happening) : ""
 
     sources: App.client.cameraLiveUrls(camera, App.settings.liveStream, true)
     aspect: App.settings.liveStream === "sub" ? App.client.cameraAspect(camera) : 0

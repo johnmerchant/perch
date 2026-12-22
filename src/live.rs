@@ -514,17 +514,20 @@ impl Activity {
         newer
     }
 
+    /// "Person" while something goes on at the camera, or "".
+    pub fn happening(&self, camera: &str, motion: &str) -> String {
+        match self.0.get(camera) {
+            Some(r) if r.end_time.is_none() => what(r, motion),
+            _ => String::new(),
+        }
+    }
+
     /// "Person · 2 min ago", or "" when the camera has none.
     pub fn text(&self, camera: &str, now: f64, motion: &str) -> String {
         let Some(r) = self.0.get(camera) else {
             return String::new();
         };
-        let what = frigate::labels_text(r);
-        let what = if what.is_empty() {
-            motion.to_owned()
-        } else {
-            what
-        };
+        let what = what(r, motion);
         let when = if r.end_time.is_none() {
             "now".to_owned()
         } else {
@@ -532,6 +535,21 @@ impl Activity {
         };
         format!("{what} · {when}")
     }
+}
+
+fn what(r: &Review, motion: &str) -> String {
+    match frigate::labels_text(r) {
+        what if what.is_empty() => motion.to_owned(),
+        what => what,
+    }
+}
+
+/// The camera `by` places after `camera` (before it if negative), going
+/// round.
+pub fn neighbour<'a>(cameras: &[&'a str], camera: &str, by: i32) -> Option<&'a str> {
+    let at = i64::try_from(cameras.iter().position(|c| *c == camera)?).ok()?;
+    let to = (at + i64::from(by)).rem_euclid(i64::try_from(cameras.len()).ok()?);
+    cameras.get(usize::try_from(to).ok()?).copied()
 }
 
 /// "just now", "5 min ago", "3 h ago", "2 d ago". In English for now, as
@@ -891,6 +909,17 @@ mod tests {
     }
 
     #[test]
+    fn the_next_camera_goes_round() {
+        let all = ["a", "b", "c"];
+        assert_eq!(neighbour(&all, "a", 1), Some("b"));
+        assert_eq!(neighbour(&all, "c", 1), Some("a"));
+        assert_eq!(neighbour(&all, "a", -1), Some("c"));
+        assert_eq!(neighbour(&["a"], "a", 1), Some("a"));
+        assert_eq!(neighbour(&all, "gone", 1), None);
+        assert_eq!(neighbour(&[], "a", 1), None);
+    }
+
+    #[test]
     fn latest_activity_per_camera() {
         let mut a = Activity::default();
         let item = |id: &str, camera: &str, start: f64, end: Value, objects: Value| {
@@ -910,9 +939,12 @@ mod tests {
             json!(["dog", "person"])
         )));
         assert_eq!(a.text("door", 1230.0, "Motion"), "Dog, Person · now");
+        assert_eq!(a.happening("door", "Motion"), "Dog, Person");
         // The same one ending.
         assert!(a.see(&item("2", "door", 1200.0, json!(1250.0), json!([]))));
         assert_eq!(a.text("door", 1250.0, "Motion"), "Motion · just now");
+        assert_eq!(a.happening("door", "Motion"), "");
+        assert_eq!(a.happening("yard", "Motion"), "");
         assert_eq!(a.text("yard", 1250.0, "Motion"), "");
         assert!(!a.see(&json!({"camera": "door"})));
         assert!(!a.see(&json!(null)));

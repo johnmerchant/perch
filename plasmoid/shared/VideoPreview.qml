@@ -3,7 +3,6 @@
 // headless.
 import QtQuick
 import QtMultimedia
-import QtQuick.Effects
 import org.kde.kirigami as Kirigami
 
 Rectangle {
@@ -49,23 +48,23 @@ Rectangle {
     }
     Timer { id: retry; interval: 2000; onTriggered: { player.stop(); player.play() } }
 
-    readonly property bool waiting: !player.hasVideo || player.playbackState !== MediaPlayer.PlayingState
+    readonly property bool waiting: !(live ? started : player.hasVideo) || player.playbackState !== MediaPlayer.PlayingState
     Image {
         id: posterImage
         anchors.fill: parent
         fillMode: Image.PreserveAspectFit
         source: preview.poster
         retainWhileLoading: true
-        visible: preview.waiting && !preview.live && !preview.compact
+        visible: !preview.compact && (preview.live ? output.opacity < 1 : preview.waiting)
         asynchronous: true
     }
-    // Not live yet: the last picture is grey, and says so.
-    MultiEffect {
+    // Not live yet: the last picture is dimmed, and says so.
+    Rectangle {
         anchors.fill: parent
-        source: posterImage
-        visible: preview.waiting && preview.live && !preview.compact && posterImage.status === Image.Ready
-        saturation: -1
-        brightness: -0.25
+        radius: preview.radius
+        visible: preview.live && posterImage.visible
+        color: "black"
+        opacity: 0.45
     }
     Rectangle {
         visible: preview.waiting && preview.live && preview.badge && !preview.compact
@@ -88,6 +87,9 @@ Rectangle {
         width: aspect > 0 ? (filling ? Math.max(roomWidth, roomHeight * aspect) : Math.min(roomWidth, roomHeight * aspect)) : roomWidth
         height: aspect > 0 ? width / aspect : roomHeight
         fillMode: aspect > 0 ? VideoOutput.Stretch : filling ? VideoOutput.PreserveAspectCrop : VideoOutput.PreserveAspectFit
+        // Live video and the last picture fade into each other.
+        opacity: preview.live && preview.waiting ? 0 : 1
+        Behavior on opacity { enabled: preview.live; NumberAnimation { duration: Kirigami.Units.veryLongDuration; easing.type: Easing.InOutQuad } }
     }
 
     // Clips pause, play, or play again on a click; live video only plays.
@@ -118,7 +120,7 @@ Rectangle {
         }
     }
     Rectangle {
-        visible: preview.live && preview.badge && player.hasVideo && !preview.compact
+        visible: preview.live && preview.badge && !preview.waiting && !preview.compact
         anchors { top: parent.top; left: parent.left; margins: Kirigami.Units.smallSpacing }
         width: liveLabel.implicitWidth + Kirigami.Units.smallSpacing * 2
         height: liveLabel.implicitHeight + 2

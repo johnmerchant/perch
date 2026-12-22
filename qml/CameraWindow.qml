@@ -10,7 +10,7 @@ Kirigami.ApplicationWindow {
     id: win
     required property string camera
 
-    title: App.client.cameraName(camera)
+    title: live.caption
     width: Kirigami.Units.gridUnit * 40
     // The picture's shape, under the toolbar.
     readonly property real shape: App.client.cameraAspect(camera) || 16 / 9
@@ -21,7 +21,7 @@ Kirigami.ApplicationWindow {
     pageStack.globalToolBar.style: Kirigami.ApplicationHeaderStyle.ToolBar
 
     pageStack.initialPage: Kirigami.Page {
-        title: win.title
+        title: App.client.cameraName(win.camera)
         padding: 0
         actions: [
             Kirigami.Action {
@@ -39,6 +39,7 @@ Kirigami.ApplicationWindow {
         ]
 
         CameraView {
+            id: live
             anchors.fill: parent
             camera: win.camera
             color: win.visibility === Window.FullScreen ? "black" : Kirigami.Theme.backgroundColor

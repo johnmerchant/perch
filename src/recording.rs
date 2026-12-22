@@ -1,11 +1,12 @@
-//! The recording open in Perch, as a media player other programs can see and
-//! control (MPRIS): Plasma puts its play, pause, next and previous buttons in
-//! the task manager's window preview, and the media keys work.
+//! The recording open in Perch (or, if the user wants, the live camera), as
+//! a media player other programs can see and control (MPRIS): Plasma puts its
+//! play, pause, next and previous buttons in the task manager's window
+//! preview, and the media keys work.
 //!
-//! The name is on the bus only while a recording is open, and with it one
-//! thread that sleeps until something is asked or changes. Live video is
-//! never here. With several recordings open (one full screen over its page),
-//! the one opened last is the player.
+//! The name is on the bus only while one is open, and with it one thread
+//! that sleeps until something is asked or changes. A live camera has no
+//! length, and skipping goes to another camera. With several open (one full
+//! screen over its page), the one opened last is the player.
 
 use crate::bus::{self, Bus, PROPERTIES};
 use dbus::arg::{Append, PropMap, RefArg, Variant};
