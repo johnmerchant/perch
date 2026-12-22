@@ -43,9 +43,9 @@ done < <(awk -v n="$LINES_ALIKE" '
     {
         line = $0; gsub(/^[ \t]+|[ \t]+$/, "", line)
         # Nothing to share: blank, comments, closing brackets, imports,
-        # attributes and the parts every bridge must spell out.
+        # attributes, arguments and the parts every bridge must spell out.
         if (line == "" || line ~ /^\/\// || line ~ /^[\])},;(]+$/ || line ~ /^(pub )?use / ||
-            line ~ /^#!?\[/ || line ~ /^(include!|type |clippy::|unsafe_code|extern |unsafe extern|impl cxx_qt::)/)
+            line ~ /^#!?\[/ || line ~ /^(mut )?[a-z_]+(: [&A-Z][^=]*)?,$/ || line ~ /^(include!|type |clippy::|unsafe_code|extern |unsafe extern|impl cxx_qt::)/)
             next
         held++
         text[held % n] = line; at[held % n] = FNR

@@ -66,9 +66,9 @@ pub mod qobject {
     impl cxx_qt::Threading for DragFile {}
 }
 
+use crate::bus::{At, Bus};
 use crate::client_object::{prune_shared, safe_file_name, share_dir};
 use crate::variant::{from_variant, QVariantMap};
-use crate::bus::{At, Bus};
 use crate::{frigate, session};
 use core::pin::Pin;
 use cxx_qt::{CxxQtType, Threading};

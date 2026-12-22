@@ -17,8 +17,8 @@ use cxx_qt_lib::{AspectRatioMode, QDate, QDateTime, QImage, QString, Transformat
 use dbus::arg::{PropMap, RefArg, Variant};
 use dbus::Message;
 use serde_json::Value;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::os::unix::net::UnixStream;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
