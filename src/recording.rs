@@ -176,7 +176,8 @@ fn ask(key: u64, what: Ask) {
 
 /// Perch's name on the bus as a player. A Flatpak may have one that ends in
 /// the app's id without asking, a Snap one that ends in the snap's name.
-fn bus_name() -> String {
+/// Whatever looks for other players skips this one.
+pub fn bus_name() -> String {
     match std::env::var("SNAP_INSTANCE_NAME") {
         Ok(snap) if !snap.is_empty() => format!("{PREFIX}{snap}"),
         _ => format!("{PREFIX}{}", crate::taskbar::desktop_id()),
