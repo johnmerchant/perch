@@ -1448,6 +1448,7 @@ dependencies = [
  "cxx-qt-build",
  "cxx-qt-lib",
  "cxx-qt-lib-extras",
+ "dbus",
  "getrandom 0.4.4",
  "keyring",
  "libc",

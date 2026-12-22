@@ -98,6 +98,7 @@ appstreamcli validate --no-net %{buildroot}%{_datadir}/metainfo/dev.johnmerchant
 %{_datadir}/applications/dev.johnmerchant.Perch.desktop
 %{_datadir}/knotifications6/perch.notifyrc
 %{_datadir}/metainfo/dev.johnmerchant.Perch.metainfo.xml
+%{_datadir}/krunner/
 %{_datadir}/icons/hicolor/*/apps/dev.johnmerchant.Perch*
 
 %changelog

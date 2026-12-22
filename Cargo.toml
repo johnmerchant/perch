@@ -33,6 +33,9 @@ nix = { version = "0.32", default-features = false, features = ["socket", "event
 # no threads or async runtime, and OpenSSL for its cryptography.
 str0m = { version = "0.24", default-features = false, features = ["openssl"] }
 log = "0.4"
+# KRunner's D-Bus interface (src/krunner.rs): the system's libdbus, which
+# keyring already uses.
+dbus = "0.9"
 
 [build-dependencies]
 cxx-qt-build = "0.10"
