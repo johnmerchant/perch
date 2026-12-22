@@ -28,10 +28,11 @@ pub enum Request {
     Command(String, String),
 }
 
-/// The tray's actions. Arguments are camera names, review ids, section
-/// names or minutes.
+/// The tray's actions, and KRunner's. Arguments are camera names, review and
+/// tracked object ids, section names or minutes.
 pub const COMMANDS: &[&str] = &[
-    "open", "section", "camera", "review", "reviewed", "pause", "resume", "popup",
+    "open", "section", "camera", "history", "event", "review", "reviewed", "pause", "resume",
+    "popup",
 ];
 
 fn address() -> std::io::Result<SocketAddr> {
@@ -46,7 +47,7 @@ fn address() -> std::io::Result<SocketAddr> {
     SocketAddr::from_abstract_name(format!("{prefix}-{}{instance}", uid()))
 }
 
-fn uid() -> u32 {
+pub fn uid() -> u32 {
     rustix::process::getuid().as_raw()
 }
 

@@ -111,6 +111,14 @@
   Sway, Hyprland, COSMIC and others). Elsewhere, GNOME included, it is an
   ordinary window: the desktop decides where it goes and whether it is on
   top, so alerts are always notified about as well.
+- **KRunner**: while Perch runs, type a camera's name in KRunner or the
+  application launcher to open it or its history, or an object, camera and
+  time to find what Frigate tracked: "person", "person yesterday", "car
+  driveway today", "dog last night", "front door last 2 hours". Each result
+  shows its picture, camera and time, and opens in Perch. Every word has to
+  be one Perch knows, so nothing else you type is sent to Frigate. Settings,
+  Search turns it off. KRunner looks for new sources when it starts, so log
+  out and in once after installing. The Snap can't offer this.
 - **Desktop widget**: on Plasma, "Perch Cameras", for the desktop or a
   panel (right-click, Add Widgets): one camera or a few in a grid, each in
   its true shape, with or without names; a click opens one in Perch. It

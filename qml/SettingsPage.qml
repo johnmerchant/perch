@@ -212,6 +212,8 @@ FormCard.FormCardPage {
         }
     }
 
+    KRunnerSettings {}
+
     MotionPresets { id: presets; json: App.settings.motionPresets }
     FormCard.FormHeader { title: qsTr("Motion Search Regions") }
     FormCard.FormCard {
