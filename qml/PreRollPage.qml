@@ -38,7 +38,9 @@ Kirigami.Page {
         sources: page.kept !== 0 ? [App.preRoll.clipUrl(page.kept)] : []
         startTime: App.preRoll.clipStart(page.kept)
         unavailableText: qsTr("This video is no longer kept.")
-        onFullscreenRequested: App.window.fullscreen(sources, false, startTime, player.position)
+        recordingOf: qsTr("Pre-roll")
+        recordingCamera: page.camera
+        onFullscreenRequested: App.window.fullscreen(sources, false, startTime, player.position, recordingOf, recordingCamera)
     }
     Kirigami.LoadingPlaceholder {
         anchors.centerIn: parent
