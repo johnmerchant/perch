@@ -89,6 +89,15 @@
   open the item or mark it reviewed; they can be paused from the tray or
   the menu. Closing the window keeps Perch running, and it can start with
   the session.
+- **Desktop widget**: on Plasma, "Perch Cameras", for the desktop or a
+  panel (right-click, Add Widgets): one camera or a few in a grid, each in
+  its true shape, with or without names; a click opens one in Perch. It
+  shows snapshots, every 10 seconds unless set otherwise, or live video, and
+  can go back to snapshots on battery power. It stops while a maximized or
+  full-screen window covers it and while the screen is locked. Live video
+  needs Plasma 6.4 or later: before that the widget cannot tell that the
+  screen is locked, and keeps to snapshots. The Flatpak and the Snap cannot
+  add widgets to Plasma, so it comes with the other packages only.
 - **Servers**: several Frigate servers, switched from the sidebar; each
   with a home and an away address, chosen by which answers, and optional
   HTTP headers for a proxy in front of it.
