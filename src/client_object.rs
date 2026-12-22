@@ -950,11 +950,15 @@ impl cxx_qt::Initialize for qobject::FrigateClient {
 
 impl qobject::FrigateClient {
     /// Do a command from the tray, a launcher or the command line; one that
-    /// needs Frigate shows the window now and waits for the connection.
+    /// needs Frigate waits for the connection, and shows the window now if
+    /// it is for the window.
     fn run_command(mut self: Pin<&mut Self>, name: String, arg: String) {
         if instance::needs_frigate(&name) && !*self.connected() {
+            let shows = !instance::in_background(&name);
             self.as_mut().rust_mut().held_command = Some((name, arg));
-            self.tray_command(QString::from("open"), QString::default());
+            if shows {
+                self.tray_command(QString::from("open"), QString::default());
+            }
         } else {
             self.tray_command(QString::from(name.as_str()), QString::from(arg.as_str()));
         }

@@ -44,10 +44,10 @@ Kirigami.ApplicationWindow {
     onActiveChanged: lastOpened = Date.now()
     readonly property bool newNotifications: !active && trayNotifications.length > 0 && trayNotifications[0].at > lastOpened
     // In the tray, once the video and the graphics are gone: give the
-    // memory they used back to the system.
+    // memory they used back to the system. The live pop-up's too.
     Timer {
         interval: 15000
-        running: !root.visible
+        running: !root.visible && livePopup.window === null
         onTriggered: App.live.releaseMemory()
     }
     readonly property bool trayInUse: appletHosted || (App.settings.showTray && tray.available)
@@ -291,7 +291,7 @@ Kirigami.ApplicationWindow {
         }
     }
 
-    Shortcut { sequence: StandardKey.Quit; onActivated: Qt.quit() }
+    Shortcut { sequences: [StandardKey.Quit]; onActivated: Qt.quit() }
     // F5: reload the page shown, if it can.
     Shortcut {
         sequence: "F5"
@@ -730,6 +730,16 @@ Kirigami.ApplicationWindow {
             else if (name === "pause") root.pauseFor(parseInt(arg) || 0)
             else if (name === "resume") root.pausedUntil = 0
             else if (name === "popup") { if (App.cameras.indexOf(arg) >= 0) livePopup.popup.toggle(arg) }
+            else if (name === "toggle") root.active ? root.hide() : root.showMain()
+            else if (name === "pausetoggle") {
+                const resumed = root.paused
+                resumed ? root.pausedUntil = 0 : root.pauseFor(0)
+                // Said on screen: a key gives no other sign.
+                const note = pauseNotification.createObject(root, {
+                    title: resumed ? qsTr("Notifications are on again") : qsTr("Notifications are paused until you resume them")
+                }) as Notification
+                note.sendEvent()
+            }
         }
     }
 
@@ -741,6 +751,25 @@ Kirigami.ApplicationWindow {
         onTaken: {
             root._shown[popup.offered]?.destroy()
             delete root._shown[popup.offered]
+        }
+    }
+
+    Component {
+        id: pauseNotification
+        Notification { componentName: "perch"; eventId: "paused"; iconName: "dev.johnmerchant.Perch"; autoDelete: true }
+    }
+
+    // Keys that work in any window, while turned on (Settings).
+    readonly property GlobalShortcuts shortcuts: GlobalShortcuts {
+        cameras: App.client.cameras
+        cameraNames: App.client.cameraNames(App.client.cameras)
+        cameraText: qsTr("Show or Hide %1 in a Corner")
+        showText: qsTr("Show or Hide Perch")
+        pauseText: qsTr("Pause or Resume Notifications")
+        active: App.settings.globalShortcuts
+        onPressed: {
+            App.client.setActivationToken(token)
+            App.client.trayCommand(command, argument)
         }
     }
 

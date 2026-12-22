@@ -213,38 +213,42 @@ fn picture(session: &session::Session, camera: &str) -> Result<Vec<u8>, session:
         .limit(8 << 20)
         .reader()
         .read_to_end(&mut picture)?;
-    if is_jpeg(&picture) {
-        Ok(picture)
-    } else {
-        Err("not a JPEG".into())
-    }
+    Ok(jpeg(&picture)
+        .ok_or("not a whole JPEG of a sane size")?
+        .to_vec())
 }
 
-/// The greeter is handed nothing but whole JPEGs, of a size that costs it
-/// little memory: they were asked for 720 pixels high.
-fn is_jpeg(data: &[u8]) -> bool {
-    data.starts_with(b"\xff\xd8\xff")
-        && data.ends_with(b"\xff\xd9")
-        && jpeg_size(data).is_some_and(|(w, h)| (1..=4096).contains(&w) && (1..=2160).contains(&h))
-}
-
-/// Width and height, from the first frame header.
-fn jpeg_size(data: &[u8]) -> Option<(u16, u16)> {
+/// The whole JPEG that `data` starts with, without what may follow it: the
+/// greeter is handed nothing else, and none of a size that costs it much
+/// memory (they were asked for 720 pixels high).
+fn jpeg(data: &[u8]) -> Option<&[u8]> {
     let two = |at: usize| Some(u16::from_be_bytes([*data.get(at)?, *data.get(at + 1)?]));
+    if two(0)? != 0xffd8 {
+        return None;
+    }
+    let mut size = None;
     let mut at = 2;
     loop {
         let marker = two(at)?;
         match marker {
+            // The picture itself, up to the end marker, which cannot occur
+            // within it.
+            0xffda => break,
             // Start of frame; C4, C8 and CC are other things.
             0xffc0..=0xffcf if !matches!(marker, 0xffc4 | 0xffc8 | 0xffcc) => {
-                return Some((two(at + 7)?, two(at + 5)?));
+                size = Some((two(at + 7)?, two(at + 5)?));
             }
-            // The picture itself: its header should have come before.
-            0xffda => return None,
-            0xff01..=0xfffe => at += 2 + usize::from(two(at + 2)?),
+            0xff01..=0xfffe => {}
             _ => return None,
         }
+        at += 2 + usize::from(two(at + 2)?);
     }
+    let (width, height) = size?;
+    if !(1..=4096).contains(&width) || !(1..=2160).contains(&height) {
+        return None;
+    }
+    let end = data[at..].windows(2).position(|w| w == b"\xff\xd9")?;
+    Some(&data[..at + end + 2])
 }
 
 fn minute() -> u64 {
@@ -360,24 +364,23 @@ mod tests {
 
     #[test]
     fn only_whole_jpegs_of_a_sane_size() {
-        let jpeg = |width: u16, height: u16| {
+        let of = |width: u16, height: u16| {
             let mut data = b"\xff\xd8\xff\xe0\x00\x04ab\xff\xc0\x00\x0b\x08".to_vec();
             data.extend(height.to_be_bytes());
             data.extend(width.to_be_bytes());
-            data.extend(b"\x01\x01\x11\x00\xff\xda picture \xff\xd9");
+            data.extend(b"\x01\x01\x11\x00\xff\xda\x00\x02 picture \xff\xd9");
             data
         };
-        assert_eq!(jpeg_size(&jpeg(1280, 720)), Some((1280, 720)));
-        assert!(is_jpeg(&jpeg(1280, 720)));
-        assert!(!is_jpeg(&jpeg(65000, 65000)));
-        assert!(!is_jpeg(&jpeg(0, 720)));
-        let whole = jpeg(1280, 720);
+        let whole = of(1280, 720);
+        assert_eq!(jpeg(&whole), Some(&whole[..]));
+        let more = [&whole[..], b"more"].concat();
+        assert_eq!(jpeg(&more), Some(&whole[..]));
         for cut in 0..whole.len() {
-            assert!(!is_jpeg(&whole[..cut]));
+            assert_eq!(jpeg(&whole[..cut]), None);
         }
-        assert!(!is_jpeg(b"\xff\xd8\xff\xd9"));
-        assert!(!is_jpeg(b"\xff\xd8\xff\xda\xff\xc0 no header \xff\xd9"));
-        assert!(!is_jpeg(b"<html>"));
-        assert!(!is_jpeg(b""));
+        assert_eq!(jpeg(&of(65000, 65000)), None);
+        assert_eq!(jpeg(&of(0, 720)), None);
+        assert_eq!(jpeg(b"\xff\xd8\xff\xda\x00\x02 no size \xff\xd9"), None);
+        assert_eq!(jpeg(b"<html>"), None);
     }
 }

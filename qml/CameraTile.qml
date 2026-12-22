@@ -55,7 +55,10 @@ Controls.ItemDelegate {
     signal openRequested()
     signal historyRequested()
 
-    padding: 0
+    // Each side by name: the desktop style sets its own, which win over
+    // `padding`, and the picture must fill the tile.
+    topPadding: 0; bottomPadding: 0; leftPadding: 0; rightPadding: 0
+    topInset: 0; bottomInset: 0; leftInset: 0; rightInset: 0
     hoverEnabled: true
     Accessible.name: App.client.cameraName(camera)
     onClicked: openRequested()
@@ -63,8 +66,6 @@ Controls.ItemDelegate {
     background: Rectangle {
         color: "black"
         radius: Kirigami.Units.cornerRadius
-        border.width: tile.visualFocus || tile.hovered ? 2 : 0
-        border.color: Kirigami.Theme.highlightColor
     }
 
     contentItem: Item {
@@ -220,6 +221,14 @@ Controls.ItemDelegate {
                 font: Kirigami.Theme.smallFont
                 verticalAlignment: Text.AlignBottom
             }
+        }
+
+        // Over the picture, which fills the tile.
+        Rectangle {
+            anchors.fill: parent
+            visible: tile.visualFocus || tile.hovered
+            color: "transparent"
+            border { width: 2; color: Kirigami.Theme.highlightColor }
         }
     }
 

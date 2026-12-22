@@ -52,6 +52,8 @@ mod recording;
 mod request_object;
 mod servers;
 mod session;
+mod shortcuts;
+mod shortcuts_object;
 mod sync;
 mod talk;
 mod talk_object;
@@ -79,6 +81,7 @@ fn main() {
     client_object::migrate_autostart();
     lock::remove();
     let code = native::run_app();
+    shortcuts_object::stop();
     lock::allow(Vec::new());
     events::settle();
     std::process::exit(code);

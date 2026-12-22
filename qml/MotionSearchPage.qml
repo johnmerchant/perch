@@ -131,8 +131,9 @@ Kirigami.ScrollablePage {
                 }
             }
             Controls.Label {
-                anchors { left: painted.left; bottom: painted.bottom; margins: Kirigami.Units.smallSpacing }
+                anchors { left: painted.left; right: painted.right; bottom: painted.bottom; margins: Kirigami.Units.smallSpacing }
                 visible: !search.hasRegion
+                wrapMode: Text.Wrap
                 text: qsTr("Drag on the picture to mark where to look for movement")
                 color: "white"
                 style: Text.Outline

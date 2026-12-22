@@ -377,7 +377,7 @@ Rectangle {
                 Controls.ToolTip.text: text; Controls.ToolTip.visible: hovered
             }
             Controls.Label {
-                visible: view.live
+                visible: view.live && !lastPicture.active
                 text: "● " + qsTr("Live")
                 color: Kirigami.Theme.negativeTextColor
                 font.bold: true

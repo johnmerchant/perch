@@ -106,6 +106,8 @@ functions (33 untyped), 32 arrow functions, 52 `property var`s, 5 loops and
 - `LivePopup`: which camera the live pop-up shows and why, and whether an
   alert is shown there or notified about; its window says when the video
   plays.
+- `GlobalShortcuts`: the system-wide keys, as the same commands the tray
+  sends.
 - `ZoomPan`: a camera view's digital zoom and pan, from the wheel, a pinch,
   a drag or the keyboard.
 - `TaskBadge`: the number on the task manager's icon; `RecordingPlayer`: an

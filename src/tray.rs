@@ -173,7 +173,8 @@ pub fn cli(args: &[String]) -> Option<i32> {
             }
             // From a menu or launcher, with leave to bring a window forward.
             let token = std::env::var("XDG_ACTIVATION_TOKEN").unwrap_or_default();
-            if !token.is_empty() && !instance::in_background(name) {
+            // (Brought forward first, "toggle" would hide it again.)
+            if !token.is_empty() && !instance::in_background(name) && name != "toggle" {
                 instance::ask(&format!("activate {token}"));
             }
             if instance::ask(&format!("command {name} {arg}")).is_some() {
