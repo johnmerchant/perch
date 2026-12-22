@@ -105,6 +105,8 @@ board grid 800x450 '{"unchosen":9}'
 board tall 300x700 '{"unchosen":9,"showNames":false}'
 board live 800x450 '{"unchosen":9,"live":true}'
 shot settings "$ui/configGeneral.qml" 640x420 '{}'
+shot problems "$work/usr/share/plasma/plasmoids/dev.johnmerchant.perch.tray/contents/ui/ProblemList.qml" 400x220 \
+    '{"problems":[{"title":"Driveway is offline","text":"Frigate gets no frames from it.","icon":"network-disconnect","since":1700000000},{"title":"Backyard may have moved","text":"It no longer shows its usual view.","icon":"transform-move","since":1700000000}]}'
 applet widget dev.johnmerchant.perch.cameras planar
 applet widget-panel dev.johnmerchant.perch.cameras horizontal
 applet tray dev.johnmerchant.perch.tray planar
