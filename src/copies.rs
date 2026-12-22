@@ -39,17 +39,17 @@ const CATCH_UP_SECS: i64 = 3 * 86_400;
 const MOST_WAITING: usize = 200;
 /// How often to look for missed alerts and clips past their time, when
 /// nothing else happens.
-const TICK: Duration = Duration::from_secs(3600);
+const TICK: Duration = Duration::from_hours(1);
 /// The wait after a problem that no other clip would escape either.
-const REST: Duration = Duration::from_secs(300);
+const REST: Duration = Duration::from_mins(5);
 /// Leave at least this much of the disk free.
 const RESERVE: u64 = 1 << 30;
 /// Check the free space this often while writing.
 const CHECK_EVERY: u64 = 16 << 20;
 /// Frigate cuts a clip before it answers, and a clip may come slowly, but
 /// neither for ever.
-const ANSWER_WITHIN: Duration = Duration::from_secs(300);
-const WHOLE_WITHIN: Duration = Duration::from_secs(1800);
+const ANSWER_WITHIN: Duration = Duration::from_mins(5);
+const WHOLE_WITHIN: Duration = Duration::from_mins(30);
 
 /// What the user chose.
 #[derive(Clone, Debug, Default, PartialEq)]
