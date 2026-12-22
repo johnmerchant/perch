@@ -9,6 +9,8 @@ mod faces_object;
 mod frigate;
 #[cfg(test)]
 mod fuzz;
+mod gamepad;
+mod gamepad_object;
 mod grid_object;
 mod health;
 mod health_object;
@@ -55,5 +57,6 @@ fn main() {
     lock::remove();
     let code = native::run_app();
     lock::allow(Vec::new());
+    events::settle();
     std::process::exit(code);
 }
