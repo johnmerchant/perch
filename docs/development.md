@@ -41,6 +41,9 @@ isn't first on `PATH`.
 - `src/live.rs` and `src/live_object.rs`: the Live grid (camera groups,
   the user's arrangement, each camera's latest activity and status) and a
   camera view's zoom, pan and picture adjustments.
+- `src/actions.rs`, `src/actions_object.rs`: the user's rules for acting on
+  alerts, which hear of them from `src/feed.rs`, the event socket's news
+  for Rust.
 - `src/instance.rs`: one instance per user; launching again raises it. The
   same socket answers the tray applet, for this user only.
 - `src/health.rs`, `src/health_object.rs`: the server's health (load,
@@ -82,6 +85,9 @@ It runs offscreen and beside your own Perch. Under `kwin_wayland --virtual`
 with `QT_QPA_PLATFORM=wayland`, the video plays too, which is how the
 README's screenshots are made.
 
+The mock's `--alerts` option makes a new alert every 15 seconds or so, for
+what happens when one comes in.
+
 ## Testing hooks
 
 For screenshots and headless checks (for example under
@@ -98,7 +104,8 @@ For screenshots and headless checks (for example under
   frame), `movement[:name]`, `movementclip`, `eventclip`, `playback`,
   `event[:label]`, `popup` (the tray popup), `datepicker`, `export`,
   `exports:<case id>` (or `exports:unfiled`), `motionsearch` (or
-  `motionsearch:run`, which searches at once), `fullscreen`,
+  `motionsearch:run`, which searches at once), `alertrule` (a new rule for
+  acting on alerts), `fullscreen`,
   `livevideo`, `signout`, `servers` (the server menu), `addserver`, or
   `notify` (sends the latest alert as a notification). `livevideo`,
   `signout`, `group`, `columns` and `timeline` change saved settings, so run

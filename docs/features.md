@@ -89,6 +89,18 @@
   open the item or mark it reviewed; they can be paused from the tray or
   the menu. Closing the window keeps Perch running, and it can start with
   the session.
+- **Acting on alerts** (Settings, off by default): your own rules. When an
+  alert or detection matches one (camera, object, zone, severity, time of
+  day), Perch runs a program you chose or pauses the media players on this
+  computer. Each rule can be tested, limited to once in so many seconds,
+  and its program stopped after so many. Running programs is not possible
+  in the Flatpak or Snap, which are kept apart from the system. The
+  program is run directly, not by a shell, with your arguments as you
+  wrote them and what happened in its environment: `PERCH_RULE`,
+  `PERCH_ID`, `PERCH_SEVERITY`, `PERCH_CAMERA`, `PERCH_OBJECTS`,
+  `PERCH_SOUNDS`, `PERCH_ZONES`, `PERCH_START`, `PERCH_TITLE` and
+  `PERCH_SUMMARY`. Treat those as text from outside: in a shell script,
+  quote them (`"$PERCH_TITLE"`) and never `eval` them.
 - **Servers**: several Frigate servers, switched from the sidebar; each
   with a home and an away address, chosen by which answers, and optional
   HTTP headers for a proxy in front of it.
