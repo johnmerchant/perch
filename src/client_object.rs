@@ -165,6 +165,11 @@ pub mod qobject {
         fn camera_live_urls(&self, camera: &QString, quality: &QString, large: bool)
             -> QStringList;
 
+        /// The shape of a camera's picture (width over height), or 0.
+        #[qinvokable]
+        #[cxx_name = "cameraAspect"]
+        fn camera_aspect(&self, camera: &QString) -> f64;
+
         /// Which video codecs this system's media player decodes; live
         /// streams are asked for only those.
         #[qinvokable]
@@ -1658,7 +1663,8 @@ impl qobject::FrigateClient {
             .map(|c| {
                 let c = c.to_string();
                 let live = proxy::live_url(&config.live_stream_for(&c, &quality, false));
-                serde_json::json!({"name": c, "title": config.camera_name(&c), "live": live})
+                serde_json::json!({"name": c, "title": config.camera_name(&c), "live": live,
+                    "aspect": config.aspect(&c)})
             })
             .collect();
         to_variant(&Value::Array(cameras))
@@ -1718,6 +1724,10 @@ impl qobject::FrigateClient {
         } else {
             self.media_url(path)
         }
+    }
+
+    pub fn camera_aspect(&self, camera: &QString) -> f64 {
+        self.rust().config.aspect(&camera.to_string())
     }
 
     pub fn camera_live_urls(

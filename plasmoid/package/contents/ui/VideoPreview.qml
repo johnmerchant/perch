@@ -11,6 +11,8 @@ Rectangle {
     property url source
     property bool live: false
     property bool active: true
+    /// The picture's true shape (width over height); 0 for the stream's own.
+    property real aspect: 0
     /// A picture to show until the video starts (a snapshot or thumbnail).
     property url poster
 
@@ -41,8 +43,15 @@ Rectangle {
     }
     VideoOutput {
         id: output
-        anchors.fill: parent
-        fillMode: VideoOutput.PreserveAspectFit
+        anchors.centerIn: parent
+        // Its own copies: these are worked out again as the window closes,
+        // when `preview` is already gone.
+        property real aspect: preview.aspect
+        readonly property real roomWidth: parent?.width ?? 0
+        readonly property real roomHeight: parent?.height ?? 0
+        width: aspect > 0 ? Math.min(roomWidth, roomHeight * aspect) : roomWidth
+        height: aspect > 0 ? width / aspect : roomHeight
+        fillMode: aspect > 0 ? VideoOutput.Stretch : VideoOutput.PreserveAspectFit
     }
 
     // Clips pause, play, or play again on a click; live video only plays.
