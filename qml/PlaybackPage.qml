@@ -30,7 +30,7 @@ Kirigami.Page {
             icon.name: "media-seek-backward"
             text: qsTr("What Led Up to This")
             visible: page.preRollClip !== 0
-            onTriggered: App.window.pageStack.push(Qt.resolvedUrl("PreRollPage.qml"), { camera: page.review.camera, clip: page.preRollClip })
+            onTriggered: App.window.pageStack.push(Qt.resolvedUrl("PreRollPage.qml"), { camera: page.review.camera, kept: page.preRollClip })
         },
         Kirigami.Action {
             icon.name: "view-history"

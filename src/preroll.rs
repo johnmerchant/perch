@@ -34,7 +34,7 @@ pub const PER_CAMERA: u64 = 32 << 20;
 pub const ALL_CAMERAS: u64 = 128 << 20;
 /// The clips kept, the oldest going first, and all their bytes.
 const MAX_CLIPS: usize = 10;
-const ALL_CLIPS: u64 = 128 << 20;
+const ALL_CLIPS: u64 = 64 << 20;
 /// How long after an alert its clip goes on, and how much that may add.
 const AFTER: Duration = Duration::from_secs(5);
 const AFTER_BYTES: u64 = 8 << 20;
@@ -1161,23 +1161,141 @@ mod tests {
         assert_eq!(next_wait(FIRST_WAIT, short, true), LONGEST_WAIT);
     }
 
+    /// go2rtc, as far as this needs: frames as fast as 100 a second to all
+    /// who ask, until `stop`; how many asked.
+    fn go2rtc(stop: &Arc<AtomicBool>) -> (String, Arc<AtomicU64>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let (stop, asked) = (stop.clone(), Arc::new(AtomicU64::new(0)));
+        let count = asked.clone();
+        std::thread::spawn(move || {
+            for tcp in listener.incoming() {
+                if stop.load(Ordering::SeqCst) {
+                    return;
+                }
+                let stop = stop.clone();
+                count.fetch_add(1, Ordering::SeqCst);
+                std::thread::spawn(move || {
+                    let mut ws = tungstenite::accept(tcp.unwrap()).unwrap();
+                    ws.read().unwrap();
+                    ws.send(tungstenite::Message::text(r#"{"type":"mse"}"#))
+                        .unwrap();
+                    ws.send(tungstenite::Message::binary(sample::init(0)))
+                        .unwrap();
+                    for n in 0.. {
+                        let sent = ws.send(tungstenite::Message::binary(video(n, 200)));
+                        if stop.load(Ordering::SeqCst) || sent.is_err() {
+                            return;
+                        }
+                        std::thread::sleep(Duration::from_millis(10));
+                    }
+                });
+            }
+        });
+        (base, asked)
+    }
+
+    fn soon(what: &str, mut done: impl FnMut() -> bool) {
+        let until = Instant::now() + Duration::from_secs(10);
+        while !done() {
+            assert!(Instant::now() < until, "{what}");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Off, on, the server gone, and off again: one test, as there is one
+    /// session and one set of buffers.
     #[test]
-    fn off_there_is_nothing() {
-        // No test turns it on: there is no session here.
-        configure(
-            Some(Settings {
-                cameras: vec![("a".into(), "a".into())],
-                keep: KEEP,
-                detections: true,
-            }),
-            || {},
-        );
-        assert!(lock(&BUFFERS).is_none());
-        review(
-            &serde_json::json!({"type": "new", "after": {"id": "1", "camera": "a", "severity": "alert"}}),
-        );
-        assert_eq!((recent("a"), clip_for("1")), (0, 0));
-        assert!(clip(1).is_none() && join("a").is_none());
-        assert_eq!(usage(), (0.0, 0));
+    fn from_off_to_off() {
+        let settings = Settings {
+            cameras: vec![("a".into(), "a_sub".into())],
+            keep: KEEP,
+            detections: false,
+        };
+        let alert = |id: &str, severity: &str| {
+            review(&serde_json::json!({"type": "new",
+                "after": {"id": id, "camera": "a", "severity": severity}}));
+        };
+        let nothing = || {
+            assert!(lock(&BUFFERS).is_none());
+            alert("1", "alert");
+            assert_eq!((recent("a"), clip_for("1")), (0, 0));
+            assert!(clip(1).is_none() && join("a_sub").is_none() && !keeps("a"));
+            assert_eq!(usage().1, 0);
+        };
+        nothing();
+        // Not connected: still nothing.
+        configure(Some(settings.clone()), || {});
+        nothing();
+
+        let stop = Arc::new(AtomicBool::new(false));
+        let (base, asked) = go2rtc(&stop);
+        session::set_current(Some(session::Session::new(&base, "", &base, Vec::new())));
+        configure(Some(settings.clone()), || {});
+        let shared = super::shared("a").unwrap();
+        soon("video", || lock(&shared.ring).groups.len() > 2);
+        // A live view of the same stream takes no connection of its own.
+        let live = join("a_sub").unwrap();
+        assert!(!live.recv_timeout(KEEP).unwrap().is_empty());
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
+        // An alert makes one clip; a detection none.
+        alert("2", "detection");
+        alert("3", "alert");
+        soon("a clip", || clip_for("3") != 0);
+        let id = clip_for("3");
+        alert("3", "alert");
+        // Held off, the stream stops, and the clip stays.
+        let held = Settings {
+            cameras: Vec::new(),
+            ..settings.clone()
+        };
+        configure(Some(held), || {});
+        assert_eq!((clip_for("3"), clip_for("2"), recent("a")), (id, 0, 0));
+        assert_eq!(lock(&shared.ring).len(), 0);
+        configure(Some(settings), || {});
+        let shared = super::shared("a").unwrap();
+        soon("video again", || lock(&shared.ring).groups.len() > 2);
+
+        // The server goes: what is held can still be made into a clip,
+        // and played through the proxy.
+        stop.store(true, Ordering::SeqCst);
+        soon("the end", || !lock(&shared.ring).connected);
+        let last = recent("a");
+        assert!(last > id);
+        let len = clip(last).unwrap().len();
+        assert!(!times(&clip(last).unwrap()).is_empty());
+        proxy::start();
+        let url = proxy::clip_url(last);
+        let path = url
+            .find("127.0.0.1:")
+            .and_then(|i| url[i..].find('/').map(|j| i + j));
+        let (host, path) = url.split_at(path.unwrap());
+        let get = |path: &str, range: &str| {
+            let s = session::Session::new(host, "", host, Vec::new());
+            let mut r = s.send("GET", path, None, &[("range", range)]).unwrap();
+            let total = r
+                .headers()
+                .get("content-range")
+                .map(|v| v.to_str().unwrap().to_owned());
+            (
+                r.status().as_u16(),
+                total,
+                r.body_mut().read_to_vec().unwrap(),
+            )
+        };
+        let (status, range, body) = get(path, "bytes=4-7");
+        assert_eq!((status, body), (206, b"ftyp".to_vec()));
+        assert_eq!(range, Some(format!("bytes 4-7/{len}")));
+        assert_eq!(get(path, "bytes=0-").2.len() as u64, len);
+        assert_eq!(get(&format!("{path}9"), "bytes=0-").0, 404);
+
+        // Signed out, then off: all of it goes.
+        session::set_current(None);
+        configure(None, || {});
+        nothing();
+        assert!(clip(last).is_none());
+        let weak = Arc::downgrade(&shared);
+        drop(shared);
+        soon("its thread to end", || weak.upgrade().is_none());
     }
 }

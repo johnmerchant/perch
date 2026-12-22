@@ -11,38 +11,38 @@ Kirigami.Page {
     required property string camera
     /// The clip to play; 0 to make one of the camera's last seconds, as
     /// soon as there is video.
-    property int clip: 0
+    property int kept: 0
     padding: 0
     title: qsTr("Pre-roll · %1").arg(App.client.cameraName(camera))
 
-    Component.onCompleted: if (clip === 0) clip = App.preRoll.recent(camera)
+    Component.onCompleted: if (kept === 0) kept = App.preRoll.recent(camera)
     Timer {
         interval: 1000
         repeat: true
-        running: page.clip === 0 && page.visible
-        onTriggered: page.clip = App.preRoll.recent(page.camera)
+        running: page.kept === 0 && page.visible
+        onTriggered: page.kept = App.preRoll.recent(page.camera)
     }
 
     actions: [
         Kirigami.Action {
             icon.name: "document-save"
             text: qsTr("Save Clip…")
-            enabled: page.clip !== 0
+            enabled: page.kept !== 0
             onTriggered: saveDialog.open()
         }
     ]
 
     VideoView {
         anchors.fill: parent
-        visible: page.clip !== 0
-        sources: page.clip !== 0 ? [App.preRoll.clipUrl(page.clip)] : []
-        startTime: App.preRoll.clipStart(page.clip)
+        visible: page.kept !== 0
+        sources: page.kept !== 0 ? [App.preRoll.clipUrl(page.kept)] : []
+        startTime: App.preRoll.clipStart(page.kept)
         unavailableText: qsTr("This video is no longer kept.")
         onFullscreenRequested: App.window.fullscreen(sources, false, startTime, player.position)
     }
     Kirigami.LoadingPlaceholder {
         anchors.centerIn: parent
-        visible: page.clip === 0
+        visible: page.kept === 0
         text: qsTr("Waiting for video…")
     }
 
@@ -50,7 +50,7 @@ Kirigami.Page {
         id: saveDialog
         fileMode: FileDialog.SaveFile
         currentFolder: Platform.StandardPaths.writableLocation(Platform.StandardPaths.DownloadLocation)
-        selectedFile: currentFolder + "/" + page.camera + "-" + Qt.formatDateTime(new Date(App.preRoll.clipStart(page.clip) * 1000), "yyyyMMdd-HHmmss") + ".mp4"
-        onAccepted: App.preRoll.save(page.clip, selectedFile.toString())
+        selectedFile: currentFolder + "/" + page.camera + "-" + Qt.formatDateTime(new Date(App.preRoll.clipStart(page.kept) * 1000), "yyyyMMdd-HHmmss") + ".mp4"
+        onAccepted: App.preRoll.save(page.kept, selectedFile.toString())
     }
 }

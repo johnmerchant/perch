@@ -737,7 +737,7 @@ Kirigami.ApplicationWindow {
                 label: qsTr("What Led Up to This")
                 onActivated: {
                     App.client.setActivationToken(n.xdgActivationToken)
-                    root.pageStack.push(Qt.resolvedUrl("PreRollPage.qml"), { camera: n.review.camera, clip: n.preRollClip })
+                    root.pageStack.push(Qt.resolvedUrl("PreRollPage.qml"), { camera: n.review.camera, kept: n.preRollClip })
                     root.showMain()
                 }
             }

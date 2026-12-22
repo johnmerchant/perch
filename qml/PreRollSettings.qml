@@ -32,9 +32,10 @@ ColumnLayout {
             readonly property bool measured: App.preRoll.active && App.preRoll.daily > 0
             icon.name: App.preRoll.held && App.preRoll.active ? "media-playback-pause" : "network-receive"
             text: App.preRoll.held && App.preRoll.active ? qsTr("Paused on battery or a metered network")
-                : measured ? qsTr("Now using %1 GB a day and %2 MB of memory").arg(App.preRoll.daily.toFixed(1)).arg(App.preRoll.memory.toFixed(1))
-                : qsTr("About %1 GB a day and %2 MB of memory for each camera").arg(App.preRoll.typicalDaily(App.settings.preRollFull).toFixed(0)).arg(App.preRoll.typicalMemory(App.settings.preRollFull, App.settings.preRollSeconds).toFixed(0))
-            description: measured ? qsTr("At the rate of the last seconds, for all the cameras chosen") : qsTr("Typically; it depends on the camera, and is measured here once on")
+                : measured ? qsTr("Now using %1 GB a day and %2 MB of memory").arg(Math.round(App.preRoll.daily * 10) / 10).arg(Math.round(App.preRoll.memory * 10) / 10)
+                : qsTr("About %1 GB a day and %2 MB of memory for each camera").arg(Math.round(App.preRoll.typicalDaily(App.settings.preRollFull))).arg(Math.round(App.preRoll.typicalMemory(App.settings.preRollFull, App.settings.preRollSeconds)))
+            description: measured ? qsTr("For all the cameras chosen, at the rate of the last seconds")
+                : qsTr("Typically, and up to 64 MB more for the clips of the last alerts. Once on, it is measured here.")
         }
         FormCard.FormDelegateSeparator {}
         FormCard.FormSpinBoxDelegate {
