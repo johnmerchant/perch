@@ -130,9 +130,10 @@ Every package installs its files with one shared script,
 - every icon under `data/icons/`
 - the KRunner source, `share/krunner/dbusplugins/dev.johnmerchant.Perch.desktop`
 - the licence
-- the Plasma tray applet: `plasmoid/package/` is installed to
-  `share/plasma/plasmoids/dev.johnmerchant.perch.tray/`, but only once that directory
-  exists
+- the Plasma tray applet (`plasmoid/package/`) and desktop widget
+  (`plasmoid/cameras/`), each with the QML they share (`plasmoid/shared/`),
+  to `share/plasma/plasmoids/dev.johnmerchant.perch.tray/` and
+  `.../dev.johnmerchant.perch.cameras/`
 
 To add or move an installed file, change `install.sh` only. The RPM spec's
 `%files` list is the one exception: it names the files and must be kept in
