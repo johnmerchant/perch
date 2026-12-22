@@ -1,0 +1,18 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "John Merchant"
+            }
+        ],
+        "Category": "Multimedia",
+        "Description": "One or more Frigate cameras, as snapshots or live video",
+        "Icon": "dev.johnmerchant.Perch",
+        "Id": "dev.johnmerchant.perch.cameras",
+        "License": "GPL-3.0-or-later",
+        "Name": "Perch Cameras",
+        "Version": "1"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0"
+}
