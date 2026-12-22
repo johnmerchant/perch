@@ -82,6 +82,23 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.3.0" date="2026-12-22">
+      <description>
+        <ul>
+          <li>Live: tiles take their cameras' shapes, without black borders, and show the last picture while a camera connects.</li>
+          <li>In the tray, Perch downloads no video and gives its memory back. A stream that reconnects no longer leaves memory behind, nor changes to the camera's largest stream.</li>
+          <li>Tray: double-click to open Perch, hover over a notification to play it live, and the icon pulses only for new alerts.</li>
+          <li>Live pop-up: a camera appears in a corner when someone is at the door.</li>
+          <li>Global shortcuts, search from KRunner, and the task manager's actions, badge and playback controls.</li>
+          <li>A desktop widget and wallpaper with your cameras, also on the lock screen.</li>
+          <li>Alerts can pause media players or run a command, and be copied to this computer.</li>
+          <li>Pre-roll shows what led up to an alert, and clips can be dragged into other apps.</li>
+          <li>Talk through cameras with a speaker, and steer them with a gamepad.</li>
+          <li>Notifications when Frigate stops watching and, if you want, when a camera is covered or has moved.</li>
+          <li>Snapshots instead of video on battery or a metered network.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.2.2" date="2026-12-21">
       <description>
         <ul>
