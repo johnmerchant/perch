@@ -25,6 +25,9 @@ Rectangle {
     /// opened (as where a camera recorded nothing).
     property string unavailableText
     property real playbackRate: 1
+    /// The picture's true shape (width over height), where the stream's own
+    /// may be squashed; 0 to use the stream's.
+    property real aspect: 0
     /// Digital zoom: the picture is shown as `point * zoom + (panX, panY)`.
     property real zoom: 1
     property real panX: 0
@@ -149,8 +152,15 @@ Rectangle {
 
         VideoOutput {
             id: output
-            anchors.fill: parent
-            fillMode: VideoOutput.PreserveAspectFit
+            anchors.centerIn: parent
+            // Its own copies: these are worked out again as the window closes,
+            // when `view` is already gone.
+            property real aspect: view.aspect
+            readonly property real roomWidth: parent?.width ?? 0
+            readonly property real roomHeight: parent?.height ?? 0
+            width: aspect > 0 ? Math.min(roomWidth, roomHeight * aspect) : roomWidth
+            height: aspect > 0 ? width / aspect : roomHeight
+            fillMode: aspect > 0 ? VideoOutput.Stretch : VideoOutput.PreserveAspectFit
             visible: !view.adjusted
         }
         MultiEffect {

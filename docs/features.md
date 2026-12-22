@@ -1,0 +1,132 @@
+# What Perch does
+
+- **Live**: every camera in a grid (snapshots or live video), or one of
+  Frigate's camera groups; each tile shows whether the camera is streaming
+  and its latest activity ("Person · 2 min ago"), kept current from
+  Frigate's event socket. A red dot marks live video; a snapshot has a
+  badge saying how often it is taken, and motion an amber badge. Drag tiles to arrange
+  each group, make a panoramic camera wide (two columns), and pick the
+  number of columns.
+  A camera view with low-latency live video from go2rtc, digital zoom and
+  pan (Ctrl and the wheel or a pinch, up to 8×; +, − and 0 on the
+  keyboard), brightness, contrast and saturation kept per camera, the
+  camera's switches (detection, recording, snapshots, audio, alerts,
+  detections), PTZ controls where the camera has them, and its recent
+  activity. Open any camera in a window of its own, as many as you like.
+- **Review**: a grid of alerts and detections, filtered by camera, day,
+  object and zone, with unreviewed counts; hover one for what happened; play an item, mark it reviewed (or not), save its clip,
+  export it, or delete it.
+- **Explore**: the latest tracked objects of each kind, then by camera, object, zone, recognised name,
+  license plate and time, or only those kept forever; by description, or
+  like another object ("Find Similar"), when Frigate has semantic search.
+  Tiles show the time and any name or plate, and the score and how long it
+  was followed when hovered, at a thumbnail size you choose. Snapshot, clip, details and AI descriptions;
+  its path over the snapshot and its lifecycle (seen, entered a zone,
+  stopped, left, with score and size), each step playing the clip from
+  that moment; show it in History, copy its ID, keep it forever (or
+  stop), set a sub-label, delete.
+- **People**: when Frigate recognises faces, its face library: everyone it
+  knows, with their face images and when and on which camera each was
+  last seen; the faces it saw but could not name, to name (someone known,
+  or someone new) or delete; add a picture from a file, rename, move an
+  image to someone else, delete. Changes need a Frigate admin account;
+  others see the library read-only or are told why not.
+- **Movement**: where a camera's tracked objects went on a day, drawn as
+  smooth paths over its latest picture in a colour per object (chosen in
+  Settings). Pick objects by label and hours on a chart of the day's
+  objects by hour; leave out ones that stayed put, like parked cars. Point
+  at a path or a row to pick it out; click to play its clip.
+- **History**: recordings on a timeline with a lane for every camera,
+  zoomed from a whole day to minutes (1 h, 4 h, 8 h, 24 h, Ctrl+scroll or
+  + and −) and scrolled across midnight into other days. Alerts and
+  detections are cards with their thumbnails and objects (merged, with a
+  count, where they crowd), over grey bars of motion; small, medium or
+  large lanes; filters for alerts, detections and motion, with the
+  window's counts. Hovering or dragging along a lane previews the recorded
+  frame there, just above the controls, keeping the last frame until the
+  next is in; letting go plays from it. Playback goes straight through
+  at 0.5× to 8×, can skip quiet stretches, and jumps between events
+  (Space, comma and full stop); one camera, or all of them side by side
+  from the same moment.
+- **Exports**: export any period of a camera (a day, from and to), after
+  checking how much of it the recordings cover, or start one from History
+  or a review item; play, save, rename and delete exports. With Frigate
+  0.18 or later, group them into cases: create, rename and delete cases,
+  file exports in one (or none), show one case or the unfiled exports, and
+  save every export of a case into a folder.
+- **Motion search** (Frigate 0.18 or later): on a camera, drag a box over
+  the part of its picture to watch, pick a day and times, and Frigate
+  searches the recordings for movement there. The moments it finds come in
+  as it searches, each with the recording's picture at that moment, and
+  play in History. Regions can be saved by name and reused; Settings lists
+  them.
+- **Ask**: when Frigate has a generative AI provider for chat, ask it about
+  your cameras in plain language ("who came to the door this morning?"):
+  answers stream in, with the tracked objects it found, and it can watch a
+  camera for something and notify you when it sees it. Ask about any
+  tracked object from its page.
+- **Generative AI**: Frigate's AI titles, summaries and threat assessments
+  on review items, in notifications and in the tray; summarize a day;
+  regenerate or edit a tracked object's description.
+- **Share**: send a clip, snapshot or export through KDE's Share menu
+  (KDE Connect, email, Bluetooth, Nextcloud, Imgur, the clipboard and the
+  rest) when KDE's Purpose framework is installed.
+- **System**: an overview of the server at a glance (CPU and memory,
+  detector inference speed, GPU use and temperature, free space, how many
+  cameras are online) with charts of the last hours, which Perch records
+  while it runs; each camera's health (online or offline, camera,
+  detection and skipped frame rates, process CPU); recordings by camera;
+  disks; version and updates, service logs, and restarting Frigate.
+  Every figure follows Frigate's stats as it takes them (every 15 s),
+  updated in place.
+  Optional notifications when a camera has been offline for a minute (and
+  when it is back) and when space for recordings runs low.
+- **Tray and notifications**: on Plasma, a system tray applet with a
+  symbolic icon that marks waiting alerts, and a popup of every camera's
+  latest picture and the day's alerts (open one, or mark it reviewed).
+  Elsewhere a plain tray icon with a menu. Desktop notifications with a
+  thumbnail for new alerts (and, if wanted, detections), per camera, which
+  open the item or mark it reviewed; they can be paused from the tray or
+  the menu. Closing the window keeps Perch running, and it can start with
+  the session.
+- **Acting on alerts** (Settings, off by default): your own rules. When an
+  alert or detection matches one (camera, object, zone, severity, time of
+  day), Perch runs a program you chose or pauses the media players on this
+  computer. Each rule can be tested, limited to once in so many seconds,
+  and its program stopped after so many. Running programs is not possible
+  in the Flatpak or Snap, which are kept apart from the system. The
+  program is run directly, not by a shell, with your arguments as you
+  wrote them and what happened in its environment: `PERCH_RULE`,
+  `PERCH_ID`, `PERCH_SEVERITY`, `PERCH_CAMERA`, `PERCH_OBJECTS`,
+  `PERCH_SOUNDS`, `PERCH_ZONES`, `PERCH_START`, `PERCH_TITLE` and
+  `PERCH_SUMMARY`. Treat those as text from outside: in a shell script,
+  quote them (`"$PERCH_TITLE"`) and never `eval` them.
+- **Servers**: several Frigate servers, switched from the sidebar; each
+  with a home and an away address, chosen by which answers, and optional
+  HTTP headers for a proxy in front of it.
+- **Main menu**: File, View, Go, Notifications, Settings and Help, as KDE
+  apps have; Ctrl+M hides it behind a button in the sidebar. Live video in
+  the camera grid is a lasting toggle (View, the Live page, or Settings).
+
+Logging in works against Frigate's authenticated port (8971) or a proxy in
+front of it. Perch keeps a list of servers, each with its address and
+username, and switches between them from the foot of the sidebar or the
+File menu; the cameras, notifications and tray follow the server in use.
+A server can have a second address for when you're away from home (a VPN
+or a reverse proxy): Perch uses the home address when it answers within a
+few seconds and the away one otherwise, checks again when the network
+changes or the connection drops, and shows which it is using. A server can
+also have custom HTTP headers, such as a Cloudflare Access service token,
+sent with every request, live video included. Passwords and header values
+are kept in KWallet (or any Secret Service store), never in Perch's
+settings, and Perch logs in again with the password when the session
+expires.
+
+Not done: Frigate's configuration editor, user management, and two-way
+audio.
+
+## Playback sources
+
+Recorded video plays from Frigate's VOD (HLS) endpoints when they work, and
+falls back to the MP4 clip endpoints otherwise. If seeking in History is slow
+on your server, check that `/vod/` answers through your proxy.
