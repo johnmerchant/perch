@@ -23,7 +23,7 @@ pages=("$@")
     system:storage system:logs ask askabout share summary settings datepicker export notify
     collapsed:live
     servers addserver zoom popout group:outside columns:2 exports:deliveries01 motionsearch:run
-    event:car similar people people:first people:unknown)
+    event:car similar people people:first people:unknown talk)
 shots=${SHOTS:-target/page-check}
 port=${PORT:-5055}
 delay=${DELAY_MS:-8000}
@@ -55,6 +55,8 @@ gridVideo=true
 showTray=false
 CONF
 export PERCH_INSTANCE=${PERCH_INSTANCE:--page-check} QT_FORCE_STDERR_LOGGING=1
+# "talk" sends a tone: no microphone is opened.
+export PERCH_TALK_TONE=1
 export QT_LOGGING_RULES='qml.debug=true;js.debug=true;default.debug=false'
 
 failed=0

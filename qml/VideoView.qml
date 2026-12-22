@@ -20,6 +20,8 @@ Rectangle {
     property bool controlsVisible: true
     property alias player: media
     property alias muted: audio.muted
+    /// Silent for now, whatever the user's mute says.
+    property bool hushed: false
     property url fallbackImage
     /// Said instead of the player's error when a recording can't be
     /// opened (as where a camera recorded nothing).
@@ -86,7 +88,7 @@ Rectangle {
     MediaPlayer {
         id: media
         videoOutput: output
-        audioOutput: AudioOutput { id: audio; muted: App.settings.muted }
+        audioOutput: AudioOutput { id: audio; muted: App.settings.muted; volume: view.hushed ? 0 : 1 }
         onErrorOccurred: (error, message) => {
             if (view._index + 1 < view.sources.length) {
                 view._index++

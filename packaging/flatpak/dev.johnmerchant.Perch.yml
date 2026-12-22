@@ -16,7 +16,8 @@ finish-args:
   # abstract Unix socket namespace, which src/instance.rs uses to keep one
   # copy running and to raise it.
   - --share=network
-  # Audio from cameras.
+  # Audio from cameras; and the microphone, to talk through one (off unless
+  # turned on in Settings, and open only while the talk button is held).
   - --socket=pulseaudio
   # The password, in KWallet or any Secret Service store.
   - --talk-name=org.freedesktop.secrets

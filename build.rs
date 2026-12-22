@@ -55,10 +55,13 @@ fn main() {
             "src/explore_object.rs",
             "src/faces_object.rs",
             "src/health_object.rs",
+            "src/talk_object.rs",
+            "src/microphone.rs",
             "src/movement_object.rs",
             "src/native.rs",
         ])
         .qt_module("Widgets")
+        .qt_module("Multimedia")
         .qt_module("QuickControls2")
         .qt_module("Quick")
         .build();

@@ -45,4 +45,6 @@ Settings {
     property string motionPresets: "[]"
     // Movement: colours chosen for labels, `label=#rrggbb` comma-separated
     property string labelColours: ""
+    // Speaking through cameras that have a speaker
+    property bool twoWayTalk: false
 }

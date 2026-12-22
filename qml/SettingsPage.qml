@@ -144,6 +144,8 @@ FormCard.FormCardPage {
         }
     }
 
+    TalkSettings {}
+
     FormCard.FormHeader { title: qsTr("Object Colours") }
     FormCard.FormCard {
         FormCard.FormTextDelegate {

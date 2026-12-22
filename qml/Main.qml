@@ -150,12 +150,15 @@ Kirigami.ApplicationWindow {
     // latest one; "people:first" opens the first person, and
     // "people:unknown" the unrecognised faces. "filter:<review or explore>"
     // opens that page's filters, and "label:<label>" Explore's list of one.
+    // "talk[:camera]" speaks through a camera (which saves that setting):
+    // only a tone, with PERCH_TALK_TONE set.
     function _testPage(): void {
         const page = Array.from(App.client.testPage())
         if (page.length === 0) return
         const kind = page[0], arg = page[1]
         if (kind === "camera") openCamera(arg || App.cameras[0])
         else if (kind === "zoom") { openCamera(App.cameras[0]); (pageStack.currentItem as CameraPage).view.zoomPan.zoomBy(Number(arg) || 6) }
+        else if (kind === "talk") { App.settings.twoWayTalk = true; openCamera(arg || App.cameras[0]); (pageStack.currentItem as CameraPage).talkDemo = true }
         else if (kind === "popout") { go("live"); App.cameraWindow.createObject(App.client, { camera: arg || App.cameras[0] }) }
         else if (kind === "group") { App.settings.liveGroup = arg; go("live") }
         else if (kind === "columns") { go("live"); App.settings.liveColumns = Number(arg) }
