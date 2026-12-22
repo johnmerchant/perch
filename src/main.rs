@@ -12,6 +12,7 @@ mod explore_object;
 mod exports_object;
 mod faces_object;
 mod feed;
+mod fmp4;
 mod frigate;
 #[cfg(test)]
 mod fuzz;
@@ -43,6 +44,8 @@ mod pictures;
 mod popup;
 mod power;
 mod power_object;
+mod preroll;
+mod preroll_object;
 mod proxy;
 mod recording;
 mod request_object;

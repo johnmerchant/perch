@@ -623,7 +623,9 @@ pub mod qobject {
 }
 
 use crate::variant::{from_variant, string_list, to_variant};
-use crate::{events, frigate, instance, lock, model, movement, proxy, servers, session, tray};
+use crate::{
+    events, frigate, instance, lock, model, movement, preroll, proxy, servers, session, tray,
+};
 use core::pin::Pin;
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{QColor, QString, QStringList, QUrl, QVariant};
@@ -1630,6 +1632,7 @@ impl qobject::FrigateClient {
                 if update["type"] != "update" {
                     self.as_mut().refresh_tray_soon();
                 }
+                preroll::review(&update);
                 if update["type"] != "genai" {
                     self.as_mut().maybe_notify(&update);
                 }

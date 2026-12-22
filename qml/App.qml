@@ -42,6 +42,23 @@ QtObject {
         layout: app.settings.liveLayout
         onLayoutChanged: app.settings.liveLayout = app.live.layout
     }
+    /// The last seconds of some cameras' video, kept on this computer.
+    readonly property PreRoll preRoll: PreRoll {
+        configJson: app.client.configJson
+        cameras: app.settings.preRollCameras
+        seconds: app.settings.preRollSeconds
+        full: app.settings.preRollFull
+        detections: app.settings.notifyDetections
+        active: app.settings.preRoll && app.client.connected
+        held: app.preRollSaver.saving
+        onSaved: saveError === "" ? app.noticeRaised(qsTr("Saved %1").arg(app.client.fileName(savedTo)))
+            : app.errorRaised(qsTr("Could not save: %1").arg(saveError))
+    }
+    /// Holds it off on battery or a metered network.
+    readonly property PowerSaver preRollSaver: PowerSaver {
+        onPower: app.settings.preRoll && !app.settings.preRollAlways
+        onMetered: app.settings.preRoll && !app.settings.preRollAlways
+    }
     /// Holds back the grid's live video on battery or a metered network.
     readonly property PowerSaver saver: PowerSaver {
         onPower: app.settings.saveOnBattery

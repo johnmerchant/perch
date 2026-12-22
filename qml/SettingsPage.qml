@@ -136,6 +136,7 @@ FormCard.FormCardPage {
     }
 
     PowerSettings {}
+    PreRollSettings {}
     GamepadSettings {}
     TalkSettings {}
 

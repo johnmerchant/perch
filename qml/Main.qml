@@ -172,6 +172,8 @@ Kirigami.ApplicationWindow {
     // opens that page's filters, and "label:<label>" Explore's list of one.
     // "talk[:camera]" speaks through a camera (which saves that setting):
     // only a tone, with PERCH_TALK_TONE set.
+    // "preroll[:camera]" turns pre-roll on for a camera (saving that
+    // setting) and plays what it has as soon as there is any.
     function _testPage(): void {
         const page = Array.from(App.client.testPage())
         if (page.length === 0) return
@@ -217,6 +219,7 @@ Kirigami.ApplicationWindow {
         else if (kind === "addserver") { showConnect(); const add = pageStack.currentItem as ConnectPage; add.serverId = "" }
         else if (kind === "motionsearch") { go("live"); pageStack.push(Qt.resolvedUrl("MotionSearchPage.qml"), { camera: App.cameras[0], demo: arg === "run" }) }
         else if (kind === "alertrule") { go("settings"); pageStack.push(Qt.resolvedUrl("AlertRulePage.qml"), { key: Number(arg || -1) }) }
+        else if (kind === "preroll") { App.settings.preRollCameras = arg || App.cameras[0]; App.settings.preRoll = true; pageStack.push(Qt.resolvedUrl("PreRollPage.qml"), { camera: arg || App.cameras[0] }) }
         else if (kind === "exports" && arg) go("exports", { initialFilter: arg === "unfiled" ? "unassigned" : arg })
         else go(kind)
     }
@@ -808,6 +811,7 @@ Kirigami.ApplicationWindow {
             iconName: "dev.johnmerchant.Perch"
             autoDelete: true
             urgency: review && review.severity === "alert" ? Notification.HighUrgency : Notification.NormalUrgency
+            readonly property int preRollClip: App.preRoll.clipFor(review ? review.id : "", App.preRoll.revision)
             defaultAction: NotificationAction {
                 label: qsTr("Open")
                 onActivated: {
@@ -815,12 +819,19 @@ Kirigami.ApplicationWindow {
                     root.openReview(n.review)
                 }
             }
-            actions: [
-                NotificationAction {
-                    label: qsTr("Mark Reviewed")
-                    onActivated: App.client.markReviewed([n.review.id])
+            actions: preRollClip !== 0 ? [preRollAction, reviewedAction] : [reviewedAction]
+            readonly property NotificationAction reviewedAction: NotificationAction {
+                label: qsTr("Mark Reviewed")
+                onActivated: App.client.markReviewed([n.review.id])
+            }
+            readonly property NotificationAction preRollAction: NotificationAction {
+                label: qsTr("What Led Up to This")
+                onActivated: {
+                    App.client.setActivationToken(n.xdgActivationToken)
+                    root.pageStack.push(Qt.resolvedUrl("PreRollPage.qml"), { camera: n.review.camera, kept: n.preRollClip })
+                    root.showMain()
                 }
-            ]
+            }
         }
     }
 

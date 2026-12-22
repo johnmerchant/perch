@@ -54,6 +54,9 @@ isn't first on `PATH`.
 - `src/actions.rs`, `src/actions_object.rs`: the user's rules for acting on
   alerts, which hear of them from `src/feed.rs`, the event socket's news
   for Rust.
+- `src/preroll.rs`, `src/preroll_object.rs`: pre-roll: a thread per camera
+  filling a bounded ring in a memory file, and the clips cut from it.
+  `src/fmp4.rs` splits go2rtc's fragmented MP4 and moves its times.
 - `src/power.rs`, `src/power_object.rs`: whether to spare the battery or a
   metered network: UPower, the desktop portal and Qt's network
   information, watched only while an option needs them.
@@ -186,9 +189,10 @@ For screenshots and headless checks (for example under
   `exports:<case id>` (or `exports:unfiled`), `motionsearch` (or
   `motionsearch:run`, which searches at once), `alertrule` (a new rule for
   acting on alerts), `fullscreen`,
+  `preroll[:camera]` (turns pre-roll on for a camera and plays what it has),
   `livevideo`, `signout`, `servers` (the server menu), `addserver`, or
   `notify` (sends the latest alert as a notification). `livevideo`,
-  `signout`, `detection`, `group`, `columns` and `timeline` change saved settings, so run
+  `signout`, `detection`, `group`, `columns`, `timeline` and `preroll` change saved settings, so run
   them with a scratch `XDG_CONFIG_HOME`.
 - `PERCH_INSTANCE` names a separate copy, so a test can run beside the
   user's own Perch (one copy runs per user otherwise). The task manager

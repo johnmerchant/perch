@@ -72,6 +72,13 @@ Settings {
     property int copiesDays: 30
     property int copiesLimitGb: 10
     property bool copiesSpareMetered: true
+    // Pre-roll: whether, which cameras (comma-separated), how much, the
+    // main stream or the sub-stream, and on battery or metered networks too.
+    property bool preRoll: false
+    property string preRollCameras: ""
+    property int preRollSeconds: 30
+    property bool preRollFull: false
+    property bool preRollAlways: false
     // Tray and window
     property bool showTray: true
     property bool closeToTray: true
