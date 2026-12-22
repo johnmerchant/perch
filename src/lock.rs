@@ -13,14 +13,13 @@
 //!
 //! With the setting off there is no thread and no D-Bus connection.
 
+use crate::bus::{self, At, Bus};
 use crate::{frigate, instance, session, sync::lock};
-use dbus::blocking::Connection;
-use dbus::message::MatchRule;
 use std::io::Read;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::os::unix::net::UnixStream;
+use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
 
 /// How often pictures are taken while the screen is locked.
@@ -36,13 +35,14 @@ struct Allowed {
     cameras: Vec<String>,
     /// The server they are on: another may have cameras of the same names.
     server: String,
-    watching: bool,
+    /// While the screen is watched. Closing it ends that at once.
+    watch: Option<UnixStream>,
 }
 
 static ALLOWED: Mutex<Allowed> = Mutex::new(Allowed {
     cameras: Vec::new(),
     server: String::new(),
-    watching: false,
+    watch: None,
 });
 
 /// Whether this Perch can do it: a sandbox (Flatpak, Snap) has a runtime
@@ -84,19 +84,31 @@ pub fn allow(cameras: Vec<String>) {
     allowed.server = session::current().map_or_else(String::new, |s| s.key.clone());
     // Those written may be of cameras no longer allowed.
     remove();
-    if allowed.cameras.is_empty() || allowed.watching || !available() {
-        return;
+    if allowed.cameras.is_empty() {
+        allowed.watch = None;
+    } else if allowed.watch.is_none() && available() {
+        allowed.watch = start()
+            .map_err(|e| log::warn!("no pictures for the lock screen: {e}"))
+            .ok();
     }
-    allowed.watching = std::thread::Builder::new()
+}
+
+/// Watch the screen on a thread of its own, until what this returns closes.
+fn start() -> std::io::Result<UnixStream> {
+    let (ours, theirs) = UnixStream::pair()?;
+    std::thread::Builder::new()
         .name("lock-screen".into())
-        .spawn(|| {
-            if let Err(e) = watch() {
-                log::warn!("no pictures for the lock screen: {e}");
-                lock(&ALLOWED).watching = false;
+        .spawn(move || {
+            let Err(e) = watch(&theirs) else { return };
+            log::warn!("no pictures for the lock screen: {e}");
+            let mut allowed = lock(&ALLOWED);
+            // Unless another watch has begun since.
+            if bus::wait(&theirs, &[], Some(Duration::ZERO)) {
+                allowed.watch = None;
                 remove();
             }
-        })
-        .is_ok();
+        })?;
+    Ok(ours)
 }
 
 /// Remove the pictures; at start (a Perch that crashed may have left some)
@@ -107,52 +119,52 @@ pub fn remove() {
     }
 }
 
-/// Follow the screen locking and unlocking until nothing is allowed.
-fn watch() -> Result<(), dbus::Error> {
+/// Follow the screen locking and unlocking until told to stop, asleep but
+/// for the pictures while it is locked.
+fn watch(stop: &UnixStream) -> Result<(), bus::Error> {
     const NAME: &str = "org.freedesktop.ScreenSaver";
-    let bus = Connection::new_session()?;
-    let locked = Arc::new(AtomicBool::new(false));
-    let told = locked.clone();
-    bus.add_match(
-        MatchRule::new_signal(NAME, "ActiveChanged").with_sender(NAME),
-        move |(active,): (bool,), _, _| {
-            told.store(active, Ordering::Relaxed);
-            true
-        },
-    )?;
-    let screen = bus.with_proxy(NAME, "/org/freedesktop/ScreenSaver", Duration::from_secs(5));
-    let active: Result<(bool,), _> = screen.method_call(NAME, "GetActive", ());
-    if let Ok((active,)) = active {
-        locked.store(active, Ordering::Relaxed);
-    }
+    let screen = At {
+        service: NAME,
+        path: "/org/freedesktop/ScreenSaver",
+        interface: NAME,
+    };
+    let bus = Bus::session()?;
+    bus.follow(&format!(
+        "type='signal',sender='{NAME}',interface='{NAME}',member='ActiveChanged'"
+    ))?;
+    let active = bus.call(screen.method("GetActive")?, Duration::from_secs(5));
+    let mut locked = active.is_ok_and(|a| a.get1() == Some(true));
 
     let mut due = Instant::now();
     let mut wrote = false;
     loop {
-        {
-            let mut allowed = lock(&ALLOWED);
-            if allowed.cameras.is_empty() {
-                allowed.watching = false;
-                return Ok(());
+        while let Some(signal) = bus.pop_message() {
+            if signal.member().is_some_and(|m| &*m == "ActiveChanged") {
+                locked = signal.get1().unwrap_or(locked);
             }
         }
-        if locked.load(Ordering::Relaxed) {
+        if !bus.is_connected() {
+            return Err(bus::Error::new_failed("the session bus went away"));
+        }
+        let sleep = if locked {
             if Instant::now() >= due {
                 due = Instant::now() + EVERY;
                 write();
                 wrote = true;
             }
-            bus.process(due.saturating_duration_since(Instant::now()))?;
+            Some(due.saturating_duration_since(Instant::now()))
         } else {
             if wrote {
                 remove();
                 wrote = false;
             }
             due = Instant::now();
-            // Asleep until the screen locks, but for a look each minute at
-            // whether the setting is still on.
-            bus.process(Duration::from_secs(60))?;
+            None
+        };
+        if !bus::wait(stop, &[&bus], sleep) {
+            return Ok(());
         }
+        let _ = bus.read_write(Some(Duration::ZERO));
     }
 }
 
@@ -297,7 +309,7 @@ mod tests {
     #[test]
     fn nothing_is_allowed_until_the_setting_says_so() {
         assert_eq!(lock(&ALLOWED).cameras, NONE);
-        assert!(!lock(&ALLOWED).watching);
+        assert!(lock(&ALLOWED).watch.is_none());
     }
 
     #[test]

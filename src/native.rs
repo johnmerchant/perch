@@ -143,6 +143,11 @@ pub mod ffi {
         #[cxx_name = "isVisible"]
         fn is_visible(self: &QWindow) -> bool;
 
+        /// Whether the window is on screen: on Wayland, false while the
+        /// compositor suspends it (minimized, or on another desktop).
+        #[cxx_name = "isExposed"]
+        fn is_exposed(self: &QWindow) -> bool;
+
         #[cxx_name = "grabWindow"]
         fn grab_window(self: Pin<&mut QQuickWindow>) -> QImage;
 

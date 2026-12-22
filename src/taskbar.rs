@@ -6,8 +6,8 @@
 //! bus, so the connection stays open while there is something to show and
 //! closes when there is not. There is no thread: nothing comes back.
 
+use crate::bus::Bus;
 use dbus::arg::{PropMap, Variant};
-use dbus::channel::{BusType, Channel};
 use dbus::Message;
 use std::collections::BTreeMap;
 use std::sync::Mutex;
@@ -59,7 +59,7 @@ impl Entry {
 
 struct Icon {
     shown: Entry,
-    bus: Option<Channel>,
+    bus: Option<Bus>,
     downloads: BTreeMap<u64, f64>,
     next: u64,
     reported: Option<Instant>,
@@ -86,7 +86,7 @@ impl Icon {
 
     fn send(&mut self) {
         if self.bus.as_ref().is_none_or(|b| !b.is_connected()) {
-            match Channel::get_private(BusType::Session) {
+            match Bus::session() {
                 Ok(bus) => self.bus = Some(bus),
                 Err(e) => {
                     log::debug!("nothing shown in the task manager: {e}");

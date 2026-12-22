@@ -139,12 +139,13 @@ pub mod qobject {
 
 use crate::client_object::{cache_dir, http_json, success};
 use crate::variant::{from_variant, to_variant};
-use crate::{frigate, session};
+use crate::session::{self, BoxError, Session};
+use crate::frigate;
 use core::pin::Pin;
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{QString, QVariant};
 use serde_json::Value;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
@@ -385,30 +386,41 @@ pub fn cache_file(path: &str) -> PathBuf {
     cache_dir().join(name)
 }
 
+/// Download `path` with `get` to `dest`, or when that is "" to a cache file
+/// (at once, if it is there already): whether it worked, and the file's URL
+/// or what went wrong.
+pub fn download(
+    path: &str,
+    dest: &str,
+    get: impl FnOnce(&Session, &Path) -> Result<(), BoxError>,
+) -> (bool, String) {
+    let dest = if dest.is_empty() {
+        cache_file(path)
+    } else {
+        PathBuf::from(dest.strip_prefix("file://").unwrap_or(dest))
+    };
+    let result = match session::current() {
+        None => Err("Not connected.".into()),
+        Some(_) if dest.starts_with(cache_dir()) && dest.exists() => Ok(()),
+        Some(s) => get(&s, &dest),
+    };
+    match result {
+        Ok(()) => (true, format!("file://{}", dest.display())),
+        Err(e) => (false, e.to_string()),
+    }
+}
+
 impl qobject::FrigateDownload {
     pub fn start(mut self: Pin<&mut Self>) {
         let path = self.path().to_string();
         let dest = self.dest().to_string();
-        let dest = if dest.is_empty() {
-            cache_file(&path)
-        } else {
-            PathBuf::from(dest.strip_prefix("file://").unwrap_or(&dest))
-        };
         self.as_mut().set_running(true);
         let qt_thread = self.qt_thread();
         std::thread::spawn(move || {
-            let result = match session::current() {
-                None => Err("Not connected.".into()),
-                Some(_) if dest.starts_with(cache_dir()) && dest.exists() => Ok(()),
-                Some(s) => {
-                    let shown = crate::taskbar::Download::new(1);
-                    s.download_telling(&path, &dest, &mut |done, total| shown.report(done, total))
-                }
-            };
-            let (ok, text) = match result {
-                Ok(()) => (true, format!("file://{}", dest.display())),
-                Err(e) => (false, e.to_string()),
-            };
+            let (ok, text) = download(&path, &dest, |s, dest| {
+                let shown = crate::taskbar::Download::new(1);
+                s.download_telling(&path, dest, &mut |done, total| shown.report(done, total))
+            });
             let _ = qt_thread.queue(move |mut this| {
                 let text = QString::from(text.as_str());
                 this.as_mut().set_ok(ok);

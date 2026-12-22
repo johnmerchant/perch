@@ -1360,16 +1360,24 @@ impl qobject::FrigateClient {
         id
     }
 
+    /// A new request's id, and its parts for its thread.
+    fn begin(
+        self: Pin<&mut Self>,
+        method: &QString,
+        path: &QString,
+        body: &QString,
+    ) -> (i32, String, String, String) {
+        let method = method.to_string().to_uppercase();
+        (self.next_id(), method, path.to_string(), body.to_string())
+    }
+
     pub fn request(
         mut self: Pin<&mut Self>,
         method: &QString,
         path: &QString,
         body: &QString,
     ) -> i32 {
-        let id = self.as_mut().next_id();
-        let method = method.to_string().to_uppercase();
-        let path = path.to_string();
-        let body = body.to_string();
+        let (id, method, path, body) = self.as_mut().begin(method, path, body);
         let qt_thread = self.qt_thread();
         std::thread::spawn(move || {
             let (status, text) = http(
@@ -1389,10 +1397,7 @@ impl qobject::FrigateClient {
         path: &QString,
         body: &QString,
     ) -> i32 {
-        let id = self.as_mut().next_id();
-        let method = method.to_string().to_uppercase();
-        let path = path.to_string();
-        let body = body.to_string();
+        let (id, method, path, body) = self.as_mut().begin(method, path, body);
         let qt_thread = self.qt_thread();
         std::thread::spawn(move || {
             use std::io::BufRead;
@@ -1451,33 +1456,10 @@ impl qobject::FrigateClient {
         let id = self.as_mut().next_id();
         let path = path.to_string();
         let dest = dest.to_string();
-        let dest = if dest.is_empty() {
-            // Name cache files after the path, so a repeat is free.
-            let name: String = path
-                .chars()
-                .map(|c| {
-                    if c.is_ascii_alphanumeric() || c == '.' || c == '-' {
-                        c
-                    } else {
-                        '_'
-                    }
-                })
-                .collect();
-            cache_dir().join(name)
-        } else {
-            PathBuf::from(dest.strip_prefix("file://").unwrap_or(&dest))
-        };
         let qt_thread = self.qt_thread();
         std::thread::spawn(move || {
-            let result = match session::current() {
-                None => Err("Not connected.".into()),
-                Some(_) if dest.starts_with(cache_dir()) && dest.exists() => Ok(()),
-                Some(s) => s.download(&path, &dest),
-            };
-            let (ok, text) = match result {
-                Ok(()) => (true, format!("file://{}", dest.display())),
-                Err(e) => (false, e.to_string()),
-            };
+            let (ok, text) =
+                crate::request_object::download(&path, &dest, |s, dest| s.download(&path, dest));
             let _ =
                 qt_thread.queue(move |this| this.downloaded(id, ok, QString::from(text.as_str())));
         });

@@ -572,7 +572,11 @@ pub fn unreviewed_ids(items: &[Review]) -> Vec<String> {
 /// of the one before it, leaving a few seconds' grace either way so the
 /// item playing now is not picked again.
 pub fn next_review_start(reviews: &[Review], position: f64, direction: i32) -> Option<f64> {
-    let starts = reviews.iter().map(|r| r.start_time);
+    next_start(reviews.iter().map(|r| r.start_time), position, direction)
+}
+
+/// The same among any items' `starts`.
+pub fn next_start(starts: impl Iterator<Item = f64>, position: f64, direction: i32) -> Option<f64> {
     if direction > 0 {
         starts
             .filter(|s| *s > position + 1.0)

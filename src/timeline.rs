@@ -393,16 +393,7 @@ pub fn next_start<'a>(
     position: f64,
     direction: i32,
 ) -> Option<f64> {
-    let starts = items.map(|i| i.start);
-    if direction > 0 {
-        starts
-            .filter(|s| *s > position + 1.0)
-            .min_by(f64::total_cmp)
-    } else {
-        starts
-            .filter(|s| *s < position - 6.0)
-            .max_by(f64::total_cmp)
-    }
+    crate::frigate::next_start(items.map(|i| i.start), position, direction)
 }
 
 /// The names of what the item at `position` shows, an alert's before a

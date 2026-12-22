@@ -3,11 +3,8 @@
 //! (`watch`). And the rule for when that, or a metered network, holds back
 //! the grid's live video.
 
-use dbus::arg::Variant;
-use dbus::channel::{BusType, Channel};
-use dbus::Message;
-use rustix::event::{poll, PollFd, PollFlags};
-use std::os::fd::BorrowedFd;
+use crate::bus::{self, At, Bus, PROPERTIES};
+use dbus::channel::BusType;
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
@@ -71,17 +68,17 @@ fn pretend(text: &str) -> (Power, bool) {
 /// A true or false D-Bus property that says when it changes.
 struct Property {
     bus: BusType,
-    service: &'static str,
-    path: &'static str,
-    interface: &'static str,
+    of: At<'static>,
     name: &'static str,
 }
 
 const ON_BATTERY: Property = Property {
     bus: BusType::System,
-    service: "org.freedesktop.UPower",
-    path: "/org/freedesktop/UPower",
-    interface: "org.freedesktop.UPower",
+    of: At {
+        service: "org.freedesktop.UPower",
+        path: "/org/freedesktop/UPower",
+        interface: "org.freedesktop.UPower",
+    },
     name: "OnBattery",
 };
 
@@ -89,56 +86,42 @@ const ON_BATTERY: Property = Property {
 /// needs no permission for it.
 const POWER_SAVER: Property = Property {
     bus: BusType::Session,
-    service: "org.freedesktop.portal.Desktop",
-    path: "/org/freedesktop/portal/desktop",
-    interface: "org.freedesktop.portal.PowerProfileMonitor",
+    of: At {
+        service: "org.freedesktop.portal.Desktop",
+        path: "/org/freedesktop/portal/desktop",
+        interface: "org.freedesktop.portal.PowerProfileMonitor",
+    },
     name: "power-saver-enabled",
 };
 
-const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 const ANSWER_WITHIN: Duration = Duration::from_secs(5);
 
 /// A property being followed on a bus connection of its own.
 struct Followed {
     property: &'static Property,
-    channel: Channel,
+    bus: Bus,
 }
 
 impl Followed {
-    fn new(property: &'static Property) -> Result<Self, dbus::Error> {
-        let mut channel = Channel::get_private(property.bus)?;
-        channel.set_watch_enabled(true);
-        let rule = format!(
+    fn new(property: &'static Property) -> Result<Self, bus::Error> {
+        let bus = Bus::open(property.bus)?;
+        bus.follow(&format!(
             "type='signal',interface='{PROPERTIES}',member='PropertiesChanged',path='{}',arg0='{}'",
-            property.path, property.interface
-        );
-        let add = Message::new_method_call(
-            "org.freedesktop.DBus",
-            "/org/freedesktop/DBus",
-            "org.freedesktop.DBus",
-            "AddMatch",
-        )
-        .map_err(|e| dbus::Error::new_failed(&e))?
-        .append1(rule);
-        channel.send_with_reply_and_block(add, ANSWER_WITHIN)?;
-        Ok(Self { property, channel })
+            property.of.path, property.of.interface
+        ))?;
+        Ok(Self { property, bus })
     }
 
-    fn read(&self) -> Result<bool, dbus::Error> {
-        let p = self.property;
-        let get = Message::new_method_call(p.service, p.path, PROPERTIES, "Get")
-            .map_err(|e| dbus::Error::new_failed(&e))?
-            .append2(p.interface, p.name);
-        let answer = self.channel.send_with_reply_and_block(get, ANSWER_WITHIN)?;
-        let Variant(on) = answer.read1::<Variant<bool>>()?;
-        Ok(on)
+    fn read(&self) -> Result<bool, bus::Error> {
+        self.bus
+            .property(self.property.of, self.property.name, ANSWER_WITHIN)
     }
 
     /// Take in what has arrived; true if the property may have changed.
     fn signalled(&self) -> bool {
-        let _ = self.channel.read_write(Some(Duration::ZERO));
+        let _ = self.bus.read_write(Some(Duration::ZERO));
         let mut any = false;
-        while let Some(message) = self.channel.pop_message() {
+        while let Some(message) = self.bus.pop_message() {
             any |= message.member().is_some_and(|m| &*m == "PropertiesChanged");
         }
         any
@@ -202,34 +185,15 @@ fn follow(stop: &UnixStream, changed: impl Fn(Power)) {
             }
         }
         // A bus that went away would wake the poll for ever.
-        battery = battery.filter(|f| f.channel.is_connected());
-        saver = saver.filter(|f| f.channel.is_connected());
-        if !wait(stop, &[battery.as_ref(), saver.as_ref()]) {
+        battery = battery.filter(|f| f.bus.is_connected());
+        saver = saver.filter(|f| f.bus.is_connected());
+        let buses: Vec<&Bus> = [&battery, &saver]
+            .into_iter()
+            .flatten()
+            .map(|f| &f.bus)
+            .collect();
+        if !bus::wait(stop, &buses, None) {
             return;
-        }
-    }
-}
-
-/// Sleep until a bus has something to say; false when told to stop.
-fn wait(stop: &UnixStream, followed: &[Option<&Followed>]) -> bool {
-    let mut fds = vec![PollFd::new(stop, PollFlags::IN)];
-    for f in followed.iter().flatten() {
-        let fd = f.channel.watch().fd;
-        // SAFETY: the channel's own socket, which stays open as long as the
-        // channel, borrowed for longer than `fds`. libdbus gives only its
-        // number.
-        #[allow(unsafe_code)]
-        let fd = unsafe { BorrowedFd::borrow_raw(fd) };
-        fds.push(PollFd::from_borrowed_fd(fd, PollFlags::IN));
-    }
-    loop {
-        match poll(&mut fds, None) {
-            Ok(_) => return fds.first().is_none_or(|f| f.revents().is_empty()),
-            Err(rustix::io::Errno::INTR) => {}
-            Err(e) => {
-                log::warn!("the power watch stopped: {e}");
-                return false;
-            }
         }
     }
 }
@@ -274,13 +238,5 @@ mod tests {
         assert_eq!(pretend("battery"), (BATTERY, false));
         assert_eq!(pretend("powersaver, metered"), (SAVER, true));
         assert_eq!(pretend(""), (PLUGGED_IN, false));
-    }
-
-    #[test]
-    fn the_wait_ends_when_the_watch_is_dropped() {
-        let (ours, theirs) = UnixStream::pair().unwrap();
-        let waiting = std::thread::spawn(move || wait(&theirs, &[None, None]));
-        drop(Watch { _stop: ours });
-        assert!(!waiting.join().unwrap());
     }
 }

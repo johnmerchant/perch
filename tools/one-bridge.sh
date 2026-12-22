@@ -2,8 +2,8 @@
 # One bridge to each thing outside Perch, used by whoever needs it, in place
 # of a copy in every feature:
 #
-# - a Qt header is included in one file's cxx-qt bridge. Another bridge that
-#   needs the type names it: `type QWindow = crate::native::ffi::QWindow;`
+# - a Qt class is bound (`type QWindow;`) in one file's cxx-qt bridge. Others
+#   name that one: `type QWindow = crate::native::ffi::QWindow;`
 # - D-Bus is spoken in src/bus.rs alone: connections, calls, names, waiting;
 # - no run of LINES lines of Rust is in two places (tests, imports and
 #   attributes aside).
@@ -18,14 +18,17 @@ fault() { echo "error: $1" >&2; failed=1; }
 
 files=$(git ls-files -co --exclude-standard 'src/*.rs' | sort)
 
-while read -r header where; do
+while read -r name where; do
     [ "$(wc -w <<< "$where")" -gt 1 ] || continue
-    fault "$header is bound in ${where% }. Keep one, and name its types from the others."
-done < <(grep -o 'include!(<Qt[A-Za-z]*/[A-Za-z]*>)' $files \
-    | sed -E 's/^([^:]*):include!\(<(.*)>\)$/\2 \1/' | sort -u \
-    | awk '{ at[$1] = at[$1] $2 " " } END { for (h in at) print h, at[h] }' | sort)
+    fault "$name is bound in ${where% }. Keep one, and name it from the others."
+done < <(awk '
+    /#\[cxx_name/ { split($0, q, "\""); called = q[2]; next }
+    /^[ \t]*type [A-Za-z]+;/ { name = called; if (name == "") { name = $2; sub(/;/, "", name) }
+                              print name, FILENAME }
+    !/^[ \t]*(\/\/|#\[)/ { called = "" }' $files | sort -u \
+    | awk '{ at[$1] = at[$1] $2 " " } END { for (n in at) print n, at[n] }' | sort)
 
-bus='Channel::get_private|Connection::new_(session|system)|"org\.freedesktop\.DBus"|dbus::blocking'
+bus='dbus::channel::.*Channel|Channel::get_private|Connection::new_(session|system)|"org\.freedesktop\.DBus"|dbus::blocking'
 while IFS=: read -r file _; do
     [ "$file" = src/bus.rs ] || fault "$file speaks D-Bus itself. Use src/bus.rs, and add there what it lacks."
 done < <(grep -l -E "$bus" $files || true)

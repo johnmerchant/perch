@@ -1,6 +1,7 @@
 mod about;
 mod actions;
 mod actions_object;
+mod bus;
 mod cases;
 mod chat_object;
 mod client_object;
