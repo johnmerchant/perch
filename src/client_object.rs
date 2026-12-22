@@ -797,23 +797,61 @@ pub fn cache_dir() -> PathBuf {
         .join("perch")
 }
 
-/// Drop cached files (notification images) older than a day.
+/// Drop cached files older than a day: notification images, and what was
+/// shared or dragged out.
 fn prune_cache() {
-    let Ok(entries) = std::fs::read_dir(cache_dir()) else {
-        return;
-    };
+    prune_dir(&cache_dir());
+    prune_shared();
+}
+
+/// Remove the files in `dir` older than a day.
+fn prune_dir(dir: &std::path::Path) {
     let day = std::time::Duration::from_hours(24);
-    for e in entries.flatten() {
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let old = e
             .metadata()
             .and_then(|m| m.modified())
-            .ok()
-            .and_then(|t| t.elapsed().ok())
-            .is_some_and(|age| age > day);
+            .is_ok_and(|t| t.elapsed().is_ok_and(|age| age > day));
         if old {
             let _ = std::fs::remove_file(e.path());
         }
     }
+}
+
+/// Files handed to other apps, under readable names: shared ones, and in
+/// a folder each, dragged ones.
+pub fn share_dir() -> PathBuf {
+    cache_dir().join("share")
+}
+
+/// Clear out what was handed to other apps over a day ago.
+pub fn prune_shared() {
+    let dir = share_dir();
+    prune_dir(&dir);
+    for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+        if e.file_type().is_ok_and(|t| t.is_dir()) {
+            prune_dir(&e.path());
+            // Only once it is empty.
+            let _ = std::fs::remove_dir(e.path());
+        }
+    }
+}
+
+/// `name` as a file may be called: letters, digits, spaces, `.`, `-` and
+/// `_`, not hidden, and never empty.
+pub fn safe_file_name(name: &str) -> String {
+    let name: String = name
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || matches!(c, '.' | '-' | '_' | ' ') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let name = name.trim_start_matches('.');
+    if name.is_empty() { "perch" } else { name }.to_owned()
 }
 
 impl cxx_qt::Initialize for qobject::FrigateClient {
@@ -1327,32 +1365,11 @@ impl qobject::FrigateClient {
     }
 
     pub fn share_path(&self, name: &QString) -> QString {
-        let dir = cache_dir().join("share");
+        let dir = share_dir();
         let _ = std::fs::create_dir_all(&dir);
-        let day = std::time::Duration::from_hours(24);
-        for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
-            let old = entry
-                .metadata()
-                .and_then(|m| m.modified())
-                .is_ok_and(|t| t.elapsed().is_ok_and(|e| e > day));
-            if old {
-                let _ = std::fs::remove_file(entry.path());
-            }
-        }
-        let name: String = name
-            .to_string()
-            .chars()
-            .map(|c| {
-                if c.is_alphanumeric() || matches!(c, '.' | '-' | '_' | ' ') {
-                    c
-                } else {
-                    '_'
-                }
-            })
-            .collect();
-        let name = name.trim_start_matches('.');
-        let name = if name.is_empty() { "perch" } else { name };
-        QString::from(format!("file://{}", dir.join(name).display()).as_str())
+        prune_shared();
+        let file = dir.join(safe_file_name(&name.to_string()));
+        QString::from(format!("file://{}", file.display()).as_str())
     }
 
     pub fn cancel_request(&self, id: i32) {
