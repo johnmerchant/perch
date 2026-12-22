@@ -209,7 +209,7 @@ pub fn labels_text(item: &Review) -> String {
 macro_rules! own_icon {
     ($name:literal) => {
         concat!(
-            "qrc:/qt/qml/dev/johnmerchant/perch/data/icons/objects/",
+            "qrc:/qt/qml/dev/johnmerchant/perch/data/objects/",
             $name,
             ".svg"
         )
