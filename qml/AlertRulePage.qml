@@ -9,14 +9,14 @@ import dev.johnmerchant.perch
 
 // Writing one rule for acting on alerts: when, and what to do.
 FormCard.FormCardPage {
-    id: page
+    id: root
     /// The rule to change, by its place in the setting; -1 for a new one.
     property int key: -1
     title: key < 0 ? qsTr("New Rule") : qsTr("Edit Rule")
 
     AlertRule {
         id: rule
-        Component.onCompleted: rule.load(App.settings.alertRules, page.key)
+        Component.onCompleted: rule.load(App.settings.alertRules, root.key)
     }
     readonly property list<string> cameras: Array.from(rule.choices(App.client.cameras, rule.camera))
     readonly property list<string> labels: Array.from(rule.choices(App.client.labels, rule.label))
@@ -36,25 +36,25 @@ FormCard.FormCardPage {
         FormCard.FormComboBoxDelegate {
             id: camera
             text: qsTr("Camera")
-            model: [qsTr("Any camera")].concat(Array.from(App.client.cameraNames(page.cameras)))
-            currentIndex: page.cameras.indexOf(rule.camera) + 1
-            onActivated: rule.camera = ["", ...page.cameras][camera.currentIndex]
+            model: [qsTr("Any camera")].concat(Array.from(App.client.cameraNames(root.cameras)))
+            currentIndex: root.cameras.indexOf(rule.camera) + 1
+            onActivated: rule.camera = ["", ...root.cameras][camera.currentIndex]
         }
         FormCard.FormDelegateSeparator {}
         FormCard.FormComboBoxDelegate {
             id: label
             text: qsTr("Object")
-            model: [qsTr("Any object")].concat(Array.from(App.client.labelNames(page.labels)))
-            currentIndex: page.labels.indexOf(rule.label) + 1
-            onActivated: rule.label = ["", ...page.labels][label.currentIndex]
+            model: [qsTr("Any object")].concat(Array.from(App.client.labelNames(root.labels)))
+            currentIndex: root.labels.indexOf(rule.label) + 1
+            onActivated: rule.label = ["", ...root.labels][label.currentIndex]
         }
         FormCard.FormDelegateSeparator {}
         FormCard.FormComboBoxDelegate {
             id: zone
             text: qsTr("Zone")
-            model: [qsTr("Any zone")].concat(Array.from(App.client.labelNames(page.zones)))
-            currentIndex: page.zones.indexOf(rule.zone) + 1
-            onActivated: rule.zone = ["", ...page.zones][zone.currentIndex]
+            model: [qsTr("Any zone")].concat(Array.from(App.client.labelNames(root.zones)))
+            currentIndex: root.zones.indexOf(rule.zone) + 1
+            onActivated: rule.zone = ["", ...root.zones][zone.currentIndex]
         }
         FormCard.FormDelegateSeparator {}
         FormCard.FormTextFieldDelegate {
@@ -76,21 +76,21 @@ FormCard.FormCardPage {
     FormCard.FormHeader { title: qsTr("Do") }
     FormCard.FormCard {
         FormCard.FormComboBoxDelegate {
-            id: action
+            id: does
             text: qsTr("Action")
             model: [qsTr("Pause media players"), qsTr("Run a program")]
-            currentIndex: page.runs ? 1 : 0
-            onActivated: rule.action = ["pause", "run"][action.currentIndex]
+            currentIndex: root.runs ? 1 : 0
+            onActivated: rule.action = ["pause", "run"][does.currentIndex]
         }
         FormCard.FormTextDelegate {
-            visible: page.runs && !App.actions.canRun
+            visible: root.runs && !App.actions.canRun
             icon.name: "data-warning"
             text: qsTr("Not available here")
             description: qsTr("Programs can't be run from inside a Flatpak or Snap. Perch's other packages can.")
         }
         FormCard.FormTextFieldDelegate {
             id: program
-            visible: page.runs && App.actions.canRun
+            visible: root.runs && App.actions.canRun
             label: qsTr("Program")
             placeholderText: qsTr("A name, or a full path")
             text: rule.program
