@@ -3,13 +3,21 @@
 //! show test patterns. Nothing here is anyone's real data.
 //!
 //!   cargo run --manifest-path tools/mock-frigate/Cargo.toml -- [--port 5055] [--media DIR]
-//!       [--require-header 'Name: value'] [--viewer] [--auth]
+//!       [--require-header 'Name: value'] [--viewer] [--auth] [--visits]
 //!
 //! `--require-header` refuses (403) any request without that header, as a
 //! proxy in front of Frigate that wants an access token would. `--viewer`
 //! answers as Frigate does an account that is not an admin. `--auth` wants a
 //! login, as Frigate's authenticated port does: everything but `/api/login`,
 //! WebSockets included, answers 401 without the token it hands out.
+//! `--visits` has people come and go, for the live pop-up.
+//!
+//! `POST /mock/<camera>/<fault>` makes a camera `offline`, `skipping` (every
+//! frame), `frozen`, `black`, `covered`, `moved` or `infrared` (which is no
+//! fault), and `ok` again; `POST /mock/server/<fault>` makes the server
+//! answer with an `error` (502), want a login (`signin`), refuse the event
+//! socket (`noevents`), serve old stats (`stuck`), or have just started
+//! (`restarted`), and `ok` again. To have it gone, stop it.
 //!
 //! The media (colour-bar video, HLS recordings, snapshots) is made with
 //! ffmpeg into DIR on first run (`tools/mock-frigate-media.sh`). Times are
@@ -117,6 +125,56 @@ struct State {
     /// Answer as Frigate does an account that is not an admin (--viewer).
     viewer: bool,
     media: PathBuf,
+    /// What is wrong, by camera (or "server"): see the top of this file.
+    faults: BTreeMap<String, String>,
+    /// When Frigate started, and when its stats got stuck.
+    up_since: f64,
+    stuck_at: f64,
+    /// Pictures served: each is another frame.
+    frames: usize,
+}
+
+impl State {
+    fn fault(&self, of: &str) -> &str {
+        self.faults.get(of).map_or("ok", String::as_str)
+    }
+
+    /// `/mock/<of>/<fault>`.
+    fn set_fault(&mut self, of: &str, fault: &str) {
+        match (of, fault) {
+            ("server", "restarted") => self.up_since = now(),
+            ("server", "stuck") => self.stuck_at = now(),
+            _ => {}
+        }
+        self.faults.insert(of.to_owned(), fault.to_owned());
+    }
+
+    /// A camera's latest picture, as it looks now, in `name`'s format.
+    fn latest(&mut self, camera: &str, name: &str, height: Option<f64>) -> Reply {
+        let small = height.is_some_and(|h| h <= 108.0);
+        let kind = match self.fault(camera) {
+            k @ ("black" | "covered" | "moved" | "infrared") => k,
+            _ => "day",
+        };
+        let path = self.media.join(camera_in(camera));
+        let path = match (kind, small) {
+            ("day", false) if name.contains("webp") => path.join("latest.webp"),
+            ("day", false) => path.join("latest.jpg"),
+            (_, true) => path.join(format!("still/{kind}-small.jpg")),
+            (_, false) => path.join(format!("still/{kind}.jpg")),
+        };
+        let Ok(mut picture) = std::fs::read(&path) else {
+            return not_found();
+        };
+        // No two frames of a working camera make the same file: add a few
+        // bytes after the picture's end, which no decoder minds.
+        if self.fault(camera) != "frozen" {
+            self.frames += 1;
+            picture.extend(self.frames.to_be_bytes());
+        }
+        let webp = path.extension().is_some_and(|e| e == "webp");
+        reply(200, if webp { "image/webp" } else { "image/jpeg" }, picture)
+    }
 }
 
 /// Made-up people the face library knows, and plates the cars carry.
@@ -267,6 +325,10 @@ fn build(started: f64, media: PathBuf, viewer: bool) -> State {
         faces,
         viewer,
         media,
+        faults: BTreeMap::new(),
+        up_since: started - 3.0 * 86_400.0,
+        stuck_at: 0.0,
+        frames: 0,
     }
 }
 
@@ -405,6 +467,11 @@ fn backyard_down(state: &State, t: f64) -> bool {
 /// a schedule.
 fn stats_at(state: &State, t: f64) -> Value {
     // Frigate refreshes its stats every 15 seconds.
+    let t = if state.fault("server") == "stuck" {
+        t.min(state.stuck_at)
+    } else {
+        t
+    };
     let t = (t / 15.0).floor() * 15.0;
     let wave = |period: f64, phase: f64| ((t / period) + phase).sin();
     let mut cameras = serde_json::Map::new();
@@ -416,13 +483,24 @@ fn stats_at(state: &State, t: f64) -> Value {
     );
     for (i, (name, ..)) in CAMERAS.iter().enumerate() {
         let pid = 1000 + i as u64 * 10;
-        let down = *name == "backyard" && backyard_down(state, t);
+        let down = match state.fault(name) {
+            "offline" => true,
+            "ok" => *name == "backyard" && backyard_down(state, t),
+            _ => false,
+        };
+        let skipped = if state.fault(name) == "skipping" {
+            5.0
+        } else if i == 1 {
+            0.2
+        } else {
+            0.0
+        };
         let fps = |v: f64| if down { 0.0 } else { v };
         cameras.insert(
             (*name).to_owned(),
             json!({"camera_fps": fps(5.0), "process_fps": fps(5.0),
                    "detection_fps": fps(((0.4 * i as f64 + 0.3 * wave(60.0, i as f64)) * 100.0).round().abs() / 100.0),
-                   "skipped_fps": fps(if i == 1 { 0.2 } else { 0.0 }), "detection_enabled": true,
+                   "skipped_fps": fps(skipped), "detection_enabled": true,
                    "pid": pid, "capture_pid": if down { Value::Null } else { json!(pid + 1) },
                    "ffmpeg_pid": pid + 2, "audio_rms": 0.0, "audio_dBFS": 0,
                    "connection_quality": if down { "unusable" } else { "excellent" },
@@ -449,7 +527,7 @@ fn stats_at(state: &State, t: f64) -> Value {
         "processes": {"go2rtc": {"pid": 300, "cpu": "2.0", "mem": "0.5"}},
         "camera_fps": 15.0, "process_fps": 15.0, "skipped_fps": 0.0, "detection_fps": 0.7,
         "service": {
-            "uptime": (t - state.started) as i64 + 3 * 86_400,
+            "uptime": (t - state.up_since).max(0.0) as i64,
             "version": "0.17.0-mock", "latest_version": "0.17.0",
             "last_updated": t as i64,
             "storage": {
@@ -667,6 +745,10 @@ fn handle(state: &Mutex<State>, method: &str, url: &str, body: &str, range: Opti
     let media = s.media.clone();
     let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
     match (method, parts.as_slice()) {
+        ("POST", ["mock", of, fault]) => {
+            s.set_fault(of, fault);
+            ok()
+        }
         ("GET", ["api", "version"]) => reply(200, "text/plain", b"0.18.4-mock".to_vec()),
         ("GET", ["api", "config"]) => json_reply(&config()),
         ("POST", ["api", "login"]) => {
@@ -738,6 +820,10 @@ fn handle(state: &Mutex<State>, method: &str, url: &str, body: &str, range: Opti
         ("GET", ["api", "review"]) => {
             let items = s.reviews.iter().filter(|r| matches(r, &q)).cloned().collect();
             json_reply(&page(items, &q))
+        }
+        ("GET", ["api", "review", id, "clip.mp4"]) => {
+            let camera = s.reviews.iter().find(|r| r["id"] == *id).and_then(|r| r["camera"].as_str()).unwrap_or(CAMERAS[0].0);
+            file(&media.join(camera).join("clip.mp4"), range)
         }
         ("GET", ["api", "review", id]) => s
             .reviews
@@ -1029,6 +1115,15 @@ fn handle(state: &Mutex<State>, method: &str, url: &str, body: &str, range: Opti
         ("GET", ["api", "vlm", "monitor"]) => json_reply(&json!([])),
         (_, ["api", "vlm", ..]) => ok(),
         ("POST", ["api", "chat", "completion"]) => chat(&s, body),
+        // go2rtc's account of a stream. The front door has a speaker:
+        // Perch shows its talk button.
+        ("GET", ["api", "go2rtc", "streams", stream]) => {
+            let mut medias = vec!["video, recvonly, H264", "audio, recvonly, PCMA/8000"];
+            if *stream == "front_door" {
+                medias.push("audio, sendonly, PCMA/8000");
+            }
+            json_reply(&json!({"producers": [{"medias": medias}], "consumers": []}))
+        }
         ("GET", ["api", camera, "ptz", "info"]) => json_reply(&json!({
             "name": camera, "features": ["pt", "zoom", "pt-r-fov"], "presets": ["gate", "street"],
         })),
@@ -1037,8 +1132,7 @@ fn handle(state: &Mutex<State>, method: &str, url: &str, body: &str, range: Opti
             file(&media.join(camera_in(camera)).join("latest.jpg"), range)
         }
         ("GET", ["api", camera, file_name]) if file_name.starts_with("latest.") => {
-            let name = if file_name.contains("webp") { "latest.webp" } else { "latest.jpg" };
-            file(&media.join(camera_in(camera)).join(name), range)
+            s.latest(camera, file_name, num(&q, "height").or(num(&q, "h")))
         }
         ("GET", ["api", camera, "start", _, "end", _, "clip.mp4"]) => file(&media.join(camera_in(camera)).join("clip.mp4"), range),
         ("GET", ["vod", camera, .., name]) => file(&media.join(camera_in(camera)).join("hls").join(name), range),
@@ -1181,9 +1275,89 @@ fn upgrade(
     ))
 }
 
+/// A tracked object as Frigate's `events` topic sends it.
+fn tracked(kind: &str, id: &str, camera: &str, label: &str) -> String {
+    json!({
+        "type": kind,
+        "before": {"id": id, "camera": camera, "label": label, "false_positive": kind == "new"},
+        "after": {"id": id, "camera": camera, "label": label, "false_positive": false,
+                  "stationary": false, "active": true, "start_time": now()},
+    })
+    .to_string()
+}
+
+/// The alert Frigate makes of a tracked object, on its `reviews` topic.
+fn alert(id: &str, camera: &str, label: &str) -> String {
+    let item = json!({
+        "id": format!("review-{id}"), "camera": camera, "severity": "alert",
+        "start_time": now(), "end_time": null, "thumb_path": "",
+        "data": {"detections": [id], "objects": [label], "zones": [], "audio": []},
+    });
+    json!({"type": "new", "before": item, "after": item}).to_string()
+}
+
+/// `--visits`: what comes and goes, over and over: seconds to wait first,
+/// then the message. Someone at the front door, someone else in the back
+/// yard meanwhile, and a dog; the front door's are alerts.
+const VISITS: &[(u64, &str, &str, &str, &str)] = &[
+    (5, "new", "a", "front_door", "person"),
+    (1, "alert", "a", "front_door", "person"),
+    (6, "new", "b", "backyard", "person"),
+    (6, "end", "b", "backyard", "person"),
+    (10, "end", "a", "front_door", "person"),
+    (3, "new", "c", "front_door", "dog"),
+    (1, "alert", "c", "front_door", "dog"),
+    (5, "end", "c", "front_door", "dog"),
+    (15, "update", "c", "front_door", "dog"),
+];
+
+/// An alert that starts (`began` none) or ends, kept among the reviews: its
+/// update for the event socket, and its start.
+fn alert_update(state: &Mutex<State>, began: Option<f64>) -> (Value, f64) {
+    let start = began.unwrap_or_else(now);
+    let id = format!("{start:.6}-alert");
+    let item = json!({
+        "id": id, "camera": "front_door", "start_time": start,
+        "end_time": began.map(|_| now()), "severity": "alert", "has_been_reviewed": false,
+        "thumb_path": format!("/media/frigate/clips/review/thumb-front_door-{id}.webp"),
+        "data": {"detections": [], "objects": ["person"], "sub_labels": [], "zones": ["porch"], "audio": []},
+    });
+    let mut s = state.lock().unwrap();
+    let before = s.reviews.iter().position(|r| r["id"] == id.as_str());
+    let before = before.map_or(Value::Null, |i| s.reviews.remove(i));
+    s.reviews.insert(0, item.clone());
+    let kind = if began.is_some() { "end" } else { "new" };
+    (
+        json!({"type": kind, "before": before, "after": item}),
+        start,
+    )
+}
+
+/// What the server answers to everything (or to `/ws`) when at fault.
+fn refuses(state: &Mutex<State>, path: &str) -> Option<u16> {
+    match state.lock().unwrap().fault("server") {
+        _ if path.starts_with("/mock/") => None,
+        "error" => Some(502),
+        "signin" => Some(401),
+        "noevents" if path == "/ws" => Some(400),
+        _ => None,
+    }
+}
+
 /// Frigate's event socket: every camera's state, then the new state of
-/// whatever Perch switches.
-fn events_socket(request: tiny_http::Request) {
+/// whatever Perch switches. Asked for its state again, a person is at the
+/// front door. With `alerts`, an alert starts at once, and another starts or
+/// ends each time Perch pings (every 15 seconds).
+///
+/// With `alert_after`, a person comes to the front door that many seconds
+/// after Perch connects, and again each time it is due when Perch pings.
+fn events_socket(
+    request: tiny_http::Request,
+    state: &Mutex<State>,
+    visits: bool,
+    alerts: bool,
+    alert_after: Option<f64>,
+) {
     let Some(mut ws) = upgrade(request) else {
         return;
     };
@@ -1208,13 +1382,68 @@ fn events_socket(request: tiny_http::Request) {
     }
     let _ = send(&mut ws, "front_door/motion", "ON");
     let _ = send(&mut ws, "front_door/all", "1");
+    // Nothing Perch sends is read meanwhile.
+    if visits {
+        for round in 0.. {
+            for (wait, kind, id, camera, label) in VISITS {
+                std::thread::sleep(Duration::from_secs(*wait));
+                let id = format!("{round}-{id}");
+                let (topic, message) = match *kind {
+                    "alert" => ("reviews", alert(&id, camera, label)),
+                    _ => ("events", tracked(kind, &id, camera, label)),
+                };
+                println!("visit: {kind} {label} {camera}");
+                if send(&mut ws, topic, &message).is_err() {
+                    return;
+                }
+            }
+        }
+    }
+    let mut asked = false;
+    let mut began = None;
+    let mut alert = |ws: &mut tungstenite::WebSocket<_>| {
+        if alerts {
+            let (update, start) = alert_update(state, began);
+            began = began.is_none().then_some(start);
+            let _ = send(ws, "reviews", &update.to_string());
+        }
+    };
+    alert(&mut ws);
+    let mut alerted = now();
     loop {
+        // Perch pings every 15 seconds: a fault closes the socket then.
+        if refuses(state, "/ws").is_some() {
+            return;
+        }
+        if let Some(wait) = alert_after.filter(|w| alerted + w <= now()) {
+            alerted = now();
+            let id = format!("{alerted:.6}-alert");
+            let after = json!({
+                "id": id, "camera": "front_door", "start_time": alerted, "end_time": null,
+                "severity": "alert", "has_been_reviewed": false, "thumb_path": "",
+                "data": {"detections": [], "objects": ["person"], "sub_labels": [],
+                         "zones": ["porch"], "audio": []},
+            });
+            let update = json!({"type": "new", "before": after, "after": after}).to_string();
+            eprintln!("alert {id} after {wait} s");
+            let _ = send(&mut ws, "reviews", &update);
+        }
         // Answer "camera/feature/set" with its new state, as Frigate does.
         match ws.read() {
             Ok(tungstenite::Message::Text(t)) => {
                 let v: Value = serde_json::from_str(&t).unwrap_or(Value::Null);
                 if let (Some(topic), Some(payload)) = (v["topic"].as_str(), v["payload"].as_str()) {
-                    if let Some(base) = topic.strip_suffix("/set") {
+                    // Told to a PTZ camera: said, for tests to check.
+                    if topic.ends_with("/ptz") {
+                        eprintln!("{topic} {payload}");
+                    }
+                    if topic == "onConnect" {
+                        if std::mem::replace(&mut asked, true) {
+                            let id = format!("{}-person", now());
+                            let message = tracked("new", &id, "front_door", "person");
+                            let _ = send(&mut ws, "events", &message);
+                        }
+                    } else if let Some(base) = topic.strip_suffix("/set") {
                         let _ = send(&mut ws, &format!("{base}/state"), payload);
                     }
                 }
@@ -1227,13 +1456,17 @@ fn events_socket(request: tiny_http::Request) {
                 if e.kind() == std::io::ErrorKind::WouldBlock
                     || e.kind() == std::io::ErrorKind::TimedOut => {}
             Err(_) => return,
+            Ok(tungstenite::Message::Ping(_)) => alert(&mut ws),
             Ok(_) => {}
         }
     }
 }
 
-/// go2rtc's MSE socket: the codec, then the camera's fragmented MP4 in real
-/// time, a fragment a second.
+/// How long the live video made by tools/mock-frigate-media.sh is.
+const LIVE_SECONDS: f64 = 600.0;
+
+/// go2rtc's MSE socket: the codec, then the camera's ten minutes of
+/// fragmented MP4 in real time, a frame to a fragment.
 fn live_socket(request: tiny_http::Request, media: &Path, src: &str) {
     let camera = camera_in(src);
     let name = if src.ends_with("_sub") {
@@ -1267,6 +1500,9 @@ fn live_socket(request: tiny_http::Request, media: &Path, src: &str) {
         boxes.push((&data[at + 4..at + 8], &data[at..at + size]));
         at += size;
     }
+    let fragments = boxes.iter().filter(|(kind, _)| *kind == b"mdat").count();
+    let start = std::time::Instant::now();
+    let mut sent = 0.0;
     let mut chunk = Vec::new();
     for (kind, bytes) in boxes {
         chunk.extend_from_slice(bytes);
@@ -1278,10 +1514,24 @@ fn live_socket(request: tiny_http::Request, media: &Path, src: &str) {
                 return;
             }
             if kind == b"mdat" {
-                std::thread::sleep(Duration::from_secs(1));
+                sent += 1.0;
+                let due = Duration::from_secs_f64(LIVE_SECONDS * sent / fragments as f64);
+                std::thread::sleep(due.saturating_sub(start.elapsed()));
             }
         }
     }
+}
+
+/// go2rtc's WebRTC socket, for talking to a camera: the mock has no WebRTC,
+/// so it refuses the offer as go2rtc would for a camera that is busy.
+fn talk_socket(request: tiny_http::Request) {
+    let Some(mut ws) = upgrade(request) else {
+        return;
+    };
+    let _ = ws.read();
+    let refusal = json!({"type": "error", "value": "streams: the mock has no speaker"});
+    let _ = ws.send(tungstenite::Message::text(refusal.to_string()));
+    let _ = ws.read();
 }
 
 /// The mock's session token, as `/api/login` hands it out, in a Bearer or
@@ -1301,7 +1551,10 @@ fn main() {
     let mut required: Option<(String, String)> = None;
     let mut viewer = false;
     let mut auth = false;
+    let mut visits = false;
     let mut refuse_websockets = false;
+    let mut alerts = false;
+    let mut alert_after = None;
     let mut media = PathBuf::from(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../target/mock-frigate"
@@ -1319,18 +1572,25 @@ fn main() {
             // As Frigate on its authenticated port: everything but the
             // login wants the session token, as a cookie or a Bearer.
             "--auth" => auth = true,
+            "--visits" => visits = true,
             // As a proxy that drops the Upgrade header: every WebSocket
             // (events and live video) is refused with a 400.
             "--refuse-websockets" => refuse_websockets = true,
+            // Alerts keep starting and ending while Perch is connected.
+            "--alerts" => alerts = true,
+            "--alert-after" => {
+                alert_after = args.next().and_then(|s| s.parse().ok());
+                assert!(alert_after.is_some(), "--alert-after SECONDS");
+            }
             _ => {
                 eprintln!(
-                    "usage: mock_frigate [--port N] [--media DIR] [--require-header 'Name: value'] [--viewer] [--auth] [--refuse-websockets]"
+                    "usage: mock_frigate [--port N] [--media DIR] [--require-header 'Name: value'] [--viewer] [--auth] [--visits] [--refuse-websockets] [--alerts] [--alert-after SECONDS]"
                 );
                 std::process::exit(2);
             }
         }
     }
-    if !media.join("backyard").join("live.mp4").exists() {
+    if !media.join("backyard/still/moved-small.jpg").exists() {
         let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../mock-frigate-media.sh");
         let status = std::process::Command::new(script)
             .arg(&media)
@@ -1363,12 +1623,19 @@ fn main() {
                 let _ = request.respond(tiny_http::Response::empty(401));
                 return;
             }
+            if let Some(status) = refuses(&state, &path) {
+                let _ = request.respond(tiny_http::Response::empty(status));
+                return;
+            }
             if refuse_websockets && (path == "/ws" || path == "/live/mse/api/ws") {
                 let _ = request.respond(tiny_http::Response::empty(400));
                 return;
             }
             if path == "/ws" {
-                return events_socket(request);
+                return events_socket(request, &state, visits, alerts, alert_after);
+            }
+            if path == "/live/webrtc/api/ws" {
+                return talk_socket(request);
             }
             if path == "/live/mse/api/ws" {
                 let src = q.get("src").cloned().unwrap_or_default();

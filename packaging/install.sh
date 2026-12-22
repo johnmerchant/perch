@@ -28,6 +28,9 @@ install -Dm644 "$src/data/knotifications6/perch.notifyrc" \
     "$root/share/knotifications6/perch.notifyrc"
 install -Dm644 "$src/data/metainfo/dev.johnmerchant.Perch.metainfo.xml" \
     "$root/share/metainfo/dev.johnmerchant.Perch.metainfo.xml"
+# Perch's results in KRunner.
+install -Dm644 "$src/data/krunner/dbusplugins/dev.johnmerchant.Perch.desktop" \
+    "$root/share/krunner/dbusplugins/dev.johnmerchant.Perch.desktop"
 
 # Every icon under data/icons (the app icon, the alert icon, and any symbolic
 # or sized variants added later).
@@ -55,5 +58,6 @@ plasma_part() { # its directory in plasmoid/, then where Plasma looks for it
 }
 plasma_part package plasmoids/dev.johnmerchant.perch.tray
 plasma_part cameras plasmoids/dev.johnmerchant.perch.cameras
+plasma_part wallpaper wallpapers/dev.johnmerchant.perch.wallpaper
 
 install -Dm644 "$src/LICENSE" "$root/share/licenses/perch/LICENSE"

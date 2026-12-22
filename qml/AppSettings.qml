@@ -8,6 +8,11 @@ Settings {
     // Live view
     property bool gridVideo: false
     property int snapshotInterval: 5
+    // Snapshots in place of the grid's live video on battery (or in Power
+    // Saver mode) and on a metered network, and how often then, at most.
+    property bool saveOnBattery: false
+    property bool saveOnMetered: false
+    property int savingInterval: 5
     // "auto": the sub-stream in the grid, the main stream on its own;
     // or "main" or "sub" everywhere. (Replaces streamQuality, which
     // defaulted to "main".)
@@ -29,20 +34,76 @@ Settings {
     property bool notifyAlerts: true
     property bool notifyDetections: false
     property bool notifyConnection: true
-    // Server health: a camera offline for a minute (and back), and free
-    // space for recordings below lowStorageGb.
+    // The health watch (HealthWatchSettings.qml), with notifyConnection
+    // and notifyCameraOffline as its first two checks.
+    property bool healthWatch: true
     property bool notifyCameraOffline: true
+    property bool watchCovered: false
+    property bool watchMoved: false
+    property string watchIgnored: "" // cameras, comma-separated
+    property int watchMinutes: 2
+    // Free space for recordings below lowStorageGb.
     property bool notifyLowStorage: false
     property int lowStorageGb: 50
     property string mutedCameras: "" // comma-separated
+    // The live pop-up on detection: the cameras left out and the kinds of
+    // object to open for (comma-separated), the screen corner, the size
+    // (small, medium or large), and the seconds it stays after they left
+    // and at most.
+    property bool livePopup: false
+    property string livePopupCamerasOff: ""
+    property string livePopupLabels: "person"
+    property string livePopupCorner: "top-right"
+    property string livePopupSize: "medium"
+    property int livePopupLinger: 5
+    property int livePopupLongest: 60
+    property bool livePopupInstead: false // of a notification
+    // Acting on alerts: a JSON list of rules, read and written by
+    // AlertActions and AlertRule.
+    property bool alertActions: false
+    property string alertRules: "[]"
+    // Clips of alerts saved to a folder on this computer. Cameras and
+    // objects to leave out are comma-separated.
+    property bool localCopies: false
+    property string copiesFolder: ""
+    property bool copiesDetections: false
+    property string copiesSkipCameras: ""
+    property string copiesSkipLabels: ""
+    property int copiesDays: 30
+    property int copiesLimitGb: 10
+    property bool copiesSpareMetered: true
+    // Pre-roll: whether, which cameras (comma-separated), how much, the
+    // main stream or the sub-stream, and on battery or metered networks too.
+    property bool preRoll: false
+    property string preRollCameras: ""
+    property int preRollSeconds: 30
+    property bool preRollFull: false
+    property bool preRollAlways: false
     // Tray and window
     property bool showTray: true
     property bool closeToTray: true
     property bool startHidden: false
     property bool showMenubar: true
+    // Cameras on Plasma's lock screen (LockScreenSettings): whether, and
+    // which, as `server/camera` comma-separated
+    property bool lockScreen: false
+    property string lockScreenCameras: ""
+    // The task manager: alerts to review on the icon, and playback controls
+    // while a recording is open (MPRIS, so media keys too).
+    property bool taskBadge: true
+    property bool mediaControls: true
+    // Cameras and tracked objects in KRunner's results
+    property bool krunner: true
     // Motion search's saved regions: a JSON list of {name, camera, region},
     // read and written by MotionPresets.
     property string motionPresets: "[]"
     // Movement: colours chosen for labels, `label=#rrggbb` comma-separated
     property string labelColours: ""
+    // PTZ with a gamepad; the dead zone in percent of a stick's travel
+    property bool gamepadPtz: false
+    property bool gamepadInvertPan: false
+    property bool gamepadInvertTilt: false
+    property int gamepadDeadZone: 30
+    // Speaking through cameras that have a speaker
+    property bool twoWayTalk: false
 }

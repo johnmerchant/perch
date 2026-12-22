@@ -63,6 +63,12 @@ Requires:       qt6-qtsvg
 %endif
 # KDE's Share menu (Purpose); Perch hides sharing without it.
 Recommends:     kf6-purpose
+# The live pop-up's place on Wayland; without it, an ordinary window.
+%if 0%{?suse_version}
+Recommends:     layer-shell-qt6-imports
+%else
+Recommends:     layer-shell-qt
+%endif
 
 %description
 Perch is a native desktop client for the Frigate network video recorder,
@@ -82,8 +88,9 @@ sh packaging/install.sh %{buildroot} %{_prefix}
 # rpm's own %%license handles the licence file.
 rm -rf %{buildroot}%{_datadir}/licenses/perch
 echo '%%dir %{_datadir}/knotifications6' > extra.files
-# Perch's Plasma parts: the tray applet and the desktop widget.
-for part in plasmoids/dev.johnmerchant.perch.tray plasmoids/dev.johnmerchant.perch.cameras; do
+# Perch's Plasma parts: the tray applet, the desktop widget and the wallpaper.
+for part in plasmoids/dev.johnmerchant.perch.tray plasmoids/dev.johnmerchant.perch.cameras \
+        wallpapers/dev.johnmerchant.perch.wallpaper; do
     echo "%{_datadir}/plasma/$part" >> extra.files
 done
 
@@ -98,6 +105,7 @@ appstreamcli validate --no-net %{buildroot}%{_datadir}/metainfo/dev.johnmerchant
 %{_datadir}/applications/dev.johnmerchant.Perch.desktop
 %{_datadir}/knotifications6/perch.notifyrc
 %{_datadir}/metainfo/dev.johnmerchant.Perch.metainfo.xml
+%{_datadir}/krunner/
 %{_datadir}/icons/hicolor/*/apps/dev.johnmerchant.Perch*
 
 %changelog

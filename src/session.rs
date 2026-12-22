@@ -3,11 +3,15 @@
 //! Frigate (QML requests, the media proxy, the event socket) goes through
 //! the current session, so a token that expires is renewed in one place.
 
+use std::io::Read;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 use ureq::http;
 
 pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
+
+/// A WebSocket to Frigate.
+pub type Socket = tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<std::net::TcpStream>>;
 
 const KEYRING_SERVICE: &str = "perch";
 
@@ -181,12 +185,39 @@ impl Session {
         headers: &[(&str, &str)],
         wait: Option<Duration>,
     ) -> Result<http::Response<ureq::Body>, BoxError> {
+        self.send_timed(method, path, body, headers, wait, None)
+    }
+
+    /// `send_waiting`, and the whole body within `whole`, so a server that
+    /// goes quiet halfway doesn't hold a thread for ever.
+    pub fn send_within(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&[u8]>,
+        headers: &[(&str, &str)],
+        wait: Duration,
+        whole: Duration,
+    ) -> Result<http::Response<ureq::Body>, BoxError> {
+        self.send_timed(method, path, body, headers, Some(wait), Some(whole))
+    }
+
+    fn send_timed(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&[u8]>,
+        headers: &[(&str, &str)],
+        wait: Option<Duration>,
+        whole: Option<Duration>,
+    ) -> Result<http::Response<ureq::Body>, BoxError> {
         let run = |req: http::Request<Vec<u8>>| -> Result<http::Response<ureq::Body>, ureq::Error> {
             match wait {
                 Some(w) => self.agent.run(
                     self.agent
                         .configure_request(req)
                         .timeout_recv_response(Some(w))
+                        .timeout_recv_body(whole)
                         .build(),
                 ),
                 None => self.agent.run(req),
@@ -226,6 +257,17 @@ impl Session {
 
     /// GET `path` and save the body to `dest`, atomically.
     pub fn download(&self, path: &str, dest: &std::path::Path) -> Result<(), BoxError> {
+        self.download_telling(path, dest, &mut |_, _| ())
+    }
+
+    /// `download`, telling `progress` the bytes so far and, if Frigate said,
+    /// how many there are.
+    pub fn download_telling(
+        &self,
+        path: &str,
+        dest: &std::path::Path,
+        progress: &mut dyn FnMut(u64, Option<u64>),
+    ) -> Result<(), BoxError> {
         let resp = self.send("GET", path, None, &[])?;
         if !resp.status().is_success() {
             return Err(format!("HTTP {}", resp.status().as_u16()).into());
@@ -236,20 +278,25 @@ impl Session {
         let tmp = dest.with_extension("part");
         let mut file = std::fs::File::create(&tmp)?;
         let mut body = resp.into_body();
-        std::io::copy(&mut body.with_config().limit(u64::MAX).reader(), &mut file)?;
+        let total = body.content_length();
+        let mut reader = body.with_config().limit(u64::MAX).reader();
+        let mut done = 0;
+        loop {
+            // A megabyte at a time.
+            let n = std::io::copy(&mut reader.by_ref().take(1 << 20), &mut file)?;
+            if n == 0 {
+                break;
+            }
+            done += n;
+            progress(done, total);
+        }
         std::fs::rename(tmp, dest)?;
         Ok(())
     }
 
     /// Open a WebSocket on this server (e.g. `/ws`), with the token and the
     /// same one-time re-login on a refused handshake.
-    pub fn websocket(
-        &self,
-        path: &str,
-    ) -> Result<
-        tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<std::net::TcpStream>>,
-        BoxError,
-    > {
+    pub fn websocket(&self, path: &str) -> Result<Socket, BoxError> {
         use tungstenite::client::IntoClientRequest;
         let mut retried = false;
         loop {
@@ -288,6 +335,16 @@ impl Session {
                 Err(e) => return Err(e.to_string().into()),
             }
         }
+    }
+}
+
+/// The TCP connection under a WebSocket.
+pub fn tcp(ws: &Socket) -> Option<&std::net::TcpStream> {
+    use tungstenite::stream::MaybeTlsStream;
+    match ws.get_ref() {
+        MaybeTlsStream::NativeTls(s) => Some(s.get_ref()),
+        MaybeTlsStream::Plain(s) => Some(s),
+        _ => None,
     }
 }
 

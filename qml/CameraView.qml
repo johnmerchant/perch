@@ -19,7 +19,9 @@ VideoView {
 
     sources: App.client.cameraLiveUrls(camera, App.settings.liveStream, true)
     aspect: App.settings.liveStream === "sub" ? App.client.cameraAspect(camera) : 0
+    shape: App.client.cameraAspect(camera)
     live: true
+    liveCamera: camera
     fallbackImage: App.client.image("/api/" + camera + "/latest.webp?h=720")
 
     zoom: zoomer.zoom

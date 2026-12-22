@@ -228,6 +228,7 @@ Kirigami.ScrollablePage {
         onAtYEndChanged: if (atYEnd) page.load()
 
         delegate: PictureTile {
+            id: tile
             required property var item
             required property int index
             required property string thumb
@@ -250,6 +251,10 @@ Kirigami.ScrollablePage {
                  : threat > 0 ? "\n" + qsTr("Frigate's AI rates this suspicious") : "")
             Accessible.name: Controls.ToolTip.text + "\n" + detail + (reviewed ? "\n" + qsTr("Reviewed") : "")
             onClicked: { grid.currentIndex = index; App.window.openReview(item) }
+            ClipDrag {
+                picture: tile.picture
+                onPulled: App.window.dragOut.source.reviewItem(tile.item, App.client.cameraName(tile.item.camera), App.client.labelsText(tile.item))
+            }
         }
 
         footer: Controls.BusyIndicator {

@@ -178,80 +178,246 @@ impl Arrangement {
     }
 }
 
-/// How many columns the grid has: `chosen` (1 to 4), or with 0 as many
-/// tiles at least `min_width` wide as fit in `width`.
-pub fn column_count(chosen: i32, width: f64, min_width: f64) -> i32 {
-    if chosen > 0 {
-        return chosen.min(4);
-    }
-    if !(width.is_finite() && min_width.is_finite() && min_width > 0.0) {
-        return 1;
-    }
-    #[allow(clippy::cast_possible_truncation)]
-    let fit = (width / min_width).floor().clamp(1.0, 64.0) as i32;
-    fit
-}
-
-/// A tile's place in the grid, in cells.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Cell {
-    pub col: i32,
-    pub row: i32,
-    pub span: i32,
-}
-
-impl Cell {
-    fn contains(&self, x: f64, y: f64) -> bool {
-        x >= f64::from(self.col)
-            && x < f64::from(self.col + self.span)
-            && y >= f64::from(self.row)
-            && y < f64::from(self.row + 1)
-    }
-}
-
-/// Places for `order`, left to right and top to bottom, a wide camera
-/// taking two columns (where there are two); one that doesn't fit at the
-/// end of a row starts the next.
-pub fn layout(order: &[String], wide: &BTreeSet<String>, columns: i32) -> Vec<Cell> {
-    let columns = columns.max(1);
-    let (mut col, mut row) = (0, 0);
-    order
+/// Each camera's picture shape, width over height, from Frigate's config
+/// (what it detects on, as in `Config::aspect`).
+pub fn aspects(config: &Value) -> BTreeMap<String, f64> {
+    let Some(cameras) = config["cameras"].as_object() else {
+        return BTreeMap::new();
+    };
+    cameras
         .iter()
-        .map(|c| {
-            let span = if wide.contains(c) { columns.min(2) } else { 1 };
-            if col + span > columns {
-                row += 1;
-                col = 0;
-            }
-            let cell = Cell { col, row, span };
-            col += span;
-            if col >= columns {
-                row += 1;
-                col = 0;
-            }
-            cell
+        .filter_map(|(name, c)| {
+            let size = |k: &str| c["detect"][k].as_f64().filter(|v| *v > 0.0);
+            Some((name.clone(), size("width")? / size("height")?))
         })
         .collect()
 }
 
-/// Rows the cells take.
-pub fn rows(cells: &[Cell]) -> i32 {
-    cells.iter().map(|c| c.row + 1).max().unwrap_or(0)
+/// The room the grid has, in pixels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Room {
+    pub width: f64,
+    /// What shows without scrolling.
+    pub height: f64,
+    /// Around each picture, inside its tile.
+    pub margin: f64,
+    /// A picture is no narrower than this if that can be helped.
+    pub min_width: f64,
+}
+
+/// A camera to place.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Tile {
+    /// Its picture's width over its height.
+    pub aspect: f64,
+    /// The user gave it more room.
+    pub wide: bool,
+}
+
+impl Tile {
+    /// `aspect` is 0 where Frigate doesn't say: 16:9. A shape too extreme
+    /// to use well keeps some black.
+    pub fn new(aspect: f64, wide: bool) -> Tile {
+        let aspect = if aspect.is_finite() && aspect > 0.0 {
+            aspect.clamp(0.4, 4.0)
+        } else {
+            16.0 / 9.0
+        };
+        Tile { aspect, wide }
+    }
+
+    /// How much of a row it asks for.
+    fn weight(self) -> f64 {
+        self.aspect * if self.wide { 2.0 } else { 1.0 }
+    }
+}
+
+/// A tile's place in the grid, in pixels, its margins included.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Cell {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+impl Cell {
+    fn contains(&self, x: f64, y: f64) -> bool {
+        x >= self.x && x < self.x + self.width && y >= self.y && y < self.y + self.height
+    }
+}
+
+/// How many rows more must gain in picture, against filling the width.
+const WORTH_NARROWING: f64 = 1.25;
+/// To fit without scrolling, pictures may be this much of `min_width`.
+const FIT_WIDTH: f64 = 2.0 / 3.0;
+
+/// Places for `tiles`, in order, each in its picture's own shape so that
+/// none has black borders: the tiles of a row share a height, and a row
+/// fills the width. With `columns` (1 to 4) rows have that many tiles, a
+/// wide one counting as two; with 0, as many as shows the pictures largest
+/// without scrolling, or where they would be too small, with it.
+pub fn layout(tiles: &[Tile], columns: i32, room: Room) -> Vec<Cell> {
+    if tiles.is_empty() || !(room.width.is_finite() && room.width > 0.0) {
+        return Vec::new();
+    }
+    if columns > 0 {
+        return place(tiles, &by_columns(tiles, columns.min(4)), room, 1.0, true);
+    }
+    let mut best: Option<(f64, Vec<Cell>)> = None;
+    let mut scrolled: Option<Vec<Cell>> = None;
+    for count in 1..=tiles.len() {
+        let rows = by_weight(tiles, count);
+        let full = place(tiles, &rows, room, 1.0, true);
+        // The most tiles a row that are still a good size.
+        if scrolled.is_none() && narrowest(&full, room) >= room.min_width {
+            scrolled = Some(full);
+        }
+        let cells = place(tiles, &rows, room, fitting(tiles, &rows, room), false);
+        if narrowest(&cells, room) < room.min_width * FIT_WIDTH {
+            continue;
+        }
+        let area: f64 = cells.iter().map(|c| c.width * c.height).sum();
+        if best
+            .as_ref()
+            .is_none_or(|(most, _)| area > most * WORTH_NARROWING)
+        {
+            best = Some((area, cells));
+        }
+    }
+    best.map(|(_, cells)| cells)
+        .or(scrolled)
+        // Narrower than one tile: one a row.
+        .unwrap_or_else(|| place(tiles, &by_columns(tiles, 1), room, 1.0, true))
+}
+
+/// How much of the width `rows` may take to show without scrolling, at most
+/// all of it. Only pictures shrink: margins keep their size.
+fn fitting(tiles: &[Tile], rows: &[usize], room: Room) -> f64 {
+    let gaps = 2.0 * room.margin;
+    let (mut start, mut pictures, mut margins) = (0, 0.0, 0.0);
+    for &n in rows {
+        let shapes: f64 = tiles[start..start + n].iter().map(|t| t.aspect).sum();
+        start += n;
+        pictures += room.width / shapes;
+        #[allow(clippy::cast_precision_loss)]
+        let beside = gaps * n as f64;
+        margins += gaps - beside / shapes;
+    }
+    if room.height > 0.0 {
+        ((room.height - margins) / pictures).clamp(0.0, 1.0)
+    } else {
+        1.0
+    }
+}
+
+/// The narrowest picture, a tall one judged as 16:9 of the same size.
+fn narrowest(cells: &[Cell], room: Room) -> f64 {
+    cells
+        .iter()
+        .map(|c| {
+            let (w, h) = (c.width - 2.0 * room.margin, c.height - 2.0 * room.margin);
+            (w.max(0.0) * h.max(0.0) * 16.0 / 9.0).sqrt()
+        })
+        .fold(f64::INFINITY, f64::min)
+}
+
+/// How many tiles go in each row of `columns`; a tile that doesn't fit at
+/// the end of a row starts the next.
+fn by_columns(tiles: &[Tile], columns: i32) -> Vec<usize> {
+    let mut rows = Vec::new();
+    let (mut count, mut used) = (0, 0);
+    for tile in tiles {
+        let span = if tile.wide { columns.min(2) } else { 1 };
+        if count > 0 && used + span > columns {
+            rows.push(count);
+            (count, used) = (0, 0);
+        }
+        count += 1;
+        used += span;
+    }
+    rows.push(count);
+    rows
+}
+
+/// How many tiles go in each of at most `count` rows of about equal weight:
+/// each tile goes in the row its middle falls in.
+fn by_weight(tiles: &[Tile], count: usize) -> Vec<usize> {
+    let total: f64 = tiles.iter().map(|t| t.weight()).sum();
+    let mut rows = vec![0; count];
+    let mut before = 0.0;
+    for tile in tiles {
+        let middle = before + tile.weight() / 2.0;
+        before += tile.weight();
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            clippy::cast_precision_loss
+        )]
+        let row = (middle / total * count as f64 + 1e-9) as usize;
+        rows[row.min(count - 1)] += 1;
+    }
+    rows.retain(|n| *n > 0);
+    rows
+}
+
+/// The cells of `rows` (tiles in each), every row `scale` of the width and
+/// centred. With `capped`, no row is taller than what shows at once, nor a
+/// last one with fewer tiles than the row above it.
+fn place(tiles: &[Tile], rows: &[usize], room: Room, scale: f64, capped: bool) -> Vec<Cell> {
+    let mut cells = Vec::with_capacity(tiles.len());
+    let gaps = 2.0 * room.margin;
+    let (mut start, mut y) = (0, 0.0);
+    let mut above: Option<(usize, f64)> = None;
+    for &n in rows {
+        let row = &tiles[start..start + n];
+        start += n;
+        #[allow(clippy::cast_precision_loss)]
+        let margins = gaps * n as f64;
+        let shapes: f64 = row.iter().map(|t| t.aspect).sum();
+        let mut tall = (room.width * scale - margins).max(1.0) / shapes;
+        if capped {
+            if room.height > gaps {
+                tall = tall.min(room.height - gaps);
+            }
+            if let Some((_, h)) = above.filter(|(count, _)| start == tiles.len() && n < *count) {
+                tall = tall.min(h);
+            }
+        }
+        above = Some((n, tall));
+        let mut x = ((room.width - shapes * tall - margins) / 2.0).max(0.0);
+        for tile in row {
+            let width = tile.aspect * tall + gaps;
+            cells.push(Cell {
+                x,
+                y,
+                width,
+                height: tall + gaps,
+            });
+            x += width;
+        }
+        y += tall + gaps;
+    }
+    cells
+}
+
+/// How tall the cells are together.
+pub fn height(cells: &[Cell]) -> f64 {
+    cells.last().map_or(0.0, |c| c.y + c.height)
 }
 
 /// Where a tile dragged from `from` (its index in `order`) by `dx`, `dy`
-/// cells lands: the index of the tile under its centre, or the end when it
+/// pixels lands: the index of the tile under its centre, or the end when it
 /// is past the last; None over a gap.
 pub fn drop_index(cells: &[Cell], from: usize, dx: f64, dy: f64) -> Option<usize> {
     let origin = cells.get(from)?;
-    let x = f64::from(origin.col) + f64::from(origin.span) / 2.0 + dx;
-    let y = f64::from(origin.row) + 0.5 + dy;
+    let x = origin.x + origin.width / 2.0 + dx;
+    let y = origin.y + origin.height / 2.0 + dy;
     if let Some(i) = cells.iter().position(|c| c.contains(x, y)) {
         return Some(i);
     }
     let last = cells.last()?;
-    let past = y >= f64::from(last.row + 1)
-        || (y >= f64::from(last.row) && x >= f64::from(last.col + last.span));
+    let past = y >= last.y + last.height || (y >= last.y && x >= last.x + last.width);
     past.then(|| cells.len() - 1)
 }
 
@@ -507,71 +673,148 @@ mod tests {
         assert!(!a.picture.contains_key("a"));
     }
 
-    #[test]
-    fn columns() {
-        assert_eq!(column_count(0, 1000.0, 300.0), 3);
-        assert_eq!(column_count(0, 100.0, 300.0), 1);
-        assert_eq!(column_count(0, f64::NAN, 300.0), 1);
-        assert_eq!(column_count(0, 1000.0, 0.0), 1);
-        assert_eq!(column_count(2, 100.0, 300.0), 2);
-        assert_eq!(column_count(9, 100.0, 300.0), 4);
+    const ROOM: Room = Room {
+        width: 1600.0,
+        height: 900.0,
+        margin: 4.0,
+        min_width: 400.0,
+    };
+    const HD: f64 = 16.0 / 9.0;
+
+    fn tiles(shapes: &[f64]) -> Vec<Tile> {
+        shapes.iter().map(|a| Tile::new(*a, false)).collect()
+    }
+
+    /// Tiles in each row.
+    fn rows(cells: &[Cell]) -> Vec<usize> {
+        cells
+            .chunk_by(|a, b| close(a.y, b.y))
+            .map(<[Cell]>::len)
+            .collect()
+    }
+
+    /// Every picture has its camera's shape, inside the width, in order.
+    fn check(tiles: &[Tile], cells: &[Cell], room: Room) {
+        assert_eq!(tiles.len(), cells.len());
+        for (t, c) in tiles.iter().zip(cells) {
+            let (w, h) = (c.width - 2.0 * room.margin, c.height - 2.0 * room.margin);
+            assert!(close(w / h, t.aspect), "{c:?} is not {}", t.aspect);
+            assert!(c.x > -0.01 && c.x + c.width < room.width + 0.01, "{c:?}");
+        }
+        for pair in cells.windows(2) {
+            let next = pair[1];
+            assert!(next.y > pair[0].y || close(next.x, pair[0].x + pair[0].width));
+        }
     }
 
     #[test]
-    fn choosing_columns_changes_the_layout() {
-        let order: Vec<String> = ["a", "b", "c", "d"].map(String::from).to_vec();
-        let wide = BTreeSet::from(["a".to_owned()]);
-        let rows_for =
-            |chosen: i32| rows(&layout(&order, &wide, column_count(chosen, 2000.0, 300.0)));
-        // Automatic fits six columns: one row. One column: a row each.
-        assert_eq!(rows_for(0), 1);
-        assert_eq!(rows_for(1), 4);
-        // Two: the wide tile takes a row, the others share two.
-        assert_eq!(rows_for(2), 3);
-        assert_eq!(rows_for(4), 2);
-    }
-
-    fn cell(col: i32, row: i32, span: i32) -> Cell {
-        Cell { col, row, span }
+    fn tiles_have_their_cameras_shape() {
+        let mixed = tiles(&[HD, 4.0 / 3.0, 32.0 / 9.0, 0.5625, HD, 1.0, HD]);
+        for n in 1..=mixed.len() {
+            for columns in 0..=4 {
+                for (width, height) in [(1600.0, 900.0), (700.0, 1200.0), (300.0, 200.0)] {
+                    let room = Room {
+                        width,
+                        height,
+                        ..ROOM
+                    };
+                    check(&mixed[..n], &layout(&mixed[..n], columns, room), room);
+                }
+            }
+        }
+        assert_eq!(layout(&[], 0, ROOM), []);
+        assert_eq!(layout(&mixed, 0, Room { width: 0.0, ..ROOM }), []);
+        // What Frigate doesn't say, or can't mean.
+        assert!(close(Tile::new(0.0, false).aspect, HD));
+        assert!(close(Tile::new(f64::NAN, false).aspect, HD));
+        assert!(close(Tile::new(100.0, false).aspect, 4.0));
     }
 
     #[test]
-    fn wide_tiles_take_two_columns() {
-        let order = names(&["a", "b", "c", "d"]);
-        let wide: BTreeSet<String> = ["b".to_owned()].into();
+    fn automatic_shows_the_pictures_largest() {
+        let rows_of = |n: usize| {
+            let cells = layout(&tiles(&vec![HD; n]), 0, ROOM);
+            assert!(height(&cells) < ROOM.height + 0.01, "{n} scroll");
+            rows(&cells)
+        };
+        assert_eq!(rows_of(1), [1]);
+        assert_eq!(rows_of(2), [2]);
+        assert_eq!(rows_of(3), [1, 2]);
+        assert_eq!(rows_of(4), [2, 2]);
+        assert_eq!(rows_of(6), [3, 3]);
+        assert_eq!(rows_of(9), [3, 3, 3]);
+        // Too many to see at once at a good size: full width, scrolled.
+        let many = layout(&tiles(&[HD; 40]), 0, ROOM);
+        assert!(height(&many) > ROOM.height);
+        assert!(many.iter().all(|c| c.width >= ROOM.min_width));
+        // A tall window stacks them.
+        let tall = Room {
+            width: 700.0,
+            height: 1200.0,
+            ..ROOM
+        };
+        assert_eq!(rows(&layout(&tiles(&[HD; 3]), 0, tall)), [1, 1, 1]);
+        // A panorama gets a row to itself.
         assert_eq!(
-            layout(&order, &wide, 3),
-            [cell(0, 0, 1), cell(1, 0, 2), cell(0, 1, 1), cell(1, 1, 1)]
+            rows(&layout(&tiles(&[32.0 / 9.0, HD, HD]), 0, ROOM)),
+            [1, 2]
         );
-        // No room at the end of the row: the next one.
-        assert_eq!(
-            layout(&order, &wide, 2),
-            [cell(0, 0, 1), cell(0, 1, 2), cell(0, 2, 1), cell(1, 2, 1)]
-        );
-        // One column: wide is just a tile.
-        let one = layout(&order, &wide, 1);
-        assert_eq!(one[1], cell(0, 1, 1));
-        assert_eq!(rows(&one), 4);
-        assert_eq!(rows(&layout(&order, &wide, 3)), 2);
-        assert_eq!(rows(&[]), 0);
+    }
+
+    #[test]
+    fn chosen_columns_and_wide_tiles() {
+        let four = tiles(&[HD; 4]);
+        let rows_for = |n| rows(&layout(&four, n, ROOM));
+        assert_eq!(rows_for(1), [1, 1, 1, 1]);
+        assert_eq!(rows_for(2), [2, 2]);
+        assert_eq!(rows_for(3), [3, 1]);
+        assert_eq!(rows_for(4), [4]);
+        assert_eq!(rows_for(9), [4]);
+        // One left over is no bigger than those above it.
+        let cells = layout(&four, 3, ROOM);
+        assert!(close(cells[3].width, cells[0].width));
+        // One camera a row still fits the window.
+        assert!(layout(&four, 1, ROOM)[0].height <= ROOM.height);
+        // A wide one counts as two.
+        let mut wide = four;
+        wide[1].wide = true;
+        assert_eq!(rows(&layout(&wide, 3, ROOM)), [2, 2]);
+        assert_eq!(rows(&layout(&wide, 2, ROOM)), [1, 1, 2]);
+        assert_eq!(rows(&layout(&wide, 1, ROOM)), [1, 1, 1, 1]);
+        // And has more room when the layout is automatic.
+        let mut five = tiles(&[HD; 5]);
+        five[0].wide = true;
+        let cells = layout(&five, 0, ROOM);
+        assert!(cells[0].width > cells[4].width, "{cells:?}");
+    }
+
+    #[test]
+    fn shapes_from_the_config() {
+        let shapes = aspects(&json!({"cameras": {
+            "a": {"detect": {"width": 1280, "height": 720}},
+            "b": {"detect": {"width": 0, "height": 720}},
+            "c": {}}}));
+        assert_eq!(shapes.len(), 1);
+        assert!(close(shapes["a"], HD));
+        assert!(aspects(&json!({})).is_empty());
     }
 
     #[test]
     fn dragging_finds_the_tile_underneath() {
         let order = names(&["a", "b", "c", "d"]);
-        let cells = layout(&order, &BTreeSet::new(), 3);
+        let cells = layout(&tiles(&[HD; 4]), 2, ROOM);
+        let (w, h) = (cells[0].width, cells[0].height);
         // Not moved: itself.
         assert_eq!(drop_index(&cells, 0, 0.0, 0.0), Some(0));
-        // a one cell right: over b.
-        assert_eq!(drop_index(&cells, 0, 1.0, 0.0), Some(1));
-        // a down a row: over d.
-        assert_eq!(drop_index(&cells, 0, 0.1, 1.0), Some(3));
+        // a one tile right: over b. Down a row: over c.
+        assert_eq!(drop_index(&cells, 0, w, 0.0), Some(1));
+        assert_eq!(drop_index(&cells, 0, 0.1 * w, h), Some(2));
         // Past the last: the end.
-        assert_eq!(drop_index(&cells, 0, 2.0, 1.0), Some(3));
-        assert_eq!(drop_index(&cells, 0, 0.0, 5.0), Some(3));
+        assert_eq!(drop_index(&cells, 0, 3.0 * w, h), Some(3));
+        assert_eq!(drop_index(&cells, 0, 0.0, 5.0 * h), Some(3));
         // Off to the left, above: nothing.
-        assert_eq!(drop_index(&cells, 0, -3.0, 0.0), None);
-        assert_eq!(drop_index(&cells, 3, 0.0, -2.0), None);
+        assert_eq!(drop_index(&cells, 0, -3.0 * w, 0.0), None);
+        assert_eq!(drop_index(&cells, 3, 0.0, -2.0 * h), None);
         assert_eq!(drop_index(&cells, 9, 0.0, 0.0), None);
         assert_eq!(moved(&order, 0, 3), names(&["b", "c", "d", "a"]));
         assert_eq!(moved(&order, 3, 0), names(&["d", "a", "b", "c"]));

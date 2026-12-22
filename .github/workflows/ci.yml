@@ -62,6 +62,10 @@ jobs:
         run: nix develop --command tools/mock-frigate-media.sh target/mock-frigate
       - name: Open every page; fail on any QML warning
         run: nix develop --command tools/page-check.sh
+      - name: What the task manager is told
+        run: nix develop --command tools/taskbar-check.sh
+      - name: Move a PTZ camera with a made-up gamepad
+        run: nix develop --command tools/gamepad-check.sh
       - name: Draw the Plasma parts; fail on any QML warning
         run: nix develop .#plasma --command tools/plasma-check.sh
       - name: Keep the screenshots

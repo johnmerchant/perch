@@ -83,6 +83,29 @@ Kirigami.ScrollablePage {
     ColumnLayout {
         spacing: 0
 
+        // ---- What is wrong now ----
+        Repeater {
+            model: page.tab === "overview" || page.tab === "cameras" ? page.health.problems.length : 0
+            Kirigami.InlineMessage {
+                id: problem
+                required property int index
+                readonly property string movedCamera: page.health.problems[index]?.moved ? page.health.problems[index].camera : ""
+                Layout.fillWidth: true
+                Layout.margins: Kirigami.Units.largeSpacing
+                Layout.bottomMargin: 0
+                visible: true
+                type: Kirigami.MessageType.Warning
+                icon.name: page.health.problems[index]?.icon ?? ""
+                text: qsTr("%1 since %2. %3").arg(page.health.problems[index]?.title ?? "")
+                    .arg(App.dateTime(page.health.problems[index]?.since ?? 0)).arg(page.health.problems[index]?.text ?? "")
+                actions: Kirigami.Action {
+                    visible: problem.movedCamera !== ""
+                    text: qsTr("Keep New View"); icon.name: "dialog-ok-apply"
+                    onTriggered: page.health.acceptView(problem.movedCamera)
+                }
+            }
+        }
+
         // ---- Overview ----
         ColumnLayout {
             visible: page.tab === "overview"
@@ -93,7 +116,7 @@ Kirigami.ScrollablePage {
                 Layout.fillWidth: true
                 Layout.margins: Kirigami.Units.largeSpacing
                 Layout.bottomMargin: 0
-                visible: page.o.camerasOffline > 0
+                visible: page.o.camerasOffline > 0 && page.health.problems.length === 0
                 type: Kirigami.MessageType.Warning
                 text: qsTr("Offline: %1").arg(page.o.offlineNames)
                 actions: Kirigami.Action { text: qsTr("Cameras"); icon.name: "camera-web"; onTriggered: page.tab = "cameras" }

@@ -26,11 +26,15 @@ PlasmoidItem {
     readonly property var cameras: connected && status.cameras ? status.cameras : []
     readonly property var recent: connected && status.recent ? status.recent : []
     readonly property var notifications: running && status.notifications ? status.notifications : []
+    /// What is wrong with Frigate or its cameras now (perch's health watch).
+    readonly property var problems: running && status.problems ? status.problems : []
     property real now: Date.now() / 1000
 
-    // In the tray while Perch runs; asking for attention while alerts wait.
+    // In the tray while Perch runs. It asks for attention (Plasma pulses the
+    // icon) only for what Perch has notified since the popup or the app was
+    // last open; alerts still to review have the icon's red dot.
     Plasmoid.status: !running ? PlasmaCore.Types.PassiveStatus
-        : alerts > 0 ? PlasmaCore.Types.NeedsAttentionStatus
+        : status.newNotifications === true && !expanded ? PlasmaCore.Types.NeedsAttentionStatus
         : PlasmaCore.Types.ActiveStatus
     Plasmoid.icon: "dev.johnmerchant.Perch-symbolic"
 
@@ -62,6 +66,20 @@ PlasmoidItem {
     }
 
     function cameraItems(camera) { return recent.filter(r => r.camera === camera) }
+    /// How long ago `ts` was, by the applet's own clock: the app's word for
+    /// it is from when the item last changed.
+    function ago(ts) {
+        const s = now - ts
+        return s < 60 ? i18n("just now")
+            : s < 3600 ? i18n("%1 min ago", Math.floor(s / 60))
+            : i18n("%1 h ago", Math.floor(s / 3600))
+    }
+    /// The camera to watch live for an item still going on, or null. A
+    /// notification is a copy from when it was sent: the day's items know.
+    function ongoing(item) {
+        const now = recent.find(r => r.id === item.id)
+        return now && now.end === 0 ? cameraOf(now.camera) : null
+    }
     function cameraOf(name) { return cameras.find(c => c.name === name) || null }
 
     Timer {
@@ -101,6 +119,10 @@ PlasmoidItem {
         onClicked: mouse => {
             if (mouse.button === Qt.MiddleButton) root.running ? root.command("open") : root.start()
             else root.expanded = !root.expanded
+        }
+        // The first click has opened the popup, at once; this closes it.
+        onDoubleClicked: mouse => {
+            if (mouse.button === Qt.LeftButton) root.running ? root.openInApp("open") : root.start()
         }
 
         TrayIcon {
@@ -178,6 +200,7 @@ PlasmoidItem {
             anchors.centerIn: parent
             width: parent.width - Kirigami.Units.gridUnit * 4
             visible: !root.connected
+            explanation: root.problems.length > 0 ? root.problems[0].text : ""
             iconName: !root.running ? "dev.johnmerchant.Perch" : "network-disconnect"
             text: !root.status ? i18n("Asking Perch…")
                 : !root.running ? i18n("Perch is not running")
@@ -196,6 +219,12 @@ PlasmoidItem {
             id: home
             ColumnLayout {
                 spacing: 0
+
+                ProblemList {
+                    Layout.fillWidth: true
+                    problems: root.problems
+                    onOpened: root.openInApp("section", "system")
+                }
 
                 GridLayout {
                     Layout.fillWidth: true
@@ -311,6 +340,10 @@ PlasmoidItem {
                                 required property var modelData
                                 Layout.fillWidth: true
                                 item: modelData
+                                shown: root.expanded
+                                subtitle: modelData.cameraTitle + " · " + root.ago(modelData.start)
+                                liveUrl: root.ongoing(modelData)?.live ?? ""
+                                liveAspect: root.ongoing(modelData)?.aspect ?? 0
                                 onOpened: item => stack.push(clipPage, { item: item })
                                 onMarkReviewed: id => root.command("reviewed", id)
                             }
@@ -331,6 +364,9 @@ PlasmoidItem {
                                 required property var modelData
                                 Layout.fillWidth: true
                                 item: modelData
+                                shown: root.expanded
+                                liveUrl: root.ongoing(modelData)?.live ?? ""
+                                liveAspect: root.ongoing(modelData)?.aspect ?? 0
                                 title: modelData.title || ""
                                 subtitle: new Date(modelData.at).toLocaleTimeString(Qt.locale(), Locale.ShortFormat)
                                     + (modelData.severity !== "connection" && modelData.text ? " · " + modelData.text : "")
@@ -367,7 +403,7 @@ PlasmoidItem {
 
                 VideoPreview {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: width * 9 / 16
+                    Layout.preferredHeight: heightFor(width)
                     Layout.margins: Kirigami.Units.smallSpacing
                     live: true
                     active: root.expanded && page.QQC2.StackView.status === QQC2.StackView.Active
@@ -398,7 +434,10 @@ PlasmoidItem {
                                 required property var modelData
                                 Layout.fillWidth: true
                                 item: modelData
-                                subtitle: modelData.time + " · " + modelData.ago
+                                shown: root.expanded
+                                liveUrl: root.ongoing(modelData)?.live ?? ""
+                                liveAspect: root.ongoing(modelData)?.aspect ?? 0
+                                subtitle: modelData.time + " · " + root.ago(modelData.start)
                                 onOpened: item => stack.push(clipPage, { item: item })
                                 onMarkReviewed: id => root.command("reviewed", id)
                             }
@@ -424,16 +463,17 @@ PlasmoidItem {
 
                 VideoPreview {
                     Layout.fillWidth: true
-                    Layout.preferredHeight: width * 9 / 16
+                    Layout.preferredHeight: heightFor(width)
                     Layout.margins: Kirigami.Units.smallSpacing
                     active: root.expanded
+                    shape: root.cameraOf(page.item.camera)?.aspect ?? 0
                     source: page.item.clip || ""
                     poster: page.item.thumb || ""
                 }
                 PlasmaComponents3.Label {
                     Layout.fillWidth: true
                     Layout.leftMargin: Kirigami.Units.largeSpacing
-                    text: (page.item.cameraTitle || "") + " · " + (page.item.time || "") + " · " + (page.item.ago || "")
+                    text: (page.item.cameraTitle || "") + " · " + (page.item.time || "") + " · " + (page.item.start ? root.ago(page.item.start) : "")
                     elide: Text.ElideRight
                 }
                 // Frigate's generative AI summary, once written.

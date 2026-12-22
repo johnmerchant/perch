@@ -26,7 +26,10 @@ depends=(
     qt6-multimedia-ffmpeg
     qt6-svg
 )
-optdepends=('purpose: share clips, snapshots and exports through KDE')
+optdepends=(
+    'layer-shell-qt: the live pop-up in a screen corner on Wayland'
+    'purpose: share clips, snapshots and exports through KDE'
+)
 makedepends=(cargo lld)
 options=(!lto !debug)
 source=("$pkgname-$pkgver.tar.gz::$url/archive/v$pkgver.tar.gz")

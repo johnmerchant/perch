@@ -5,8 +5,8 @@
 
 #![allow(clippy::many_single_char_names)]
 use crate::{
-    cases, chat_object, events, explore_object, faces_object, frigate, health, instance, live,
-    model, motion, movement, movement_object, period, proxy, timeline,
+    cases, chat_object, events, explore_object, faces_object, fmp4, frigate, health, instance,
+    live, model, motion, movement, movement_object, period, preroll, proxy, timeline, view, watch,
 };
 use serde_json::{json, Map, Value};
 
@@ -255,6 +255,41 @@ impl Rng {
 
 fn rng() -> Rng {
     Rng(0x5EED_CAFE_F00D_0001)
+}
+
+/// What Perch wrote down of the cameras' usual views, damaged.
+#[test]
+fn usual_views_from_anything() {
+    let mut r = Rng(0x5EE5);
+    let look = view::Look {
+        covered: true,
+        moved: true,
+    };
+    for i in 0..40 {
+        let kept = json!({"front": {
+            "colour": [{"grey": "7f".repeat(view::W * view::H), "matched": 1.0}],
+            "infrared": [], "detail": [[5.0, 9.0], null],
+            "light": [1, 2, 3], "dark": [], "day": 20_000, "movedSince": null,
+        }});
+        let mut views = view::Views::parse(&r.mutate(kept).to_string());
+        for n in 0..4 {
+            let picture = view::Picture {
+                grey: (0..view::W * view::H)
+                    .map(|_| u8::try_from(r.below(256)).unwrap())
+                    .collect(),
+                colour: 20.0,
+                source: String::new(),
+                hash: n,
+            };
+            let when = view::When {
+                time: f64::from(i) * 180.0,
+                day: i64::from(i) * 5 - 20,
+                hour: r.below(30),
+            };
+            views.look("front", picture, when, look);
+        }
+        let _ = view::Views::parse(&views.to_json());
+    }
 }
 
 #[test]
@@ -544,13 +579,46 @@ fn live_grid_never_panics() {
         let order = arrangement.arranged(&group, &members);
         assert_eq!(order.len(), members.len());
         let columns = i32::try_from(r.below(6)).unwrap();
-        let cells = live::layout(&order, &arrangement.wide, columns);
+        let aspects = live::aspects(&v);
+        let tiles: Vec<live::Tile> = order
+            .iter()
+            .map(|c| {
+                let aspect = match r.below(6) {
+                    0 => f64::NAN,
+                    1 => -1.0,
+                    2 => r.unit() * 1e9,
+                    3 => r.unit() / 1e9,
+                    _ => aspects.get(c).copied().unwrap_or(0.0),
+                };
+                live::Tile::new(aspect, arrangement.wide.contains(c))
+            })
+            .collect();
+        let room = live::Room {
+            width: 1.0 + r.unit() * 4000.0,
+            height: r.unit() * 3000.0,
+            margin: r.unit() * 20.0,
+            min_width: r.unit() * 600.0,
+        };
+        let cells = live::layout(&tiles, columns, room);
+        assert_eq!(cells.len(), tiles.len());
+        // Every tile has a size, and stays inside a grid that has room for
+        // the margins.
+        let roomy = tiles
+            .iter()
+            .fold(room.width, |left, _| left - 2.0 * room.margin)
+            > 1.0;
         for c in &cells {
-            assert!(c.col >= 0 && c.col + c.span <= columns.max(1));
+            assert!(c.width > 0.0 && c.height > 0.0 && c.y.is_finite());
+            assert!(c.x >= 0.0 && (!roomy || c.x + c.width <= room.width + 0.01));
         }
         if !order.is_empty() {
             let from = r.below(order.len());
-            let to = live::drop_index(&cells, from, r.unit() * 6.0 - 3.0, r.unit() * 6.0 - 3.0);
+            let to = live::drop_index(
+                &cells,
+                from,
+                (r.unit() * 6.0 - 3.0) * room.width,
+                (r.unit() * 6.0 - 3.0) * room.width,
+            );
             if let Some(to) = to {
                 assert!(to < order.len());
                 assert_eq!(live::moved(&order, from, to).len(), order.len());
@@ -736,6 +804,12 @@ fn server_stats_never_panic() {
     });
     let mut history = health::History::default();
     let mut monitor = health::Monitor::default();
+    let mut watch = watch::Watch::default();
+    watch.set_checks(watch::Checks {
+        server: true,
+        frames: true,
+        ..watch::Checks::default()
+    });
     for i in 0..ROUNDS {
         let stats = if r.chance(4) {
             r.value(4)
@@ -760,7 +834,12 @@ fn server_stats_never_panic() {
         let offline = health::offline_cameras(&stats, &cameras);
         #[allow(clippy::cast_precision_loss)]
         let now = i as f64;
-        let _ = monitor.cameras(now, &offline, r.chance(2));
+        monitor.cameras(now, &offline);
+        watch.look(now);
+        watch.stats(now * 15.0, &stats, &cameras);
+        let problems = watch.problems(now * 15.0, &cameras);
+        let _ = watch::summary(&problems);
+        let _ = watch.notices(now * 15.0, r.chance(2), &cameras);
         let _ = monitor.storage(health::recordings_space(&stats).map(|s| s.0), 1.0);
         // Charts of anything are drawable: never NaN or infinite.
         let series = health::series(&r.value(2));
@@ -835,5 +914,74 @@ fn movement_never_panics() {
         let set = movement::with_colour(&colours, &label, &r.text());
         let _ = movement::colour(&set, &label);
         assert!(movement::valid_colour(&movement::colour(&set, &r.text())).is_some());
+    }
+}
+
+/// Live video with bytes changed, cut out, repeated and split anywhere:
+/// pre-roll's ring stays within its limits, and what it cuts still parses.
+#[test]
+fn damaged_live_video_never_panics() {
+    use fmp4::{sample, Part, Reader};
+    use std::io::Read;
+    use std::time::Duration;
+    let mut r = Rng(0x4d50_3420_4d50_3420);
+    for _ in 0..ROUNDS / 3 {
+        let mut stream = sample::init(0);
+        for n in 0..30_u64 {
+            stream.extend(match r.below(12) {
+                0 => sample::frame(2, r.next(), 1024, sample::KEY, b"sound"),
+                1 => sample::full(u32::try_from(n * 9000).unwrap(), sample::KEY),
+                2 => sample::init(1),
+                3 => sample::frame(1, r.next(), 9000, sample::KEY, b"leap"),
+                _ => sample::video(n, r.below(300)),
+            });
+        }
+        for _ in 0..r.below(5) {
+            let at = r.below(stream.len());
+            match r.below(3) {
+                0 => stream[at] = u8::try_from(r.below(256)).unwrap(),
+                1 => {
+                    let to = (at + r.below(100)).min(stream.len());
+                    stream.drain(at..to);
+                }
+                _ => stream[at] ^= 0x80,
+            }
+        }
+        let cap = 500 + r.below(6000) as u64;
+        let mut ring = preroll::Ring::new(Duration::from_millis(900), cap).unwrap();
+        let mut reader = Reader::default();
+        let mut now = Duration::ZERO;
+        let mut rest = &stream[..];
+        while !rest.is_empty() {
+            let (piece, more) = rest.split_at(1 + r.below(rest.len().min(700)));
+            rest = more;
+            now += Duration::from_millis(r.below(200) as u64);
+            if reader.feed(piece, |p| ring.push(p, now).unwrap()).is_err() {
+                break;
+            }
+            assert!(ring.len() <= cap);
+            if r.chance(10) {
+                let after = Duration::from_millis(r.below(500) as u64);
+                let Some(clip) = ring.cut(now, after, 0.0).unwrap() else {
+                    continue;
+                };
+                let mut bytes = Vec::new();
+                clip.reader(0).read_to_end(&mut bytes).unwrap();
+                let mut damaged = false;
+                Reader::default()
+                    .feed(&bytes, |p| damaged |= p == Part::Damaged)
+                    .unwrap();
+                assert!(!damaged);
+            }
+        }
+    }
+    // Nothing like video at all.
+    for _ in 0..ROUNDS {
+        let mut reader = Reader::default();
+        let junk: Vec<u8> = (0..r.below(200))
+            .map(|_| r.next().to_le_bytes()[0])
+            .collect();
+        let _ = reader.feed(&junk, |_| {});
+        let _ = reader.feed(r.text().as_bytes(), |_| {});
     }
 }

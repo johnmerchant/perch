@@ -15,6 +15,7 @@ Kirigami.Page {
     padding: 0
 
     readonly property CameraView view: video
+    property bool talkDemo: false
     readonly property var reviews: reviewList.ok ? reviewList.result : []
 
     FrigateRequest {
@@ -34,6 +35,12 @@ Kirigami.Page {
             icon.name: "view-history"
             text: qsTr("History")
             onTriggered: App.window.openHistory(page.camera, 0)
+        },
+        Kirigami.Action {
+            icon.name: "media-seek-backward"
+            text: qsTr("Last %1 Seconds").arg(App.settings.preRollSeconds)
+            visible: App.preRoll.keeps(page.camera, App.preRoll.revision)
+            onTriggered: App.window.pageStack.push(Qt.resolvedUrl("PreRollPage.qml"), { camera: page.camera })
         },
         Kirigami.Action {
             icon.name: "search"
@@ -61,7 +68,7 @@ Kirigami.Page {
         Kirigami.Action {
             icon.name: "view-fullscreen"
             text: qsTr("Full Screen")
-            onTriggered: App.window.fullscreen(App.client.cameraLiveUrls(page.camera, App.settings.liveStream, true), true, 0, 0)
+            onTriggered: App.window.fullscreen(App.client.cameraLiveUrls(page.camera, App.settings.liveStream, true), true, 0, 0, "", page.camera)
         },
         Kirigami.Action {
             icon.name: "configure"
@@ -89,7 +96,16 @@ Kirigami.Page {
             Layout.fillHeight: true
             camera: page.camera
             shortcutsEnabled: page.isCurrentPage
-            onFullscreenRequested: App.window.fullscreen(App.client.cameraLiveUrls(page.camera, App.settings.liveStream, true), true, 0, 0)
+            onFullscreenRequested: App.window.fullscreen(App.client.cameraLiveUrls(page.camera, App.settings.liveStream, true), true, 0, 0, "", page.camera)
+            hushed: talkLoader.active && talkLoader.talk !== null && talkLoader.talk.hush
+
+            Loader {
+                id: talkLoader
+                readonly property TalkButton talk: item as TalkButton
+                anchors { bottom: parent.bottom; horizontalCenter: parent.horizontalCenter; bottomMargin: Kirigami.Units.gridUnit * 3 }
+                active: App.settings.twoWayTalk
+                sourceComponent: TalkButton { camera: page.camera; current: page.isCurrentPage; demo: page.talkDemo }
+            }
         }
 
         Kirigami.Separator { Layout.fillHeight: true; visible: side.visible }
@@ -175,7 +191,7 @@ Kirigami.Page {
                     visible: App.client.hasPtz(page.camera)
                     FormCard.AbstractFormDelegate {
                         background: null
-                        contentItem: PtzPad { camera: page.camera }
+                        contentItem: PtzPad { camera: page.camera; current: page.isCurrentPage }
                     }
                 }
 

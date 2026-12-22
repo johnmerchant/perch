@@ -345,6 +345,8 @@ Kirigami.Page {
                             required property string eventId
                             required property string camera
                             required property real start
+                            required property bool hasClip
+                            required property bool hasSnapshot
                             required about
                             width: strip.cell
                             height: strip.cell
@@ -357,6 +359,14 @@ Kirigami.Page {
                             TapHandler {
                                 acceptedButtons: Qt.RightButton
                                 onTapped: page.openMenu(recent.eventId, recent.camera, recent.start, false, events.count)
+                            }
+                            ClipDrag {
+                                enabled: recent.hasClip || recent.hasSnapshot
+                                picture: recent.picture
+                                onPulled: App.window.dragOut.source.trackedObject({
+                                    id: recent.eventId, label: row.label, start_time: recent.start,
+                                    has_clip: recent.hasClip, has_snapshot: recent.hasSnapshot
+                                }, App.client.cameraName(recent.camera), false)
                             }
                         }
                     }
@@ -406,6 +416,11 @@ Kirigami.Page {
                     TapHandler {
                         acceptedButtons: Qt.RightButton
                         onTapped: page.openMenu(tile.event.id, tile.event.camera, tile.event.start_time, tile.starred, tile.index)
+                    }
+                    ClipDrag {
+                        enabled: tile.event.has_clip || tile.event.has_snapshot
+                        picture: tile.picture
+                        onPulled: App.window.dragOut.source.trackedObject(tile.event, App.client.cameraName(tile.event.camera), false)
                     }
                 }
 

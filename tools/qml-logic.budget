@@ -1,5 +1,5 @@
 # JavaScript left in QML, per file: tools/qml-logic.sh. Only lower these.
-qml/App.qml function 7
+qml/App.qml function 8
 qml/App.qml arrow 1
 qml/AskPage.qml function 3
 qml/AskPage.qml arrow 4
@@ -18,7 +18,7 @@ qml/HistoryPage.qml function 9
 qml/HistoryPage.qml arrow 3
 qml/HistoryPage.qml var 1
 qml/LiveImage.qml function 1
-qml/Main.qml function 31
+qml/Main.qml function 30
 qml/Main.qml arrow 6
 qml/Main.qml loop 2
 qml/Main.qml json 1

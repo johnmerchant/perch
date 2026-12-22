@@ -1,0 +1,16 @@
+{
+    "KPackageStructure": "Plasma/Wallpaper",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "John Merchant"
+            }
+        ],
+        "Description": "Frigate cameras, full screen",
+        "Icon": "dev.johnmerchant.Perch",
+        "Id": "dev.johnmerchant.perch.wallpaper",
+        "License": "GPL-3.0-or-later",
+        "Name": "Perch Cameras"
+    },
+    "X-KDE-ParentApp": "org.kde.plasmashell"
+}

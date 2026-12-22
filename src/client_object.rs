@@ -166,6 +166,11 @@ pub mod qobject {
         fn camera_live_urls(&self, camera: &QString, quality: &QString, large: bool)
             -> QStringList;
 
+        /// A camera's go2rtc streams, the main one first, one a line.
+        #[qinvokable]
+        #[cxx_name = "liveStreamNames"]
+        fn live_stream_names(&self, camera: &QString) -> QString;
+
         /// The shape of a camera's picture (width over height), or 0.
         #[qinvokable]
         #[cxx_name = "cameraAspect"]
@@ -182,6 +187,18 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "liveUnplayable"]
         fn live_unplayable(&self, url: &QUrl) -> bool;
+
+        /// The last picture of `camera` kept on this computer, to show while
+        /// its video connects, or empty. Asking has a newer one fetched, at
+        /// most once a minute.
+        #[qinvokable]
+        #[cxx_name = "lastPicture"]
+        fn last_picture(&self, camera: &QString) -> QUrl;
+
+        /// When it was taken (Unix seconds), or 0.
+        #[qinvokable]
+        #[cxx_name = "lastPictureTime"]
+        fn last_picture_time(&self, camera: &QString) -> f64;
 
         /// Why the live stream at `url` last failed to open; empty if it
         /// has not.
@@ -330,6 +347,34 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "withCameraMuted"]
         fn with_camera_muted(&self, muted: &QString, camera: &QString, on: bool) -> QString;
+
+        /// Whether this copy can put pictures on the lock screen (see
+        /// `lock`).
+        #[qinvokable]
+        #[cxx_name = "lockScreenAvailable"]
+        fn lock_screen_available(&self) -> bool;
+
+        /// Those of `cameras` that `chosen` (the setting) allows on the lock
+        /// screen, for the server in use.
+        #[qinvokable]
+        #[cxx_name = "lockScreenCameras"]
+        fn lock_screen_cameras(&self, chosen: &QString, cameras: &QStringList) -> QStringList;
+
+        /// Whether `chosen` allows `camera`, of the server in use.
+        #[qinvokable]
+        #[cxx_name = "onLockScreen"]
+        fn on_lock_screen(&self, chosen: &QString, camera: &QString) -> bool;
+
+        /// `chosen` with `camera`, of the server in use, allowed or not.
+        #[qinvokable]
+        #[cxx_name = "withOnLockScreen"]
+        fn with_on_lock_screen(&self, chosen: &QString, camera: &QString, on: bool) -> QString;
+
+        /// Let the lock screen show these cameras and no others; none turns
+        /// it off.
+        #[qinvokable]
+        #[cxx_name = "allowOnLockScreen"]
+        fn allow_on_lock_screen(&self, cameras: &QStringList);
 
         /// The colour a label's paths are drawn in: the one chosen in
         /// `colours` (the setting, `label=#rrggbb` pairs), else its own.
@@ -561,10 +606,11 @@ pub mod qobject {
         #[cxx_name = "activationRequested"]
         fn activation_requested(self: Pin<&mut Self>, token: QString);
 
-        /// The tray applet asked for its status: it is in the panel.
+        /// The tray applet asked for its status: it is in the panel, and
+        /// `expanded` when its popup is open.
         #[qsignal]
         #[cxx_name = "trayPolled"]
-        fn tray_polled(self: Pin<&mut Self>);
+        fn tray_polled(self: Pin<&mut Self>, expanded: bool);
 
         /// An action from the tray applet: one of instance::COMMANDS.
         #[qsignal]
@@ -577,7 +623,9 @@ pub mod qobject {
 }
 
 use crate::variant::{from_variant, string_list, to_variant};
-use crate::{events, frigate, instance, model, movement, proxy, servers, session, tray};
+use crate::{
+    events, frigate, instance, lock, model, movement, preroll, proxy, servers, session, tray,
+};
 use core::pin::Pin;
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{QColor, QString, QStringList, QUrl, QVariant};
@@ -645,7 +693,8 @@ pub struct FrigateClientRust {
     /// finishes later cannot undo a newer one.
     attempt: u64,
     next_id: i32,
-    outbox: Option<events::Outbox>,
+    /// A command waiting for the connection.
+    held_command: Option<(String, String)>,
 }
 
 /// Send a request on the current session and wait: the status (0 when
@@ -757,6 +806,7 @@ static NETWORK_WATCHER: std::sync::Mutex<Option<cxx_qt::CxxQtThread<qobject::Fri
 /// The network changed (Qt's `QNetworkInformation`): check which of the
 /// server's addresses answers now.
 fn network_changed() {
+    crate::health_object::network_changed();
     if let Some(qt_thread) = crate::sync::lock(&NETWORK_WATCHER).as_ref() {
         let _ = qt_thread.queue(qobject::FrigateClient::recheck_soon);
     }
@@ -797,23 +847,61 @@ pub fn cache_dir() -> PathBuf {
         .join("perch")
 }
 
-/// Drop cached files (notification images) older than a day.
+/// Drop cached files older than a day: notification images, and what was
+/// shared or dragged out.
 fn prune_cache() {
-    let Ok(entries) = std::fs::read_dir(cache_dir()) else {
-        return;
-    };
+    prune_dir(&cache_dir());
+    prune_shared();
+}
+
+/// Remove the files in `dir` older than a day.
+fn prune_dir(dir: &std::path::Path) {
     let day = std::time::Duration::from_hours(24);
-    for e in entries.flatten() {
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let old = e
             .metadata()
             .and_then(|m| m.modified())
-            .ok()
-            .and_then(|t| t.elapsed().ok())
-            .is_some_and(|age| age > day);
+            .is_ok_and(|t| t.elapsed().is_ok_and(|age| age > day));
         if old {
             let _ = std::fs::remove_file(e.path());
         }
     }
+}
+
+/// Files handed to other apps, under readable names: shared ones, and in
+/// a folder each, dragged ones.
+pub fn share_dir() -> PathBuf {
+    cache_dir().join("share")
+}
+
+/// Clear out what was handed to other apps over a day ago.
+pub fn prune_shared() {
+    let dir = share_dir();
+    prune_dir(&dir);
+    for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+        if e.file_type().is_ok_and(|t| t.is_dir()) {
+            prune_dir(&e.path());
+            // Only once it is empty.
+            let _ = std::fs::remove_dir(e.path());
+        }
+    }
+}
+
+/// `name` as a file may be called: letters, digits, spaces, `.`, `-` and
+/// `_`, not hidden, and never empty.
+pub fn safe_file_name(name: &str) -> String {
+    let name: String = name
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || matches!(c, '.' | '-' | '_' | ' ') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let name = name.trim_start_matches('.');
+    if name.is_empty() { "perch" } else { name }.to_owned()
 }
 
 impl cxx_qt::Initialize for qobject::FrigateClient {
@@ -841,22 +929,37 @@ impl cxx_qt::Initialize for qobject::FrigateClient {
                 .is_ok()
                 .then(|| instance::ACTIVATED.to_owned()),
             instance::Request::Status { expanded } => {
-                let _ = qt_thread.queue(qobject::FrigateClient::tray_polled);
+                let _ = qt_thread.queue(move |this| this.tray_polled(expanded));
                 Some(tray::status(expanded))
             }
             // Not a poll by the tray applet: the plain tray icon stays.
             instance::Request::Cameras => Some(tray::cameras()),
             instance::Request::Command(name, arg) => {
-                let _ = qt_thread.queue(move |this| {
-                    this.tray_command(QString::from(name.as_str()), QString::from(arg.as_str()));
-                });
+                let _ = qt_thread.queue(move |this| this.run_command(name, arg));
                 Some(String::new())
             }
         });
+        if let Some((name, arg)) = instance::started_for() {
+            // Once the interface is there to do it.
+            let _ = self
+                .qt_thread()
+                .queue(move |this| this.run_command(name, arg));
+        }
     }
 }
 
 impl qobject::FrigateClient {
+    /// Do a command from the tray, a launcher or the command line; one that
+    /// needs Frigate shows the window now and waits for the connection.
+    fn run_command(mut self: Pin<&mut Self>, name: String, arg: String) {
+        if instance::needs_frigate(&name) && !*self.connected() {
+            self.as_mut().rust_mut().held_command = Some((name, arg));
+            self.tray_command(QString::from("open"), QString::default());
+        } else {
+            self.tray_command(QString::from(name.as_str()), QString::from(arg.as_str()));
+        }
+    }
+
     fn start_connect(mut self: Pin<&mut Self>, password: Option<String>, remember: bool) {
         self.as_mut().migrate_setting();
         let Some(server) = self.rust().list.active().cloned() else {
@@ -908,6 +1011,10 @@ impl qobject::FrigateClient {
                             this.as_mut().set_error(QString::from(e.as_str()));
                         }
                         this.as_mut().set_connected(true);
+                        let held = this.as_mut().rust_mut().held_command.take();
+                        if let Some((name, arg)) = held {
+                            this.as_mut().run_command(name, arg);
+                        }
                         this.as_mut().refresh_summary();
                         this.as_mut().refresh_tray();
                     }
@@ -992,7 +1099,8 @@ impl qobject::FrigateClient {
     fn disconnect(mut self: Pin<&mut Self>) {
         session::set_current(None);
         self.as_mut().rust_mut().attempt += 1;
-        self.as_mut().rust_mut().outbox = None;
+        self.as_mut().rust_mut().held_command = None;
+        events::close();
         self.as_mut().set_busy(false);
         self.as_mut().set_online(false);
         self.as_mut().set_connected(false);
@@ -1201,13 +1309,15 @@ impl qobject::FrigateClient {
         });
     }
 
-    fn start_events(mut self: Pin<&mut Self>, session: Arc<Session>) {
+    fn start_events(self: Pin<&mut Self>, session: Arc<Session>) {
         let qt_thread = self.qt_thread();
-        let outbox = events::spawn(session, move |event| {
+        events::spawn(session, move |event| {
             let _ = qt_thread.queue(move |mut this| match event {
                 events::Event::Connected(up) => {
                     this.as_mut().set_online(up);
-                    if !up {
+                    if up {
+                        crate::feed::publish(&crate::feed::News::Connected);
+                    } else {
                         this.as_mut().recheck_soon();
                     }
                 }
@@ -1216,7 +1326,6 @@ impl qobject::FrigateClient {
                 }
             });
         });
-        self.as_mut().rust_mut().outbox = Some(outbox);
     }
 
     pub fn connect_to_server(self: Pin<&mut Self>) {
@@ -1238,7 +1347,8 @@ impl qobject::FrigateClient {
         }
         session::set_current(None);
         self.as_mut().rust_mut().attempt += 1;
-        self.as_mut().rust_mut().outbox = None;
+        self.as_mut().rust_mut().held_command = None;
+        events::close();
         self.as_mut().set_online(false);
         self.as_mut().set_connected(false);
         self.as_mut().set_needs_login(true);
@@ -1326,32 +1436,11 @@ impl qobject::FrigateClient {
     }
 
     pub fn share_path(&self, name: &QString) -> QString {
-        let dir = cache_dir().join("share");
+        let dir = share_dir();
         let _ = std::fs::create_dir_all(&dir);
-        let day = std::time::Duration::from_hours(24);
-        for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
-            let old = entry
-                .metadata()
-                .and_then(|m| m.modified())
-                .is_ok_and(|t| t.elapsed().is_ok_and(|e| e > day));
-            if old {
-                let _ = std::fs::remove_file(entry.path());
-            }
-        }
-        let name: String = name
-            .to_string()
-            .chars()
-            .map(|c| {
-                if c.is_alphanumeric() || matches!(c, '.' | '-' | '_' | ' ') {
-                    c
-                } else {
-                    '_'
-                }
-            })
-            .collect();
-        let name = name.trim_start_matches('.');
-        let name = if name.is_empty() { "perch" } else { name };
-        QString::from(format!("file://{}", dir.join(name).display()).as_str())
+        prune_shared();
+        let file = dir.join(safe_file_name(&name.to_string()));
+        QString::from(format!("file://{}", file.display()).as_str())
     }
 
     pub fn cancel_request(&self, id: i32) {
@@ -1396,9 +1485,7 @@ impl qobject::FrigateClient {
     }
 
     pub fn publish(self: Pin<&mut Self>, topic: &QString, payload: &QString) {
-        if let Some(outbox) = &self.rust().outbox {
-            let _ = outbox.send((topic.to_string(), payload.to_string()));
-        }
+        events::publish(&topic.to_string(), &payload.to_string());
     }
 
     pub fn api_url(&self, path: &QString) -> QUrl {
@@ -1437,6 +1524,7 @@ impl qobject::FrigateClient {
 
     pub fn started_in_background(&self) -> bool {
         std::env::args().any(|a| a == "--background")
+            || instance::started_for().is_some_and(|(name, _)| instance::in_background(&name))
     }
 
     pub fn autostart(&self) -> bool {
@@ -1524,6 +1612,10 @@ impl qobject::FrigateClient {
     }
 
     fn handle_event(mut self: Pin<&mut Self>, topic: &str, payload: &str) {
+        if topic == "events" {
+            crate::live_popup_object::heard(payload);
+            return;
+        }
         let event = frigate::event(&self.rust().config, topic, payload);
         if self.as_mut().rust_mut().state.apply(&event) {
             self.as_mut().publish_state();
@@ -1540,9 +1632,11 @@ impl qobject::FrigateClient {
                 if update["type"] != "update" {
                     self.as_mut().refresh_tray_soon();
                 }
+                preroll::review(&update);
                 if update["type"] != "genai" {
                     self.as_mut().maybe_notify(&update);
                 }
+                crate::feed::publish(&crate::feed::News::Review(&update));
                 self.as_mut().review_update(to_variant(&update));
             }
             frigate::Event::Stats(stats) => self.as_mut().set_stats(to_variant(&stats)),
@@ -1755,12 +1849,30 @@ impl qobject::FrigateClient {
         urls
     }
 
+    pub fn live_stream_names(&self, camera: &QString) -> QString {
+        let streams = self
+            .rust()
+            .config
+            .live_streams_for(&camera.to_string(), "main", true);
+        QString::from(streams.join("\n").as_str())
+    }
+
     pub fn set_video_codecs(&self, h264: bool, h265: bool) {
         proxy::set_video_codecs(h264, h265);
     }
 
     pub fn live_unplayable(&self, url: &QUrl) -> bool {
         proxy::unplayable(&url.to_string())
+    }
+
+    pub fn last_picture(&self, camera: &QString) -> QUrl {
+        tray::last_picture(&camera.to_string())
+            .map_or_else(QUrl::default, |(url, _)| QUrl::from(url.as_str()))
+    }
+
+    pub fn last_picture_time(&self, camera: &QString) -> f64 {
+        #[allow(clippy::cast_precision_loss)]
+        tray::last_picture(&camera.to_string()).map_or(0.0, |(_, time)| time as f64)
     }
 
     pub fn live_problem(&self, url: &QUrl) -> QString {
@@ -1999,6 +2111,33 @@ impl qobject::FrigateClient {
 
     pub fn with_camera_muted(&self, muted: &QString, camera: &QString, on: bool) -> QString {
         QString::from(frigate::with_muted(&muted.to_string(), &camera.to_string(), on).as_str())
+    }
+
+    pub fn lock_screen_available(&self) -> bool {
+        lock::available()
+    }
+
+    pub fn lock_screen_cameras(&self, chosen: &QString, cameras: &QStringList) -> QStringList {
+        let cameras: Vec<String> = cameras.iter().map(ToString::to_string).collect();
+        string_list(lock::chosen(
+            &chosen.to_string(),
+            &self.rust().active_server.to_string(),
+            &cameras,
+        ))
+    }
+
+    pub fn on_lock_screen(&self, chosen: &QString, camera: &QString) -> bool {
+        let server = self.rust().active_server.to_string();
+        !lock::chosen(&chosen.to_string(), &server, &[camera.to_string()]).is_empty()
+    }
+
+    pub fn with_on_lock_screen(&self, chosen: &QString, camera: &QString, on: bool) -> QString {
+        let entry = format!("{}/{camera}", self.rust().active_server);
+        QString::from(frigate::with_muted(&chosen.to_string(), &entry, on).as_str())
+    }
+
+    pub fn allow_on_lock_screen(&self, cameras: &QStringList) {
+        lock::allow(cameras.iter().map(ToString::to_string).collect());
     }
 
     pub fn label_colour(&self, colours: &QString, label: &QString) -> QColor {

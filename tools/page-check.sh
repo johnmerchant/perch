@@ -22,8 +22,8 @@ pages=("$@")
     timeline timeline:small playback event movement explore exports system system:cameras
     system:storage system:logs ask askabout share summary settings datepicker export notify
     collapsed:live
-    servers addserver zoom popout group:outside columns:2 exports:deliveries01 motionsearch:run
-    event:car similar people people:first people:unknown)
+    servers addserver zoom popout livepopup detection group:outside columns:2 exports:deliveries01 motionsearch:run
+    event:car similar people people:first people:unknown alertrule talk preroll settings)
 shots=${SHOTS:-target/page-check}
 port=${PORT:-5055}
 delay=${DELAY_MS:-8000}
@@ -53,8 +53,12 @@ cat > "$XDG_CONFIG_HOME/perch/perch.conf" <<CONF
 serverUrl=http://127.0.0.1:$port
 gridVideo=true
 showTray=false
+mediaControls=false
+taskBadge=false
 CONF
 export PERCH_INSTANCE=${PERCH_INSTANCE:--page-check} QT_FORCE_STDERR_LOGGING=1
+# "talk" sends a tone: no microphone is opened.
+export PERCH_TALK_TONE=1
 export QT_LOGGING_RULES='qml.debug=true;js.debug=true;default.debug=false'
 
 failed=0

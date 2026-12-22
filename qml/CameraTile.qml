@@ -12,7 +12,7 @@ import dev.johnmerchant.perch
 Controls.ItemDelegate {
     id: tile
     required property string camera
-    property bool video: App.settings.gridVideo
+    property bool video: App.gridVideo
 
     readonly property var state_: App.client.cameraState[camera] || ({})
     readonly property bool enabled_: !state_.config || state_.config.enabled !== false
@@ -36,12 +36,12 @@ Controls.ItemDelegate {
         onTriggered: tile.exposed = App.live.windowExposed(tile.Window.window)
     }
     /// Out of sight for a while: the live player is unloaded, its decoders
-    /// with it. Pausing (at once, when out of sight) already stops the
-    /// download; this gives back the memory.
+    /// with it. The view already closes its stream (see VideoView); this
+    /// gives back the memory.
     property bool dormant: false
     onSeenChanged: if (seen) dormant = false
     Timer {
-        interval: 60000
+        interval: 10000
         running: !tile.seen && !tile.dormant
         onTriggered: tile.dormant = true
     }
@@ -84,6 +84,8 @@ Controls.ItemDelegate {
                 sources: App.client.cameraLiveUrls(tile.camera, App.settings.liveStream, false)
                 aspect: App.client.cameraAspect(tile.camera)
                 live: true
+                liveCamera: tile.camera
+                color: "black"
                 controlsVisible: false
                 muted: true
                 onFullscreenRequested: tile.openRequested()
@@ -176,13 +178,13 @@ Controls.ItemDelegate {
                             anchors.verticalCenter: parent.verticalCenter
                         }
                         Controls.Label {
-                            text: qsTr("Every %1 s").arg(App.settings.snapshotInterval)
+                            text: qsTr("Every %1 s").arg(App.snapshotInterval)
                             color: "white"
                             font.pointSize: Kirigami.Theme.smallFont.pointSize
                             anchors.verticalCenter: parent.verticalCenter
                         }
                     }
-                    Controls.ToolTip.text: qsTr("A snapshot, refreshed every %1 seconds. Turn on Live Video to watch it live.").arg(App.settings.snapshotInterval)
+                    Controls.ToolTip.text: qsTr("A snapshot, refreshed every %1 seconds. Turn on Live Video to watch it live.").arg(App.snapshotInterval)
                     Controls.ToolTip.visible: snapshotHover.hovered
                     HoverHandler { id: snapshotHover }
                 }

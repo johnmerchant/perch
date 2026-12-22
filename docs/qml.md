@@ -103,8 +103,17 @@ functions (33 untyped), 32 arrow functions, 52 `property var`s, 5 loops and
   of each (order, wide tiles, columns) and where each tile goes, a tile
   being dragged, and each camera's latest activity, status and picture
   adjustments.
+- `LivePopup`: which camera the live pop-up shows and why, and whether an
+  alert is shown there or notified about; its window says when the video
+  plays.
 - `ZoomPan`: a camera view's digital zoom and pan, from the wheel, a pinch,
   a drag or the keyboard.
+- `TaskBadge`: the number on the task manager's icon; `RecordingPlayer`: an
+  open recording as a media player other programs can control.
+- `GamepadPtz`: moves a camera with a gamepad while `active`, and says which
+  one is in use. Its commands do not pass through QML.
+- `CameraTalk`: speaks through a camera while `held`, and says whether it
+  can (`available`), is `onAir`, or what went wrong.
 - `GridPlayback`: History's grid of cameras; each tile reports to it, and
   it gives the grid's clock, whether it plays, and when the stretch is done.
 - `TimelineView`: History's timeline: the window shown (zoom, pan, paging
@@ -112,6 +121,10 @@ functions (33 untyped), 32 arrow functions, 52 `property var`s, 5 loops and
   cards, the filter counts, the motion to fetch, quiet stretches to skip,
   and the scrub preview's frames. Its lists come as arrays of flat
   objects, so delegates take typed roles (`required property real start`).
+- `DragFile` (`App.window.dragOut.source`): what is being dragged out: fetches
+  it, and gives the drag's data.
+- `KRunnerResults`: Perch's results in KRunner: given the cameras and
+  labels, it says what was chosen.
 - `ExportLibrary`: the Exports page's exports and cases, as rows with typed
   roles, and every change to them; `RecordingCoverage`: how much of a
   period a camera recorded.
@@ -123,12 +136,17 @@ functions (33 untyped), 32 arrow functions, 52 `property var`s, 5 loops and
   when each was last seen, the faces not yet named, and the changes.
 - `FrigateHealth` (`App.window.health`): the server's health, read while
   Perch runs: the System page's figures, rows and charts (as `data:` SVG
-  images for an `Image`, so no drawing code in QML), and health
-  notifications.
+  images for an `Image`, so no drawing code in QML), and the health
+  watch: what is wrong with the server or its cameras now (`problems`), and
+  what to tell the user (`notice`). `src/watch.rs` holds its rules,
+  `src/view.rs` what a camera's picture shows, `src/pictures.rs` where the
+  pictures come from.
 - `MovementModel`: a list model of where tracked objects went (paths as
   SVG path data for `QtQuick.Shapes`, labels with counts, hourly bars, a
   tracked object's lifecycle), so delegates take typed roles as
   `required property`s.
+- `PreRoll` (`App.preRoll`): pre-roll's settings turned into what is kept,
+  the clips of what led up to alerts, and what it uses.
 
 A second pass typed every function that was left (32 of them) and moved
 the History grid's three loops over its tiles into `GridPlayback`.

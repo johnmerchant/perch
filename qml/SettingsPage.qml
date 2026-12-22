@@ -64,20 +64,6 @@ FormCard.FormCardPage {
         }
         FormCard.FormDelegateSeparator {}
         FormCard.FormSwitchDelegate {
-            text: qsTr("Connection")
-            description: qsTr("When the connection to Frigate is lost for a while")
-            checked: App.settings.notifyConnection
-            onToggled: App.settings.notifyConnection = checked
-        }
-        FormCard.FormDelegateSeparator {}
-        FormCard.FormSwitchDelegate {
-            text: qsTr("Camera offline")
-            description: qsTr("When a camera sends Frigate no frames for a minute, and when it is back")
-            checked: App.settings.notifyCameraOffline
-            onToggled: App.settings.notifyCameraOffline = checked
-        }
-        FormCard.FormDelegateSeparator {}
-        FormCard.FormSwitchDelegate {
             text: qsTr("Low storage")
             description: qsTr("When the space left for recordings falls below a limit")
             checked: App.settings.notifyLowStorage
@@ -112,6 +98,11 @@ FormCard.FormCardPage {
         }
     }
 
+    LivePopupSettings {}
+    AlertActionsSettings {}
+    LocalCopiesSettings {}
+    HealthWatchSettings {}
+
     FormCard.FormHeader { title: qsTr("Live View") }
     FormCard.FormCard {
         FormCard.FormComboBoxDelegate {
@@ -144,6 +135,11 @@ FormCard.FormCardPage {
         }
     }
 
+    PowerSettings {}
+    PreRollSettings {}
+    GamepadSettings {}
+    TalkSettings {}
+
     FormCard.FormHeader { title: qsTr("Object Colours") }
     FormCard.FormCard {
         FormCard.FormTextDelegate {
@@ -170,6 +166,13 @@ FormCard.FormCardPage {
                         radius: Kirigami.Units.cornerRadius
                         color: App.client.labelColour(App.settings.labelColours, labelColour.modelData)
                         border.color: Qt.alpha(Kirigami.Theme.textColor, 0.3)
+                    }
+                    Kirigami.Icon {
+                        source: App.client.labelIcon(labelColour.modelData)
+                        isMask: true
+                        color: Kirigami.Theme.textColor
+                        implicitWidth: Kirigami.Units.iconSizes.smallMedium
+                        implicitHeight: implicitWidth
                     }
                     Controls.Label {
                         Layout.fillWidth: true
@@ -222,6 +225,12 @@ FormCard.FormCardPage {
             }
         }
     }
+
+    LockScreenSettings {}
+    KRunnerSettings {}
+
+    FormCard.FormHeader { title: qsTr("Task Manager") }
+    TaskManagerSettings {}
 
     MotionPresets { id: presets; json: App.settings.motionPresets }
     FormCard.FormHeader { title: qsTr("Motion Search Regions") }
