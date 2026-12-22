@@ -496,15 +496,15 @@ mod tests {
 
     /// A session bus of the test's own, never the user's.
     struct Daemon {
-        daemon: Child,
+        process: Child,
         address: String,
         _config: tempdir::Dir,
     }
 
     impl Drop for Daemon {
         fn drop(&mut self) {
-            let _ = self.daemon.kill();
-            let _ = self.daemon.wait();
+            let _ = self.process.kill();
+            let _ = self.process.wait();
         }
     }
 
@@ -551,7 +551,7 @@ mod tests {
                 .read_line(&mut address)
                 .unwrap();
             Some(Self {
-                daemon,
+                process: daemon,
                 address: address.trim().to_owned(),
                 _config: dir,
             })

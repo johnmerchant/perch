@@ -25,7 +25,6 @@ use std::time::{Duration, Instant};
 /// The bus name, under the app's own so a Flatpak may have it. The runner
 /// file names it with a `*`.
 const BUS_NAME: &str = "dev.johnmerchant.Perch.KRunner";
-const PATH: &str = "/krunner";
 const INTERFACE: &str = "org.kde.krunner1";
 
 /// A pause in the typing before Frigate is asked.

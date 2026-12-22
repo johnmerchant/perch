@@ -684,7 +684,7 @@ impl qobject::LiveWall {
     /// `window` is null or points to a live `QWindow`.
     pub unsafe fn window_exposed(&self, window: *mut qobject::QWindow) -> bool {
         // SAFETY: QML passes its own window, alive while it asks.
-        unsafe { window.as_ref() }.is_none_or(|w| w.is_exposed())
+        unsafe { window.as_ref() }.is_none_or(crate::native::ffi::QWindow::is_exposed)
     }
 
     pub fn status(&self, camera: &QString, _revision: i32) -> i32 {
