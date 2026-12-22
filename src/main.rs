@@ -4,6 +4,7 @@ mod actions_object;
 mod cases;
 mod chat_object;
 mod client_object;
+mod drag_object;
 mod events;
 mod explore_object;
 mod exports_object;

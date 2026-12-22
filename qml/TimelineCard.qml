@@ -102,6 +102,11 @@ Item {
         onTapped: card.activated()
         onDoubleTapped: App.window.openReview(card.timeline.review(card.review))
     }
+    ClipDrag {
+        enabled: !card.small
+        picture: App.client.image(card.thumb)
+        onPulled: App.window.dragOut.source.reviewItem(card.timeline.review(card.review), App.client.cameraName(card.camera), card.labels)
+    }
     Controls.ToolTip.visible: hover.hovered
     Controls.ToolTip.delay: Kirigami.Units.toolTipDelay
     Controls.ToolTip.text: (card.count > 1 ? qsTr("%1 items: %2").arg(card.count).arg(card.labels || qsTr("Motion")) : (card.labels || qsTr("Motion")))

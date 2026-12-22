@@ -269,7 +269,7 @@ pub fn review_row(config: &Config, item: &Value, motion: &str) -> Value {
 /// `/api/events/explore`'s answer (the latest tracked objects of every label,
 /// each with its label's `event_count`) as `ListModel` rows, one per label in
 /// Frigate's order: {label, name, count, events: [{eventId, camera, start,
-/// about}]}.
+/// about, hasClip, hasSnapshot}]}.
 pub fn label_rows(config: &Config, events: &Value) -> Vec<Value> {
     let mut rows: Vec<(String, i64, Vec<Value>)> = Vec::new();
     for e in items(events) {
@@ -290,6 +290,7 @@ pub fn label_rows(config: &Config, events: &Value) -> Vec<Value> {
         let event = serde_json::json!({
             "eventId": id, "camera": camera, "about": about,
             "start": e["start_time"].as_f64().unwrap_or(0.0),
+            "hasClip": truthy(&e["has_clip"]), "hasSnapshot": truthy(&e["has_snapshot"]),
         });
         match rows.iter_mut().find(|(l, ..)| l == label) {
             Some((_, _, events)) => events.push(event),

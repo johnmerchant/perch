@@ -77,6 +77,14 @@
 - **Share**: send a clip, snapshot or export through KDE's Share menu
   (KDE Connect, email, Bluetooth, Nextcloud, Imgur, the clipboard and the
   rest) when KDE's Purpose framework is installed.
+- **Drag and drop**: pull a tile in Review or Explore, an event card in
+  History or an export out of the window with the mouse, into a file
+  manager, an email or a chat, to give it the clip (or the snapshot, where
+  there is no clip). On a tracked object's page the snapshot gives the
+  snapshot, and the playing clip gives the clip. The file is fetched once you
+  start pulling: keep the button down until it is in, or let go and pull it
+  again. Its name says the camera, object and time. Copies are cleared out
+  after a day.
 - **System**: an overview of the server at a glance (CPU and memory,
   detector inference speed, GPU use and temperature, free space, how many
   cameras are online) with charts of the last hours, which Perch records
