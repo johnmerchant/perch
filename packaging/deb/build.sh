@@ -102,7 +102,7 @@ Architecture: $arch
 Maintainer: John Merchant <john@johnmerchant.dev>
 Installed-Size: $size
 Depends: $shlibs, $runtime_depends
-Recommends: qml6-module-org-kde-purpose
+Recommends: qml6-module-org-kde-purpose, qml6-module-org-kde-layershell
 Section: video
 Priority: optional
 Homepage: https://github.com/johnmerchant/perch

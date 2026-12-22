@@ -32,6 +32,7 @@ pub enum Request {
 /// tracked object ids, section names or minutes.
 pub const COMMANDS: &[&str] = &[
     "open", "section", "camera", "history", "event", "review", "reviewed", "pause", "resume",
+    "popup",
 ];
 
 fn address() -> std::io::Result<SocketAddr> {
@@ -219,6 +220,10 @@ mod tests {
                 "review".into(),
                 "1797398247.344265-ovyajp".into()
             ))
+        );
+        assert_eq!(
+            parse("command popup front_door"),
+            Some(Request::Command("popup".into(), "front_door".into()))
         );
         assert_eq!(
             parse("command open"),

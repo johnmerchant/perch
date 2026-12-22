@@ -143,7 +143,9 @@ Kirigami.ApplicationWindow {
     // "collapsed:<section>" collapses the sidebar. "servers" opens the
     // server menu at the foot of the sidebar, "addserver" the page adding one.
     // "zoom[:steps]" opens the first camera zoomed in, "popout[:camera]" a
-    // camera's own window, and "group:<name>" a camera group in Live (which
+    // camera's own window, "livepopup[:camera]" the live pop-up, "detection"
+    // the same as something comes into view (which saves that setting; the
+    // mock sends one when asked for its state), and "group:<name>" a camera group in Live (which
     // saves that setting). "motionsearch" opens motion search on the first
     // camera ("motionsearch:run" searches at once) and "exports:<case id>"
     // (or "exports:unfiled") one case. "similar" finds objects like the
@@ -157,6 +159,8 @@ Kirigami.ApplicationWindow {
         if (kind === "camera") openCamera(arg || App.cameras[0])
         else if (kind === "zoom") { openCamera(App.cameras[0]); (pageStack.currentItem as CameraPage).view.zoomPan.zoomBy(Number(arg) || 6) }
         else if (kind === "popout") { go("live"); App.cameraWindow.createObject(App.client, { camera: arg || App.cameras[0] }) }
+        else if (kind === "livepopup") { go("live"); livePopup.popup.toggle(arg || App.cameras[0]) }
+        else if (kind === "detection") { App.settings.livePopup = true; App.client.publish("onConnect", ""); go("settings") }
         else if (kind === "group") { App.settings.liveGroup = arg; go("live") }
         else if (kind === "columns") { go("live"); App.settings.liveColumns = Number(arg) }
         else if (kind === "movement") go("movement", { camera: arg || App.cameras[0] })
@@ -676,6 +680,18 @@ Kirigami.ApplicationWindow {
             else if (name === "reviewed") App.client.markReviewed([arg])
             else if (name === "pause") root.pauseFor(parseInt(arg) || 0)
             else if (name === "resume") root.pausedUntil = 0
+            else if (name === "popup") { if (App.cameras.indexOf(arg) >= 0) livePopup.popup.toggle(arg) }
+        }
+    }
+
+    // The live pop-up on detection, or from the command line and shortcuts.
+    LivePopupHost {
+        id: livePopup
+        paused: root.paused
+        onNotify: root._shown[popup.offered]?.sendEvent()
+        onTaken: {
+            root._shown[popup.offered]?.destroy()
+            delete root._shown[popup.offered]
         }
     }
 
@@ -709,8 +725,9 @@ Kirigami.ApplicationWindow {
             text: App.client.labelNamesText(zones),
         }) as Notification
         if (image) n.urls = [new URL(image)]
-        n.sendEvent()
         _shown[item.id] = n
+        // Sent at once, unless the live pop-up may show it instead.
+        livePopup.popup.offer(item, n.title)
         rememberNotification(Object.assign(withTimes(App.client.trayItem(item, thumb)), { title: n.title, text: n.text }))
     }
 
@@ -721,13 +738,18 @@ Kirigami.ApplicationWindow {
     function summarizeNotification(item: var): void {
         const meta = item.data && item.data.metadata
         const n = _shown[item.id]
-        if (!meta || !meta.title || !n)
+        if (!meta || !meta.title)
             return
-        n.title = qsTr("%1 · %2").arg(meta.title).arg(App.client.cameraName(item.camera))
-        n.text = meta.shortSummary || meta.scene || n.text
-        if ((meta.potential_threat_level || 0) > 1)
-            n.urgency = Notification.CriticalUrgency
-        trayNotifications = trayNotifications.map(t => t.id === item.id ? Object.assign({}, t, { title: n.title, text: n.text }) : t)
+        const title = qsTr("%1 · %2").arg(meta.title).arg(App.client.cameraName(item.camera))
+        const text = meta.shortSummary || meta.scene || ""
+        if (n) {
+            n.title = title
+            n.text = text || n.text
+            if ((meta.potential_threat_level || 0) > 1)
+                n.urgency = Notification.CriticalUrgency
+        }
+        // The live pop-up may have shown it in the notification's place.
+        trayNotifications = trayNotifications.map(t => t.id === item.id ? Object.assign({}, t, { title: title, text: text || t.text }) : t)
     }
 
     Component {

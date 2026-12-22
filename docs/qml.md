@@ -103,6 +103,9 @@ functions (33 untyped), 32 arrow functions, 52 `property var`s, 5 loops and
   of each (order, wide tiles, columns) and where each tile goes, a tile
   being dragged, and each camera's latest activity, status and picture
   adjustments.
+- `LivePopup`: which camera the live pop-up shows and why, and whether an
+  alert is shown there or notified about; its window says when the video
+  plays.
 - `ZoomPan`: a camera view's digital zoom and pan, from the wheel, a pinch,
   a drag or the keyboard.
 - `GamepadPtz`: moves a camera with a gamepad while `active`, and says which

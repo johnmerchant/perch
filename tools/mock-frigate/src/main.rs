@@ -3,13 +3,14 @@
 //! show test patterns. Nothing here is anyone's real data.
 //!
 //!   cargo run --manifest-path tools/mock-frigate/Cargo.toml -- [--port 5055] [--media DIR]
-//!       [--require-header 'Name: value'] [--viewer] [--auth]
+//!       [--require-header 'Name: value'] [--viewer] [--auth] [--visits]
 //!
 //! `--require-header` refuses (403) any request without that header, as a
 //! proxy in front of Frigate that wants an access token would. `--viewer`
 //! answers as Frigate does an account that is not an admin. `--auth` wants a
 //! login, as Frigate's authenticated port does: everything but `/api/login`,
 //! WebSockets included, answers 401 without the token it hands out.
+//! `--visits` has people come and go, for the live pop-up.
 //!
 //! `POST /mock/<camera>/<fault>` makes a camera `offline`, `skipping` (every
 //! frame), `frozen`, `black`, `covered`, `moved` or `infrared` (which is no
@@ -1265,6 +1266,42 @@ fn upgrade(
     ))
 }
 
+/// A tracked object as Frigate's `events` topic sends it.
+fn tracked(kind: &str, id: &str, camera: &str, label: &str) -> String {
+    json!({
+        "type": kind,
+        "before": {"id": id, "camera": camera, "label": label, "false_positive": kind == "new"},
+        "after": {"id": id, "camera": camera, "label": label, "false_positive": false,
+                  "stationary": false, "active": true, "start_time": now()},
+    })
+    .to_string()
+}
+
+/// The alert Frigate makes of a tracked object, on its `reviews` topic.
+fn alert(id: &str, camera: &str, label: &str) -> String {
+    let item = json!({
+        "id": format!("review-{id}"), "camera": camera, "severity": "alert",
+        "start_time": now(), "end_time": null, "thumb_path": "",
+        "data": {"detections": [id], "objects": [label], "zones": [], "audio": []},
+    });
+    json!({"type": "new", "before": item, "after": item}).to_string()
+}
+
+/// `--visits`: what comes and goes, over and over: seconds to wait first,
+/// then the message. Someone at the front door, someone else in the back
+/// yard meanwhile, and a dog; the front door's are alerts.
+const VISITS: &[(u64, &str, &str, &str, &str)] = &[
+    (5, "new", "a", "front_door", "person"),
+    (1, "alert", "a", "front_door", "person"),
+    (6, "new", "b", "backyard", "person"),
+    (6, "end", "b", "backyard", "person"),
+    (10, "end", "a", "front_door", "person"),
+    (3, "new", "c", "front_door", "dog"),
+    (1, "alert", "c", "front_door", "dog"),
+    (5, "end", "c", "front_door", "dog"),
+    (15, "update", "c", "front_door", "dog"),
+];
+
 /// What the server answers to everything (or to `/ws`) when at fault.
 fn refuses(state: &Mutex<State>, path: &str) -> Option<u16> {
     match state.lock().unwrap().fault("server") {
@@ -1277,8 +1314,9 @@ fn refuses(state: &Mutex<State>, path: &str) -> Option<u16> {
 }
 
 /// Frigate's event socket: every camera's state, then the new state of
-/// whatever Perch switches.
-fn events_socket(request: tiny_http::Request, state: &Mutex<State>) {
+/// whatever Perch switches. Asked for its state again, a person is at the
+/// front door.
+fn events_socket(request: tiny_http::Request, state: &Mutex<State>, visits: bool) {
     let Some(mut ws) = upgrade(request) else {
         return;
     };
@@ -1303,6 +1341,24 @@ fn events_socket(request: tiny_http::Request, state: &Mutex<State>) {
     }
     let _ = send(&mut ws, "front_door/motion", "ON");
     let _ = send(&mut ws, "front_door/all", "1");
+    // Nothing Perch sends is read meanwhile.
+    if visits {
+        for round in 0.. {
+            for (wait, kind, id, camera, label) in VISITS {
+                std::thread::sleep(Duration::from_secs(*wait));
+                let id = format!("{round}-{id}");
+                let (topic, message) = match *kind {
+                    "alert" => ("reviews", alert(&id, camera, label)),
+                    _ => ("events", tracked(kind, &id, camera, label)),
+                };
+                println!("visit: {kind} {label} {camera}");
+                if send(&mut ws, topic, &message).is_err() {
+                    return;
+                }
+            }
+        }
+    }
+    let mut asked = false;
     loop {
         // Perch pings every 15 seconds: a fault closes the socket then.
         if refuses(state, "/ws").is_some() {
@@ -1317,7 +1373,13 @@ fn events_socket(request: tiny_http::Request, state: &Mutex<State>) {
                     if topic.ends_with("/ptz") {
                         eprintln!("{topic} {payload}");
                     }
-                    if let Some(base) = topic.strip_suffix("/set") {
+                    if topic == "onConnect" {
+                        if std::mem::replace(&mut asked, true) {
+                            let id = format!("{}-person", now());
+                            let message = tracked("new", &id, "front_door", "person");
+                            let _ = send(&mut ws, "events", &message);
+                        }
+                    } else if let Some(base) = topic.strip_suffix("/set") {
                         let _ = send(&mut ws, &format!("{base}/state"), payload);
                     }
                 }
@@ -1404,6 +1466,7 @@ fn main() {
     let mut required: Option<(String, String)> = None;
     let mut viewer = false;
     let mut auth = false;
+    let mut visits = false;
     let mut refuse_websockets = false;
     let mut media = PathBuf::from(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -1422,12 +1485,13 @@ fn main() {
             // As Frigate on its authenticated port: everything but the
             // login wants the session token, as a cookie or a Bearer.
             "--auth" => auth = true,
+            "--visits" => visits = true,
             // As a proxy that drops the Upgrade header: every WebSocket
             // (events and live video) is refused with a 400.
             "--refuse-websockets" => refuse_websockets = true,
             _ => {
                 eprintln!(
-                    "usage: mock_frigate [--port N] [--media DIR] [--require-header 'Name: value'] [--viewer] [--auth] [--refuse-websockets]"
+                    "usage: mock_frigate [--port N] [--media DIR] [--require-header 'Name: value'] [--viewer] [--auth] [--visits] [--refuse-websockets]"
                 );
                 std::process::exit(2);
             }
@@ -1475,7 +1539,7 @@ fn main() {
                 return;
             }
             if path == "/ws" {
-                return events_socket(request, &state);
+                return events_socket(request, &state, visits);
             }
             if path == "/live/mse/api/ws" {
                 let src = q.get("src").cloned().unwrap_or_default();

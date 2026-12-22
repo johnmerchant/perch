@@ -98,6 +98,7 @@ FormCard.FormCardPage {
         }
     }
 
+    LivePopupSettings {}
     HealthWatchSettings {}
 
     FormCard.FormHeader { title: qsTr("Live View") }

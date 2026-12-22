@@ -44,6 +44,10 @@ isn't first on `PATH`.
 - `src/live.rs` and `src/live_object.rs`: the Live grid (camera groups,
   the user's arrangement, each camera's latest activity and status) and a
   camera view's zoom, pan and picture adjustments.
+- `src/live_popup.rs` and `src/live_popup_object.rs`: when the live pop-up
+  opens and closes, from Frigate's `events` messages.
+  `qml/LivePopupHost.qml` makes its window, and only then loads
+  LayerShellQt (`qml/LivePopupLayer.qml`).
 - `src/instance.rs`: one instance per user; launching again raises it. The
   same socket answers the tray applet, for this user only.
 - `src/health.rs`, `src/health_object.rs`: the server's health (load,
@@ -99,7 +103,8 @@ nix develop -c bash -c 'cargo build && tools/page-check.sh'
 
 It runs offscreen and beside your own Perch. Under `kwin_wayland --virtual`
 with `QT_QPA_PLATFORM=wayland`, the video plays too, which is how the
-README's screenshots are made.
+README's screenshots are made. `mock-frigate --visits` has people and a dog
+come and go, for the live pop-up.
 
 `tools/gamepad-check.sh` (also in CI) moves the mock's PTZ camera with a
 made-up gamepad and checks that every way of letting go stops it.
@@ -131,7 +136,9 @@ For screenshots and headless checks (for example under
   `explore`, `history`, `exports`, `system[:cameras|storage|logs]`,
   `people[:first|unknown]`, `settings`, `about`), `similar` (objects like
   the latest one), `camera[:name]`, `zoom[:steps]` (the first camera,
-  zoomed in), `popout[:name]` (a camera's own window), `group:<name>` (a
+  zoomed in), `popout[:name]` (a camera's own window), `livepopup[:name]` (the live
+  pop-up), `detection` (the same, as something comes into view, which the
+  mock sends when asked), `group:<name>` (a
   camera group in Live), `columns:<0-4>` (Live, then that many columns),
   `history[:name]`,
   `timeline[:small|medium|large]` (History an hour wide, previewing a
@@ -141,7 +148,7 @@ For screenshots and headless checks (for example under
   `motionsearch:run`, which searches at once), `fullscreen`,
   `livevideo`, `signout`, `servers` (the server menu), `addserver`, or
   `notify` (sends the latest alert as a notification). `livevideo`,
-  `signout`, `group`, `columns` and `timeline` change saved settings, so run
+  `signout`, `detection`, `group`, `columns` and `timeline` change saved settings, so run
   them with a scratch `XDG_CONFIG_HOME`.
 - `PERCH_INSTANCE` names a separate copy, so a test can run beside the
   user's own Perch (one copy runs per user otherwise).
