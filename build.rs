@@ -41,6 +41,11 @@ fn main() {
             "data/icons/hicolor/scalable/apps/dev.johnmerchant.Perch-alert.svg",
             "data/icons/hicolor/scalable/apps/dev.johnmerchant.Perch-symbolic.svg",
             "data/icons/hicolor/scalable/apps/dev.johnmerchant.Perch-alert-symbolic.svg",
+            "data/objects/bicycle.svg",
+            "data/objects/bird.svg",
+            "data/objects/cat.svg",
+            "data/objects/dog.svg",
+            "data/objects/motorcycle.svg",
         ])
         .qt_module("Network")
         .files([

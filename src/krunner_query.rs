@@ -436,7 +436,7 @@ pub fn event_rows(known: &Known, events: &Value, when: &dyn Fn(f64) -> String) -
                 id: format!("event/{}", e["id"].as_str()?),
                 text,
                 subtext: when(e["start_time"].as_f64()?),
-                icon: frigate::label_icon(label),
+                icon: frigate::theme_icon(label),
                 relevance: 0.7 - f64::from(i) * 0.05,
                 whole: false,
             })
