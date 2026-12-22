@@ -108,6 +108,8 @@ functions (33 untyped), 32 arrow functions, 52 `property var`s, 5 loops and
   plays.
 - `ZoomPan`: a camera view's digital zoom and pan, from the wheel, a pinch,
   a drag or the keyboard.
+- `GamepadPtz`: moves a camera with a gamepad while `active`, and says which
+  one is in use. Its commands do not pass through QML.
 - `GridPlayback`: History's grid of cameras; each tile reports to it, and
   it gives the grid's clock, whether it plays, and when the stretch is done.
 - `TimelineView`: History's timeline: the window shown (zoom, pan, paging

@@ -1365,6 +1365,10 @@ fn events_socket(request: tiny_http::Request, state: &Mutex<State>, visits: bool
             Ok(tungstenite::Message::Text(t)) => {
                 let v: Value = serde_json::from_str(&t).unwrap_or(Value::Null);
                 if let (Some(topic), Some(payload)) = (v["topic"].as_str(), v["payload"].as_str()) {
+                    // Told to a PTZ camera: said, for tests to check.
+                    if topic.ends_with("/ptz") {
+                        eprintln!("{topic} {payload}");
+                    }
                     if topic == "onConnect" {
                         if std::mem::replace(&mut asked, true) {
                             let id = format!("{}-person", now());
