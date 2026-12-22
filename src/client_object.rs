@@ -2034,7 +2034,7 @@ impl qobject::FrigateClient {
     }
 
     pub fn lock_screen_cameras(&self, chosen: &QString, cameras: &QStringList) -> QStringList {
-        let cameras: Vec<String> = cameras.iter().map(|c| c.to_string()).collect();
+        let cameras: Vec<String> = cameras.iter().map(ToString::to_string).collect();
         string_list(lock::chosen(
             &chosen.to_string(),
             &self.rust().active_server.to_string(),
@@ -2053,7 +2053,7 @@ impl qobject::FrigateClient {
     }
 
     pub fn allow_on_lock_screen(&self, cameras: &QStringList) {
-        lock::allow(cameras.iter().map(|c| c.to_string()).collect());
+        lock::allow(cameras.iter().map(ToString::to_string).collect());
     }
 
     pub fn label_colour(&self, colours: &QString, label: &QString) -> QColor {

@@ -53,7 +53,7 @@ pub fn available() -> bool {
         && std::env::var_os("SNAP").is_none()
 }
 
-/// Where the wallpaper looks. PERCH_INSTANCE, a test's copy, has its own.
+/// Where the wallpaper looks. `PERCH_INSTANCE`, a test's copy, has its own.
 fn directory() -> Option<PathBuf> {
     let instance = std::env::var("PERCH_INSTANCE").unwrap_or_default();
     std::env::var_os("XDG_RUNTIME_DIR")
@@ -281,20 +281,22 @@ mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
 
+    const NONE: [String; 0] = [];
+
     #[test]
     fn only_the_cameras_chosen_on_this_server() {
         let cameras = ["porch".to_owned(), "yard".to_owned()];
-        assert!(chosen("", "a1", &cameras).is_empty());
-        assert!(chosen("porch", "a1", &cameras).is_empty());
+        assert_eq!(chosen("", "a1", &cameras), NONE);
+        assert_eq!(chosen("porch", "a1", &cameras), NONE);
         assert_eq!(chosen("a1/porch,b2/yard", "a1", &cameras), ["porch"]);
         assert_eq!(chosen("a1/porch,b2/yard", "b2", &cameras), ["yard"]);
-        assert!(chosen("a1/gone", "a1", &cameras).is_empty());
-        assert!(chosen("/porch", "a1", &cameras).is_empty());
+        assert_eq!(chosen("a1/gone", "a1", &cameras), NONE);
+        assert_eq!(chosen("/porch", "a1", &cameras), NONE);
     }
 
     #[test]
     fn nothing_is_allowed_until_the_setting_says_so() {
-        assert!(lock(&ALLOWED).cameras.is_empty());
+        assert_eq!(lock(&ALLOWED).cameras, NONE);
         assert!(!lock(&ALLOWED).watching);
     }
 
