@@ -120,8 +120,13 @@ impl Rule {
             Severity::Detection => "detection",
             Severity::Other => return false,
         };
-        let any = |want: &str, have: &mut dyn Iterator<Item = &String>| {
-            want.is_empty() || have.any(|h| h.strip_suffix("-verified").unwrap_or(h) == want)
+        let any = |want: &str, have: &[&[String]]| {
+            want.is_empty()
+                || have
+                    .iter()
+                    .copied()
+                    .flatten()
+                    .any(|h| h.strip_suffix("-verified").unwrap_or(h) == want)
         };
         let in_time = match self.window() {
             Some((from, to)) if from <= to => (from..to).contains(&minute),
@@ -133,11 +138,8 @@ impl Rule {
             && in_time
             && (self.severity.is_empty() || self.severity == severity)
             && (self.camera.is_empty() || self.camera == item.camera)
-            && any(
-                &self.label,
-                &mut item.data.objects.iter().chain(&item.data.audio),
-            )
-            && any(&self.zone, &mut item.data.zones.iter())
+            && any(&self.label, &[&item.data.objects, &item.data.audio])
+            && any(&self.zone, &[&item.data.zones])
     }
 
     /// Its name, or what it does.
