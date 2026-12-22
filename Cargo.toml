@@ -26,7 +26,8 @@ getrandom = "0.4"
 # getuid for the instance socket (src/instance.rs).
 rustix = { version = "1.1", features = ["process"] }
 # SO_PEERCRED for the same: rustix's UCred can't hold the pid 0 a peer
-# outside a Flatpak sandbox has. (0.29: already in the tree.)
+# outside a Flatpak sandbox has. (0.29: already in the tree.) And poll with
+# an eventfd, to wait for a device or socket and a message at once.
 nix = { version = "0.32", default-features = false, features = ["socket", "event", "poll"] }
 # WebRTC, to speak through cameras (src/talk.rs): only the protocol, with
 # no threads or async runtime, and OpenSSL for its cryptography.

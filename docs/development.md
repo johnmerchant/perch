@@ -1,0 +1,134 @@
+# Working on Perch
+
+## Building
+
+The Nix flake provides everything:
+
+```sh
+nix develop      # or `direnv allow`
+cargo run
+```
+
+or `nix build` / `nix run`.
+
+Qt loads the desktop's own plugins (the Plasma style and platform theme), so
+Perch must be built against the same Qt as the desktop. On NixOS, make the
+flake follow the system's nixpkgs:
+
+```nix
+inputs.perch.url = "github:johnmerchant/perch";
+inputs.perch.inputs.nixpkgs.follows = "nixpkgs";
+```
+
+Without Nix you need Rust, Qt 6 (Base, Declarative, Multimedia, SVG),
+Kirigami, Kirigami Addons, qqc2-desktop-style and KNotifications. Packages
+for Debian, Ubuntu, Fedora, openSUSE, Arch and Flatpak are built by CI; see
+[docs/packaging.md](packaging.md). cxx-qt finds Qt through `qmake`; set `QMAKE` if the right one
+isn't first on `PATH`.
+
+## Layout
+
+- `src/session.rs`: the logged-in session: HTTP, downloads and websockets to
+  Frigate, logging in again when the token expires.
+- `src/servers.rs`: the saved servers (`servers.json` beside the
+  settings), which address to use, and custom headers.
+- `src/events.rs`: Frigate's event websocket (reviews, camera state, stats),
+  kept alive with pings and reconnected at once when it drops.
+- `src/gamepad.rs`, `src/gamepad_object.rs`: PTZ by gamepad, read from the
+  kernel's joystick devices (`/dev/input/js*`) by a thread that lives only
+  while a PTZ camera's page is in front.
+- `src/talk.rs`, `src/talk_object.rs`, `src/microphone.rs`, `src/g711.rs`:
+  two-way talk: a WebRTC sender (str0m) on a thread that lives only while
+  the button is held, and the microphone (Qt Multimedia).
+- `src/proxy.rs`: a local HTTP server, private to the app, that streams
+  recordings and go2rtc's live MSE video to Qt Multimedia.
+- `src/client_object.rs`: the `FrigateClient` QML element, which runs all of
+  the above off the Qt thread.
+- `src/live.rs` and `src/live_object.rs`: the Live grid (camera groups,
+  the user's arrangement, each camera's latest activity and status) and a
+  camera view's zoom, pan and picture adjustments.
+- `src/instance.rs`: one instance per user; launching again raises it. The
+  same socket answers the tray applet, for this user only.
+- `src/health.rs`, `src/health_object.rs`: the server's health (load,
+  cameras online, storage), its history for the System page's charts, and
+  when to notify about it.
+- `src/tray.rs`: what the applet shows (`perch --tray-status`) and its
+  actions (`perch --tray <command>`).
+- `src/native.rs`: the application setup, bound straight to Qt (the
+  QApplication, the QML engine, the network watch, the screenshot hook).
+  `src/theme_icon.h` is the one line of C++ cxx can't express. Images in
+  QML load through the local proxy, which adds the login token, so the QML
+  engine never sees it.
+- `plasmoid/`: the Plasma tray applet. It runs in plasmashell and holds no
+  session: it asks the app. Packages install it to
+  `share/plasma/plasmoids/dev.johnmerchant.perch.tray` with the app's absolute path in
+  place of `@PERCH@`.
+- `qml/`: the Kirigami UI. `App.qml` holds the shared state; `Main.qml` the
+  window, navigation, tray and notifications. Files stay in one directory:
+  cxx-qt names compiled QML by file name. Logic belongs in Rust, not here:
+  see [docs/qml.md](qml.md), which CI enforces with `tools/qml-logic.sh`.
+- `data/`: desktop file, icons, and the KNotifications event file; and
+  `contributors.json`, who the About page credits, made from git by
+  `tools/contributors.sh` (`--check` says whether it is up to date).
+- `tools/mock-frigate/`: a stand-in Frigate (its API, event socket and
+  go2rtc live video) over made-up cameras showing test patterns, for tests
+  and screenshots. `tools/mock-frigate-media.sh` makes its video with ffmpeg.
+
+## Testing against the mock Frigate
+
+`tools/page-check.sh` (run by CI) opens every page against the mock and
+fails on any QML warning, keeping a screenshot of each in
+`target/page-check`:
+
+```sh
+nix develop -c bash -c 'cargo build && tools/page-check.sh'
+```
+
+It runs offscreen and beside your own Perch. Under `kwin_wayland --virtual`
+with `QT_QPA_PLATFORM=wayland`, the video plays too, which is how the
+README's screenshots are made.
+
+`tools/gamepad-check.sh` (also in CI) moves the mock's PTZ camera with a
+made-up gamepad and checks that every way of letting go stops it.
+
+## Testing hooks
+
+For screenshots and headless checks (for example under
+`kwin_wayland --virtual`):
+
+- `PERCH_PAGE` opens a page once connected: a section (`review[:detection]`,
+  `explore`, `history`, `exports`, `system[:cameras|storage|logs]`,
+  `people[:first|unknown]`, `settings`, `about`), `similar` (objects like
+  the latest one), `camera[:name]`, `zoom[:steps]` (the first camera,
+  zoomed in), `popout[:name]` (a camera's own window), `group:<name>` (a
+  camera group in Live), `columns:<0-4>` (Live, then that many columns),
+  `history[:name]`,
+  `timeline[:small|medium|large]` (History an hour wide, previewing a
+  frame), `movement[:name]`, `movementclip`, `eventclip`, `playback`,
+  `event[:label]`, `popup` (the tray popup), `datepicker`, `export`,
+  `exports:<case id>` (or `exports:unfiled`), `motionsearch` (or
+  `motionsearch:run`, which searches at once), `fullscreen`,
+  `livevideo`, `signout`, `servers` (the server menu), `addserver`, or
+  `notify` (sends the latest alert as a notification). `livevideo`,
+  `signout`, `group`, `columns` and `timeline` change saved settings, so run
+  them with a scratch `XDG_CONFIG_HOME`.
+- `PERCH_INSTANCE` names a separate copy, so a test can run beside the
+  user's own Perch (one copy runs per user otherwise).
+- `PERCH_SCREENSHOT=file.png` saves the window after
+  `PERCH_SCREENSHOT_DELAY` milliseconds and quits; other open windows go
+  beside it as `file-1.png` and so on.
+- `PERCH_INPUT_ROOT` is a directory to look for gamepads in, in place of `/`
+  (`sys/class/input/js0/device/...` and `dev/input/js0`, which can be a
+  pipe).
+- `PERCH_TALK_TONE=1` makes two-way talk send a tone and never open the
+  microphone; `PERCH_PAGE=talk[:name]` then holds the button (and turns
+  the setting on). `PERCH_TALK_TONE=microphone` holds it with the real
+  one: only for a stand-in sound server.
+- `PERCH_LOG` sets how much Perch says on standard error: `error`, `warn`,
+  `info` (the default) or `debug`; `trace` adds the libraries' own.
+
+## The README
+
+It takes about two minutes to read, and `tools/readme-length.sh` (run by CI)
+keeps it so: 500 words at most. A feature gets a few words there and its
+details in [features.md](features.md).

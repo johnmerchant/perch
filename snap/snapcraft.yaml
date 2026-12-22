@@ -31,6 +31,8 @@ apps:
       - home
       # The login is kept in the desktop's secret store (KWallet, GNOME Keyring).
       - password-manager-service
+      # A gamepad, to move PTZ cameras. Not connected automatically.
+      - joystick
       # The microphone, to talk through cameras. Not connected automatically.
       - audio-record
 
