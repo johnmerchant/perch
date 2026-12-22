@@ -133,6 +133,8 @@ FormCard.FormCardPage {
         }
     }
 
+    PowerSettings {}
+
     FormCard.FormHeader { title: qsTr("Object Colours") }
     FormCard.FormCard {
         FormCard.FormTextDelegate {

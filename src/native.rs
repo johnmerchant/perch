@@ -100,6 +100,10 @@ pub mod ffi {
             self: Pin<&mut QNetworkInformation>,
             medium: TransportMedium,
         );
+
+        #[qsignal]
+        #[cxx_name = "isMeteredChanged"]
+        pub fn is_metered_changed(self: Pin<&mut QNetworkInformation>, metered: bool);
     }
 
     unsafe extern "C++" {
@@ -156,6 +160,9 @@ pub mod ffi {
 
         #[Self = "QNetworkInformation"]
         fn instance() -> *mut QNetworkInformation;
+
+        #[cxx_name = "isMetered"]
+        fn is_metered(self: &QNetworkInformation) -> bool;
 
         fn reachability(self: &QNetworkInformation) -> Reachability;
     }
@@ -399,6 +406,22 @@ const _: fn(Pin<&mut ffi::QNetworkInformation>, NetworkReachability) =
     ffi::QNetworkInformation::reachability_changed;
 const _: fn(Pin<&mut ffi::QNetworkInformation>, NetworkTransportMedium) =
     ffi::QNetworkInformation::transport_medium_changed;
+const _: fn(Pin<&mut ffi::QNetworkInformation>, bool) =
+    ffi::QNetworkInformation::is_metered_changed;
+
+/// Qt's view of the network, if it has a backend for it here. Loaded by the
+/// first who asks; Qt keeps one.
+fn network() -> Option<Pin<&'static mut ffi::QNetworkInformation>> {
+    if !ffi::QNetworkInformation::load_backend_by_features(NetworkFeatures(FEATURE_REACHABILITY)) {
+        return None;
+    }
+    let info = ffi::QNetworkInformation::instance();
+    // SAFETY: Qt's own instance, which lives as long as the application and
+    // is only used on its thread; null when no backend loaded.
+    let info = unsafe { info.as_mut() }?;
+    // SAFETY: as above; Qt never moves it.
+    Some(unsafe { Pin::new_unchecked(info) })
+}
 
 /// Whether this computer has no network at all, as far as Qt knows. (A home
 /// network without the internet counts as one: Frigate may well be there.)
@@ -415,20 +438,23 @@ pub fn network_down() -> bool {
 /// Call `changed` when the network's reachability or transport medium
 /// changes, if Qt has a network information backend here.
 pub fn watch_network(changed: fn()) {
-    if !ffi::QNetworkInformation::load_backend_by_features(NetworkFeatures(FEATURE_REACHABILITY)) {
-        return;
-    }
-    let info = ffi::QNetworkInformation::instance();
-    // SAFETY: Qt's own instance, which lives as long as the application and
-    // is never moved; null when no backend loaded.
-    let Some(info) = (unsafe { info.as_mut() }) else {
+    let Some(mut info) = network() else {
         return;
     };
-    // SAFETY: as above.
-    let mut info = unsafe { Pin::new_unchecked(info) };
     info.as_mut()
         .on_reachability_changed(move |_, _| changed())
         .release();
     info.on_transport_medium_changed(move |_, _| changed())
         .release();
+}
+
+/// Whether the network is metered, and a call to `changed` whenever that
+/// changes until the guard is dropped. None when Qt can't tell; false from
+/// a backend that doesn't know.
+pub fn watch_metered(
+    mut changed: impl FnMut(bool) + Send + 'static,
+) -> Option<(bool, cxx_qt::QMetaObjectConnectionGuard)> {
+    let info = network()?;
+    let now = info.is_metered();
+    Some((now, info.on_is_metered_changed(move |_, on| changed(on))))
 }

@@ -12,7 +12,7 @@ import dev.johnmerchant.perch
 Controls.ItemDelegate {
     id: tile
     required property string camera
-    property bool video: App.settings.gridVideo
+    property bool video: App.gridVideo
 
     readonly property var state_: App.client.cameraState[camera] || ({})
     readonly property bool enabled_: !state_.config || state_.config.enabled !== false
@@ -176,13 +176,13 @@ Controls.ItemDelegate {
                             anchors.verticalCenter: parent.verticalCenter
                         }
                         Controls.Label {
-                            text: qsTr("Every %1 s").arg(App.settings.snapshotInterval)
+                            text: qsTr("Every %1 s").arg(App.snapshotInterval)
                             color: "white"
                             font.pointSize: Kirigami.Theme.smallFont.pointSize
                             anchors.verticalCenter: parent.verticalCenter
                         }
                     }
-                    Controls.ToolTip.text: qsTr("A snapshot, refreshed every %1 seconds. Turn on Live Video to watch it live.").arg(App.settings.snapshotInterval)
+                    Controls.ToolTip.text: qsTr("A snapshot, refreshed every %1 seconds. Turn on Live Video to watch it live.").arg(App.snapshotInterval)
                     Controls.ToolTip.visible: snapshotHover.hovered
                     HoverHandler { id: snapshotHover }
                 }

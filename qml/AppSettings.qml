@@ -8,6 +8,11 @@ Settings {
     // Live view
     property bool gridVideo: false
     property int snapshotInterval: 5
+    // Snapshots in place of the grid's live video on battery (or in Power
+    // Saver mode) and on a metered network, and how often then, at most.
+    property bool saveOnBattery: false
+    property bool saveOnMetered: false
+    property int savingInterval: 5
     // "auto": the sub-stream in the grid, the main stream on its own;
     // or "main" or "sub" everywhere. (Replaces streamQuality, which
     // defaulted to "main".)
