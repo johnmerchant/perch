@@ -273,13 +273,7 @@ pub fn layout(tiles: &[Tile], columns: i32, room: Room) -> Vec<Cell> {
         if scrolled.is_none() && narrowest(&full, room) >= room.min_width {
             scrolled = Some(full);
         }
-        let tall = height(&place(tiles, &rows, room, 1.0, false));
-        let scale = if tall > room.height && room.height > 0.0 {
-            room.height / tall
-        } else {
-            1.0
-        };
-        let cells = place(tiles, &rows, room, scale, false);
+        let cells = place(tiles, &rows, room, fitting(tiles, &rows, room), false);
         if narrowest(&cells, room) < room.min_width * FIT_WIDTH {
             continue;
         }
@@ -295,6 +289,26 @@ pub fn layout(tiles: &[Tile], columns: i32, room: Room) -> Vec<Cell> {
         .or(scrolled)
         // Narrower than one tile: one a row.
         .unwrap_or_else(|| place(tiles, &by_columns(tiles, 1), room, 1.0, true))
+}
+
+/// How much of the width `rows` may take to show without scrolling, at most
+/// all of it. Only pictures shrink: margins keep their size.
+fn fitting(tiles: &[Tile], rows: &[usize], room: Room) -> f64 {
+    let gaps = 2.0 * room.margin;
+    let (mut start, mut pictures, mut margins) = (0, 0.0, 0.0);
+    for &n in rows {
+        let shapes: f64 = tiles[start..start + n].iter().map(|t| t.aspect).sum();
+        start += n;
+        pictures += room.width / shapes;
+        #[allow(clippy::cast_precision_loss)]
+        let beside = gaps * n as f64;
+        margins += gaps - beside / shapes;
+    }
+    if room.height > 0.0 {
+        ((room.height - margins) / pictures).clamp(0.0, 1.0)
+    } else {
+        1.0
+    }
 }
 
 /// The narrowest picture, a tall one judged as 16:9 of the same size.
