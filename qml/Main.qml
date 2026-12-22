@@ -32,6 +32,19 @@ Kirigami.ApplicationWindow {
     /// asks, it is the tray, and the plain tray icon stays hidden.
     property real appletSeen: 0
     readonly property bool appletHosted: now - appletSeen < 45000
+    /// When Perch was last looked at, in the applet's popup or its own
+    /// window (ms). The applet asks for attention only for what Perch has
+    /// notified since, reviewed or not.
+    property real lastOpened: Date.now()
+    onActiveChanged: lastOpened = Date.now()
+    readonly property bool newNotifications: !active && trayNotifications.length > 0 && trayNotifications[0].at > lastOpened
+    // In the tray, once the video and the graphics are gone: give the
+    // memory they used back to the system.
+    Timer {
+        interval: 15000
+        running: !root.visible
+        onTriggered: App.live.releaseMemory()
+    }
     readonly property bool trayInUse: appletHosted || (App.settings.showTray && tray.available)
 
     pageStack.globalToolBar.style: Kirigami.ApplicationHeaderStyle.ToolBar
@@ -592,9 +605,17 @@ Kirigami.ApplicationWindow {
         // blank slot. White, as symbolic tray icons are on Plasma's panels.
         icon.source: root.iconBase + (App.unreviewedAlerts > 0 ? "dev.johnmerchant.Perch-alert-symbolic.svg" : "dev.johnmerchant.Perch-symbolic.svg")
         tooltip: root.trayTooltip
+        // A double click comes as two: the second leaves the window shown.
+        property real shownAt: 0
         onActivated: reason => {
-            if (reason === Platform.SystemTrayIcon.Trigger || reason === Platform.SystemTrayIcon.MiddleClick)
-                root.visible && root.active ? root.hide() : root.showMain()
+            if (reason !== Platform.SystemTrayIcon.Trigger && reason !== Platform.SystemTrayIcon.MiddleClick)
+                return
+            if (!root.visible || !root.active) {
+                tray.shownAt = Date.now()
+                root.showMain()
+            } else if (Date.now() - tray.shownAt > Application.styleHints.mouseDoubleClickInterval) {
+                root.hide()
+            }
         }
         menu: Platform.Menu {
             id: trayMenu
@@ -652,6 +673,7 @@ Kirigami.ApplicationWindow {
         online: App.client.online,
         tooltip: trayTooltip,
         unreviewedAlerts: App.unreviewedAlerts,
+        newNotifications: newNotifications,
         paused: paused,
         pausedUntil: pausedUntil === Infinity ? -1 : pausedUntil,
         // Live video and clips play through the app's local proxy (for this
@@ -669,7 +691,10 @@ Kirigami.ApplicationWindow {
 
     Connections {
         target: App.client
-        function onTrayPolled(): void { root.appletSeen = root.now = Date.now() }
+        function onTrayPolled(expanded: bool): void {
+            root.appletSeen = root.now = Date.now()
+            if (expanded) root.lastOpened = root.now
+        }
         function onTrayCommand(name: string, arg: string): void {
             if (name === "open") root.showMain()
             else if (name === "section") { if (root.sections[arg]) { root.go(arg); root.showMain() } }

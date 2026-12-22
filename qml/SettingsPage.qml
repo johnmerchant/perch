@@ -162,6 +162,13 @@ FormCard.FormCardPage {
                         color: App.client.labelColour(App.settings.labelColours, labelColour.modelData)
                         border.color: Qt.alpha(Kirigami.Theme.textColor, 0.3)
                     }
+                    Kirigami.Icon {
+                        source: App.client.labelIcon(labelColour.modelData)
+                        isMask: true
+                        color: Kirigami.Theme.textColor
+                        implicitWidth: Kirigami.Units.iconSizes.smallMedium
+                        implicitHeight: implicitWidth
+                    }
                     Controls.Label {
                         Layout.fillWidth: true
                         text: labelColour.text

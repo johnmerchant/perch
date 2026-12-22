@@ -16,6 +16,7 @@ Window {
     VideoView {
         id: video
         anchors.fill: parent
+        color: "black"
         sources: win.sources
         live: win.live
         startTime: win.startTime

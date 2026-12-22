@@ -92,9 +92,9 @@ Kirigami.ScrollablePage {
         Item {
             id: picture
             Layout.fillWidth: true
-            Layout.preferredHeight: Math.min(width * 9 / 16, Kirigami.Units.gridUnit * 22)
+            Layout.preferredHeight: Math.min(width / (App.client.cameraAspect(page.camera) || 16 / 9), Kirigami.Units.gridUnit * 22)
 
-            Rectangle { anchors.fill: parent; color: "black"; radius: Kirigami.Units.cornerRadius }
+            Rectangle { anchors.fill: painted; color: "black" }
             Image {
                 id: frame
                 anchors.fill: parent
@@ -131,7 +131,7 @@ Kirigami.ScrollablePage {
                 }
             }
             Controls.Label {
-                anchors { left: parent.left; bottom: parent.bottom; margins: Kirigami.Units.smallSpacing }
+                anchors { left: painted.left; bottom: painted.bottom; margins: Kirigami.Units.smallSpacing }
                 visible: !search.hasRegion
                 text: qsTr("Drag on the picture to mark where to look for movement")
                 color: "white"

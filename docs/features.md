@@ -5,8 +5,10 @@
   and its latest activity ("Person · 2 min ago"), kept current from
   Frigate's event socket. A red dot marks live video; a snapshot has a
   badge saying how often it is taken, and motion an amber badge. Drag tiles to arrange
-  each group, make a panoramic camera wide (two columns), and pick the
-  number of columns.
+  each group, give a camera more room (Wide), and pick the number of
+  columns; tiles have their cameras' own shapes, and Automatic arranges
+  them to show the pictures largest. While a camera connects, its last
+  picture is shown in grey with how old it is.
   A camera view with low-latency live video from go2rtc, digital zoom and
   pan (Ctrl and the wheel or a pinch, up to 8×; +, − and 0 on the
   keyboard), brightness, contrast and saturation kept per camera, the
@@ -98,7 +100,8 @@
   checks look at one small picture of each camera every 3 minutes.
 - **Tray and notifications**: on Plasma, a system tray applet with a
   symbolic icon that marks waiting alerts, and a popup of every camera's
-  latest picture and the day's alerts (open one, or mark it reviewed).
+  latest picture and the day's alerts (rest the pointer on one to see it
+  move, open it, or mark it reviewed). A double click opens Perch.
   Elsewhere a plain tray icon with a menu. Desktop notifications with a
   thumbnail for new alerts (and, if wanted, detections), per camera, which
   open the item or mark it reviewed; they can be paused from the tray or

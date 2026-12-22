@@ -268,7 +268,7 @@ Kirigami.Page {
         Rectangle {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            color: "black"
+            color: Kirigami.Theme.backgroundColor
             // The clip while it plays, else the snapshot.
             ClipDrag {
                 enabled: page.event.has_clip || page.event.has_snapshot
@@ -380,6 +380,7 @@ Kirigami.Page {
                     sources: [App.client.mediaUrl("/api/events/" + page.event.id + "/clip.mp4")]
                     startTime: page.event.start_time
                     startPosition: page.clipFrom
+                    shape: App.client.cameraAspect(page.event.camera)
                     onFullscreenRequested: App.window.fullscreen(sources, false, page.event.start_time, player.position)
                 }
             }

@@ -286,7 +286,7 @@ Kirigami.Page {
             Rectangle {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                color: "black"
+                color: Kirigami.Theme.backgroundColor
                 clip: true
 
                 Image {
@@ -304,6 +304,7 @@ Kirigami.Page {
                         id: clipVideo
                         sources: [App.client.mediaUrl("/api/events/" + page.playing + "/clip.mp4")]
                         startTime: page.playingStart
+                        shape: App.client.cameraAspect(page.camera)
                         onFullscreenRequested: App.window.fullscreen(sources, false, page.playingStart, player.position)
                         // Where the object is now, on its path.
                         Rectangle {

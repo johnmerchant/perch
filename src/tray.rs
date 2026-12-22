@@ -132,6 +132,20 @@ fn refresh(camera: &str, every: Duration) {
     });
 }
 
+/// The saved picture of `camera` as a URL and when it was taken (Unix
+/// seconds), if there is one; a newer one is fetched for next time.
+pub fn last_picture(camera: &str) -> Option<(String, u64)> {
+    if !instance::valid_argument(camera) {
+        return None;
+    }
+    refresh(camera, Duration::from_secs(60));
+    let path = snapshot_path(camera);
+    let taken = std::fs::metadata(&path).and_then(|m| m.modified()).ok()?;
+    let secs = taken.duration_since(SystemTime::UNIX_EPOCH).ok()?.as_secs();
+    // The time makes each new picture a new URL.
+    Some((format!("file://{}#{secs}", path.display()), secs))
+}
+
 /// `perch --tray-status [expanded|cameras]` and `perch --tray <command> [arg]`:
 /// talk to the running app and print its answer. Returns the exit code.
 pub fn cli(args: &[String]) -> Option<i32> {
