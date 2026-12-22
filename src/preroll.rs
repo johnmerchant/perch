@@ -1245,7 +1245,7 @@ mod tests {
         assert_eq!(recent("a"), 0);
         // A live view of the same stream takes no connection of its own.
         let live = join("a_sub").unwrap();
-        assert!(!live.recv_timeout(KEEP).unwrap().is_empty());
+        assert_ne!(live.recv_timeout(KEEP).unwrap().len(), 0);
         assert_eq!(asked.load(Ordering::SeqCst), 1);
         // An alert makes one clip; a detection none.
         alert("2", "detection");
@@ -1272,7 +1272,7 @@ mod tests {
         let last = recent("a");
         assert!(last > id);
         let len = clip(last).unwrap().len();
-        assert!(!times(&clip(last).unwrap()).is_empty());
+        assert_ne!(times(&clip(last).unwrap()).len(), 0);
         proxy::start();
         let url = proxy::clip_url(last);
         let path = url
