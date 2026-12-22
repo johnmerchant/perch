@@ -36,12 +36,12 @@ Controls.ItemDelegate {
         onTriggered: tile.exposed = App.live.windowExposed(tile.Window.window)
     }
     /// Out of sight for a while: the live player is unloaded, its decoders
-    /// with it. Pausing (at once, when out of sight) already stops the
-    /// download; this gives back the memory.
+    /// with it. The view already closes its stream (see VideoView); this
+    /// gives back the memory.
     property bool dormant: false
     onSeenChanged: if (seen) dormant = false
     Timer {
-        interval: 60000
+        interval: 10000
         running: !tile.seen && !tile.dormant
         onTriggered: tile.dormant = true
     }
