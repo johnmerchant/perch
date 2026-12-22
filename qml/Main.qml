@@ -250,6 +250,10 @@ Kirigami.ApplicationWindow {
     }
 
     ExportDialog { id: exportDialog }
+
+    // Clips and pictures dragged out of the window (see ClipDrag).
+    readonly property alias dragOut: dragOut
+    DragOut { id: dragOut }
     Component { id: fullscreenComponent; FullscreenVideo {} }
 
     // ---- Window -------------------------------------------------------------
