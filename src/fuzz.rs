@@ -6,7 +6,8 @@
 #![allow(clippy::many_single_char_names)]
 use crate::{
     cases, chat_object, events, explore_object, faces_object, fmp4, frigate, health, instance,
-    live, model, motion, movement, movement_object, period, preroll, proxy, timeline, view, watch,
+    live, matroska, model, motion, movement, movement_object, period, preroll, proxy, timeline,
+    view, watch,
 };
 use serde_json::{json, Map, Value};
 
@@ -945,6 +946,12 @@ fn damaged_live_video_never_panics() {
                     stream.drain(at..to);
                 }
                 _ => stream[at] ^= 0x80,
+            }
+        }
+        let mut repack = matroska::Repack::default();
+        for piece in stream.chunks(1 + r.below(700)) {
+            if repack.feed(piece.to_vec()).is_none() {
+                break;
             }
         }
         let cap = 500 + r.below(6000) as u64;

@@ -33,6 +33,7 @@ mod live_popup;
 mod live_popup_object;
 mod lock;
 mod logger;
+mod matroska;
 mod memory;
 mod microphone;
 mod model;
