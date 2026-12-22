@@ -66,8 +66,6 @@ Controls.ItemDelegate {
     background: Rectangle {
         color: "black"
         radius: Kirigami.Units.cornerRadius
-        border.width: tile.visualFocus || tile.hovered ? 2 : 0
-        border.color: Kirigami.Theme.highlightColor
     }
 
     contentItem: Item {
@@ -223,6 +221,14 @@ Controls.ItemDelegate {
                 font: Kirigami.Theme.smallFont
                 verticalAlignment: Text.AlignBottom
             }
+        }
+
+        // Over the picture, which fills the tile.
+        Rectangle {
+            anchors.fill: parent
+            visible: tile.visualFocus || tile.hovered
+            color: "transparent"
+            border { width: 2; color: Kirigami.Theme.highlightColor }
         }
     }
 
