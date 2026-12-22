@@ -544,13 +544,46 @@ fn live_grid_never_panics() {
         let order = arrangement.arranged(&group, &members);
         assert_eq!(order.len(), members.len());
         let columns = i32::try_from(r.below(6)).unwrap();
-        let cells = live::layout(&order, &arrangement.wide, columns);
+        let aspects = live::aspects(&v);
+        let tiles: Vec<live::Tile> = order
+            .iter()
+            .map(|c| {
+                let aspect = match r.below(6) {
+                    0 => f64::NAN,
+                    1 => -1.0,
+                    2 => r.unit() * 1e9,
+                    3 => r.unit() / 1e9,
+                    _ => aspects.get(c).copied().unwrap_or(0.0),
+                };
+                live::Tile::new(aspect, arrangement.wide.contains(c))
+            })
+            .collect();
+        let room = live::Room {
+            width: 1.0 + r.unit() * 4000.0,
+            height: r.unit() * 3000.0,
+            margin: r.unit() * 20.0,
+            min_width: r.unit() * 600.0,
+        };
+        let cells = live::layout(&tiles, columns, room);
+        assert_eq!(cells.len(), tiles.len());
+        // Every tile has a size, and stays inside a grid that has room for
+        // the margins.
+        let roomy = tiles
+            .iter()
+            .fold(room.width, |left, _| left - 2.0 * room.margin)
+            > 1.0;
         for c in &cells {
-            assert!(c.col >= 0 && c.col + c.span <= columns.max(1));
+            assert!(c.width > 0.0 && c.height > 0.0 && c.y.is_finite());
+            assert!(c.x >= 0.0 && (!roomy || c.x + c.width <= room.width + 0.01));
         }
         if !order.is_empty() {
             let from = r.below(order.len());
-            let to = live::drop_index(&cells, from, r.unit() * 6.0 - 3.0, r.unit() * 6.0 - 3.0);
+            let to = live::drop_index(
+                &cells,
+                from,
+                (r.unit() * 6.0 - 3.0) * room.width,
+                (r.unit() * 6.0 - 3.0) * room.width,
+            );
             if let Some(to) = to {
                 assert!(to < order.len());
                 assert_eq!(live::moved(&order, from, to).len(), order.len());
