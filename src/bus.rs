@@ -35,11 +35,19 @@ impl At<'_> {
     }
 }
 
-const ITSELF: At = At {
-    service: "org.freedesktop.DBus",
+/// The bus's own name, and its interface's.
+pub const ITSELF: &str = "org.freedesktop.DBus";
+const DAEMON: At = At {
+    service: ITSELF,
     path: "/org/freedesktop/DBus",
-    interface: "org.freedesktop.DBus",
+    interface: ITSELF,
 };
+
+/// Whether `message` is the signal `member` of `interface`.
+pub fn is_signal(message: &Message, interface: &str, member: &str) -> bool {
+    message.interface().is_some_and(|i| &*i == interface)
+        && message.member().is_some_and(|m| &*m == member)
+}
 
 pub struct Bus(Channel);
 
@@ -58,6 +66,14 @@ impl Bus {
 
     pub fn open(which: BusType) -> Result<Self, Error> {
         let mut channel = Channel::get_private(which)?;
+        channel.set_watch_enabled(true);
+        Ok(Self(channel))
+    }
+
+    /// The bus at `address`.
+    pub fn at(address: &str) -> Result<Self, Error> {
+        let mut channel = Channel::open_private(address)?;
+        channel.register()?;
         channel.set_watch_enabled(true);
         Ok(Self(channel))
     }
@@ -85,24 +101,24 @@ impl Bus {
     /// Be `name` until the connection closes, or wait in line for it while
     /// somebody else is.
     pub fn take_name(&self, name: &str) -> Result<(), Error> {
-        self.call(ITSELF.method("RequestName")?.append2(name, 0u32), BUS)?;
+        self.call(DAEMON.method("RequestName")?.append2(name, 0u32), BUS)?;
         Ok(())
     }
 
     /// Every name on the bus.
     pub fn names(&self) -> Result<Vec<String>, Error> {
-        Ok(self.call(ITSELF.method("ListNames")?, BUS)?.read1()?)
+        Ok(self.call(DAEMON.method("ListNames")?, BUS)?.read1()?)
     }
 
     /// The user whose program has the connection `name`.
     pub fn user_of(&self, name: &str) -> Option<u32> {
-        let ask = ITSELF.method("GetConnectionUnixUser").ok()?.append1(name);
+        let ask = DAEMON.method("GetConnectionUnixUser").ok()?.append1(name);
         self.call(ask, Duration::from_secs(1)).ok()?.get1()
     }
 
     /// Hear the signals that match `rule`.
     pub fn follow(&self, rule: &str) -> Result<(), Error> {
-        self.call(ITSELF.method("AddMatch")?.append1(rule), BUS)?;
+        self.call(DAEMON.method("AddMatch")?.append1(rule), BUS)?;
         Ok(())
     }
 }
@@ -168,6 +184,6 @@ mod tests {
             interface: "a.b",
         };
         assert!(at.method("Get").is_err());
-        assert!(ITSELF.method("Get").is_ok());
+        assert!(DAEMON.method("Get").is_ok());
     }
 }
