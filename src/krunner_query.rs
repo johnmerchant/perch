@@ -158,7 +158,7 @@ pub fn parse(text: &str, known: &Known, calendar: &Calendar) -> Answer {
             .collect();
         if rest.len() < words.len() {
             cameras = cameras_named(&rest, known);
-            history = words.iter().any(|w| HISTORY.contains(w));
+            history = !cameras.is_empty() && words.iter().any(|w| HISTORY.contains(w));
         }
     }
     // "dog house" is the camera of that name, not dogs at a house.
