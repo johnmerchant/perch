@@ -4,10 +4,10 @@
 //! `setTrayState`, plus each camera's latest snapshot as a file the app
 //! keeps fresh in the cache while the applet's popup is open.
 
-use crate::{client_object::cache_dir, instance, session};
+use crate::{client_object::cache_dir, instance, proxy, session};
 use serde_json::{json, Value};
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -55,6 +55,51 @@ pub fn status(expanded: bool) -> String {
     state.to_string()
 }
 
+/// What the desktop widget and the wallpaper ask for: the cameras alone,
+/// each with the address of its latest picture, which they fetch from the
+/// app's proxy when they want one. The app does nothing in between.
+pub fn cameras() -> String {
+    let state = serde_json::from_str(&crate::sync::lock(&STATE)).unwrap_or(json!({}));
+    let battery = on_battery(Path::new("/sys/class/power_supply"));
+    camera_status(&state, battery).to_string()
+}
+
+fn camera_status(state: &Value, on_battery: bool) -> Value {
+    let cameras: Vec<Value> = state["cameras"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|cam| {
+            let name = cam["name"]
+                .as_str()
+                .filter(|n| instance::valid_argument(n))?;
+            let mut cam = cam.clone();
+            cam["picture"] = json!(proxy::media_url(&format!("/api/{name}/latest.jpg")));
+            Some(cam)
+        })
+        .collect();
+    json!({
+        "running": true,
+        "connected": state["connected"] == true,
+        "onBattery": on_battery,
+        "cameras": cameras,
+    })
+}
+
+/// Whether the computer runs on its battery: one is discharging, not
+/// counting those of mice, keyboards and the like (`scope` "Device").
+fn on_battery(supplies: &Path) -> bool {
+    let Ok(entries) = std::fs::read_dir(supplies) else {
+        return false;
+    };
+    entries.flatten().any(|supply| {
+        let is = |file: &str, value: &str| {
+            std::fs::read_to_string(supply.path().join(file)).is_ok_and(|v| v.trim() == value)
+        };
+        is("type", "Battery") && is("status", "Discharging") && !is("scope", "Device")
+    })
+}
+
 /// Fetch `camera`'s latest picture in the background, unless that was done
 /// within `every`.
 fn refresh(camera: &str, every: Duration) {
@@ -79,18 +124,17 @@ fn refresh(camera: &str, every: Duration) {
     });
 }
 
-/// `perch --tray-status [expanded]` and `perch --tray <command> [arg]`:
+/// `perch --tray-status [expanded|cameras]` and `perch --tray <command> [arg]`:
 /// talk to the running app and print its answer. Returns the exit code, or
 /// None to start the app: with none running, most commands start it and are
 /// done then.
 pub fn cli(args: &[String]) -> Option<i32> {
     match args.first().map(String::as_str) {
         Some("--tray-status") => {
-            let expanded = args.get(1).is_some_and(|a| a == "expanded");
-            let line = if expanded {
-                "status expanded"
-            } else {
-                "status"
+            let line = match args.get(1).map(String::as_str) {
+                Some("expanded") => "status expanded",
+                Some("cameras") => "status cameras",
+                _ => "status",
             };
             match instance::ask(line) {
                 Some(answer) if !answer.is_empty() => println!("{answer}"),
@@ -125,6 +169,52 @@ pub fn cli(args: &[String]) -> Option<i32> {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn the_widget_gets_cameras_and_nothing_else() {
+        let state = json!({"connected": true, "unreviewedAlerts": 3,
+            "recent": [{"id": "1"}], "notifications": [{"text": "x"}],
+            "cameras": [{"name": "porch", "title": "Porch"}, {"name": "../x"}]});
+        let status = camera_status(&state, false);
+        let keys: Vec<_> = status.as_object().unwrap().keys().collect();
+        assert_eq!(keys, ["running", "connected", "onBattery", "cameras"]);
+        assert_eq!(status["cameras"].as_array().unwrap().len(), 1);
+        let picture = status["cameras"][0]["picture"].as_str().unwrap();
+        assert!(picture.ends_with("/f/api/porch/latest.jpg"), "{picture}");
+        assert_eq!(
+            camera_status(&json!({}), true),
+            json!({"running": true, "connected": false, "onBattery": true, "cameras": []})
+        );
+    }
+
+    #[test]
+    fn on_battery_only_when_the_computers_own_discharges() {
+        let dir = std::env::temp_dir().join(format!("perch-power-{}", std::process::id()));
+        let supply = |name: &str, files: &[(&str, &str)]| {
+            let supply = dir.join(name);
+            std::fs::create_dir_all(&supply).unwrap();
+            for (file, value) in files {
+                std::fs::write(supply.join(file), format!("{value}\n")).unwrap();
+            }
+        };
+        assert!(!on_battery(&dir), "a computer without any");
+        supply("AC", &[("type", "Mains"), ("online", "0")]);
+        supply(
+            "mouse",
+            &[
+                ("type", "Battery"),
+                ("status", "Discharging"),
+                ("scope", "Device"),
+            ],
+        );
+        supply("BAT0", &[("type", "Battery"), ("status", "Charging")]);
+        assert!(!on_battery(&dir));
+        supply("BAT0", &[("status", "Discharging")]);
+        assert!(on_battery(&dir));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// The applet carries a copy of the tray icon, for when the app's own
     /// icons are not installed where plasmashell looks.
     #[test]

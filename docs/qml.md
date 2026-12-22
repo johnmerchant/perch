@@ -105,6 +105,8 @@ functions (33 untyped), 32 arrow functions, 52 `property var`s, 5 loops and
   adjustments.
 - `ZoomPan`: a camera view's digital zoom and pan, from the wheel, a pinch,
   a drag or the keyboard.
+- `TaskBadge`: the number on the task manager's icon; `RecordingPlayer`: an
+  open recording as a media player other programs can control.
 - `GridPlayback`: History's grid of cameras; each tile reports to it, and
   it gives the grid's clock, whether it plays, and when the stretch is done.
 - `TimelineView`: History's timeline: the window shown (zoom, pan, paging

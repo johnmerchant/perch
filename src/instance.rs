@@ -22,6 +22,8 @@ pub enum Request {
     Activate(String),
     /// What the tray shows, as JSON; `expanded` while its popup is open.
     Status { expanded: bool },
+    /// The cameras alone, for the desktop widget and the wallpaper.
+    Cameras,
     /// A tray action: one of [`COMMANDS`], with its argument.
     Command(String, String),
 }
@@ -106,8 +108,11 @@ pub fn parse(line: &str) -> Option<Request> {
     let mut words = line.splitn(3, ' ');
     match words.next()? {
         "activate" => Some(Request::Activate(words.next().unwrap_or("").to_owned())),
-        "status" => Some(Request::Status {
-            expanded: words.next() == Some("expanded"),
+        "status" => Some(match words.next() {
+            Some("cameras") => Request::Cameras,
+            asked => Request::Status {
+                expanded: asked == Some("expanded"),
+            },
         }),
         "command" => {
             let name = words.next()?;
@@ -231,6 +236,7 @@ mod tests {
             parse("status expanded\n"),
             Some(Request::Status { expanded: true })
         );
+        assert_eq!(parse("status cameras\n"), Some(Request::Cameras));
         assert_eq!(
             parse("command camera front_door\n"),
             Some(Request::Command("camera".into(), "front_door".into()))

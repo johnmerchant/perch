@@ -129,9 +129,10 @@ Every package installs its files with one shared script,
 - the AppStream metainfo
 - every icon under `data/icons/`
 - the licence
-- the Plasma tray applet: `plasmoid/package/` is installed to
-  `share/plasma/plasmoids/dev.johnmerchant.perch.tray/`, but only once that directory
-  exists
+- the Plasma tray applet (`plasmoid/package/`) and desktop widget
+  (`plasmoid/cameras/`), each with the QML they share (`plasmoid/shared/`),
+  to `share/plasma/plasmoids/dev.johnmerchant.perch.tray/` and
+  `.../dev.johnmerchant.perch.cameras/`
 
 To add or move an installed file, change `install.sh` only. The RPM spec's
 `%files` list is the one exception: it names the files and must be kept in
@@ -208,6 +209,11 @@ The sandbox permissions:
 | `--talk-name=org.kde.StatusNotifierWatcher` | the tray icon |
 | `--filesystem=xdg-download` | saving clips and exports |
 
+The task manager needs no permission. The number on the icon is a broadcast
+signal, which the sandbox lets out. The media player's name,
+`org.mpris.MediaPlayer2.dev.johnmerchant.Perch`, is one Flatpak lets every
+app own that is named after it.
+
 **Single instance:** `src/instance.rs` binds an abstract Unix socket,
 `dev.johnmerchant.Perch-<uid>`. Abstract sockets belong to the network namespace,
 and `--share=network` keeps the sandbox in the host's. Every copy of Perch,
@@ -260,6 +266,9 @@ fetches the KDE runtime from Flathub.
   ones. `password-manager-service` isn't connected automatically: run
   `sudo snap connect perch:password-manager-service` once, or Perch can't
   keep the password.
+- Slot: `mpris`, to be a media player (`org.mpris.MediaPlayer2.perch`) while
+  a recording is open. The number on the task manager's icon goes through
+  the extension's `unity7` plug.
 - **Single instance:** strict confinement only allows abstract sockets named
   under the snap, so in a snap `src/instance.rs` binds
   `snap.perch.perch-<uid>` instead. A snap and an unconfined Perch don't see
