@@ -59,6 +59,7 @@ fn main() {
             "src/faces_object.rs",
             "src/krunner_object.rs",
             "src/health_object.rs",
+            "src/gamepad_object.rs",
             "src/movement_object.rs",
             "src/native.rs",
         ])

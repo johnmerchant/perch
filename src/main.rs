@@ -14,6 +14,8 @@ mod feed;
 mod frigate;
 #[cfg(test)]
 mod fuzz;
+mod gamepad;
+mod gamepad_object;
 mod grid_object;
 mod health;
 mod health_object;
@@ -58,5 +60,7 @@ fn main() {
     }
     session::init_tls();
     client_object::migrate_autostart();
-    std::process::exit(native::run_app());
+    let code = native::run_app();
+    events::settle();
+    std::process::exit(code);
 }

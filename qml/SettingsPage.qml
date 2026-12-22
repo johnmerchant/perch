@@ -135,6 +135,7 @@ FormCard.FormCardPage {
     }
 
     PowerSettings {}
+    GamepadSettings {}
 
     FormCard.FormHeader { title: qsTr("Object Colours") }
     FormCard.FormCard {
