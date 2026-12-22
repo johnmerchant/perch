@@ -31,6 +31,10 @@ apps:
       - home
       # The login is kept in the desktop's secret store (KWallet, GNOME Keyring).
       - password-manager-service
+    slots:
+      # Being a media player while a recording is open, for the desktop's
+      # playback controls (org.mpris.MediaPlayer2.perch).
+      - mpris
 
 plugs:
   ffmpeg-2404:
@@ -101,5 +105,6 @@ parts:
       cargo build --release --locked
       sh packaging/install.sh "$CRAFT_PART_INSTALL" /usr target/release/perch
       # The desktop file's icon, as snapd wants it: a path inside the snap.
-      sed -i 's|^Icon=.*|Icon=${SNAP}/usr/share/icons/hicolor/scalable/apps/dev.johnmerchant.Perch.svg|' \
+      # Only the first: its actions' icons come from the theme.
+      sed -i '0,/^Icon=/s|^Icon=.*|Icon=${SNAP}/usr/share/icons/hicolor/scalable/apps/dev.johnmerchant.Perch.svg|' \
         "$CRAFT_PART_INSTALL/usr/share/applications/dev.johnmerchant.Perch.desktop"

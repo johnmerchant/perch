@@ -223,6 +223,9 @@ FormCard.FormCardPage {
         }
     }
 
+    FormCard.FormHeader { title: qsTr("Task Manager") }
+    TaskManagerSettings {}
+
     MotionPresets { id: presets; json: App.settings.motionPresets }
     FormCard.FormHeader { title: qsTr("Motion Search Regions") }
     FormCard.FormCard {

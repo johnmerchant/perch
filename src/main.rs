@@ -25,10 +25,13 @@ mod native;
 mod period;
 mod popup;
 mod proxy;
+mod recording;
 mod request_object;
 mod servers;
 mod session;
 mod sync;
+mod taskbar;
+mod taskbar_object;
 mod timeline;
 mod tray;
 mod variant;
@@ -41,6 +44,8 @@ fn main() {
     }
     logger::init();
     if !instance::claim() {
+        // Another copy started meanwhile: the command is for it.
+        tray::cli(&args);
         return; // the running copy shows its window instead
     }
     session::init_tls();

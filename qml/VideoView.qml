@@ -40,6 +40,20 @@ Rectangle {
     /// Where to start (seconds), once the video plays; -1 for the start.
     property real startPosition: -1
 
+    /// A recording's subject and camera, for the desktop's own playback
+    /// controls (RecordingControls); without a subject it has none.
+    property string recordingOf: ""
+    property string recordingCamera: ""
+    /// Playing or paused: not finished, failed or yet to load.
+    readonly property bool opened: media.playbackState !== MediaPlayer.StoppedState
+    /// In the tray. A recording pauses there, where nobody can stop it.
+    readonly property bool windowHidden: Window.visibility === Window.Hidden
+    onWindowHiddenChanged: if (windowHidden && !live && playing) media.pause()
+    Loader {
+        active: !view.live && view.recordingOf !== "" && App.settings.mediaControls
+        sourceComponent: RecordingControls { view: view }
+    }
+
     readonly property bool playing: media.playbackState === MediaPlayer.PlayingState
     readonly property bool hasVideo: media.hasVideo
     /// Can be seen: shown, in a window that is neither minimized nor hidden.

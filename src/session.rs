@@ -226,6 +226,17 @@ impl Session {
 
     /// GET `path` and save the body to `dest`, atomically.
     pub fn download(&self, path: &str, dest: &std::path::Path) -> Result<(), BoxError> {
+        self.download_telling(path, dest, &mut |_, _| ())
+    }
+
+    /// `download`, telling `progress` the bytes so far and, if Frigate said,
+    /// how many there are.
+    pub fn download_telling(
+        &self,
+        path: &str,
+        dest: &std::path::Path,
+        progress: &mut dyn FnMut(u64, Option<u64>),
+    ) -> Result<(), BoxError> {
         let resp = self.send("GET", path, None, &[])?;
         if !resp.status().is_success() {
             return Err(format!("HTTP {}", resp.status().as_u16()).into());
@@ -236,7 +247,18 @@ impl Session {
         let tmp = dest.with_extension("part");
         let mut file = std::fs::File::create(&tmp)?;
         let mut body = resp.into_body();
-        std::io::copy(&mut body.with_config().limit(u64::MAX).reader(), &mut file)?;
+        let total = body.content_length();
+        let mut reader = body.with_config().limit(u64::MAX).reader();
+        let mut done = 0;
+        loop {
+            // A megabyte at a time.
+            let n = std::io::copy(&mut (&mut reader).take(1 << 20), &mut file)?;
+            if n == 0 {
+                break;
+            }
+            done += n;
+            progress(done, total);
+        }
         std::fs::rename(tmp, dest)?;
         Ok(())
     }

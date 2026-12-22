@@ -405,6 +405,23 @@ pub fn next_start<'a>(
     }
 }
 
+/// The names of what the item at `position` shows, an alert's before a
+/// detection's. Playing starts a few seconds early, which counts.
+pub fn happening<'a>(items: impl Iterator<Item = &'a Item>, position: f64) -> String {
+    items
+        .filter(|i| i.start - 6.0 <= position && position <= i.end)
+        .max_by(|a, b| {
+            (a.alert, a.start)
+                .partial_cmp(&(b.alert, b.start))
+                .unwrap_or(std::cmp::Ordering::Equal)
+        })
+        .map(|i| {
+            let names: Vec<_> = i.labels.iter().map(|l| frigate::label_name(l)).collect();
+            names.join(", ")
+        })
+        .unwrap_or_default()
+}
+
 // ---- Motion ------------------------------------------------------------
 
 /// The size of the motion buckets to ask Frigate for, for a window `span`
@@ -755,6 +772,12 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "nextEvent"]
         fn next_event(&self, position: f64, direction: i32, camera: &QString) -> f64;
+
+        /// What the review item at `position` shows on `camera` ("" for
+        /// any): its objects' and sounds' names, or "" when there is none.
+        #[qinvokable]
+        #[cxx_name = "happeningAt"]
+        fn happening_at(&self, position: f64, camera: &QString) -> QString;
 
         /// Playing at `position`, on `camera` ("" for all): set `skipTo`
         /// when nothing shown happens for a while.
@@ -1212,6 +1235,14 @@ impl qobject::TimelineView {
         next_start(items, position, direction).unwrap_or(-1.0)
     }
 
+    pub fn happening_at(&self, position: f64, camera: &QString) -> QString {
+        let r = self.rust();
+        let camera = camera.to_string();
+        let items = shown(&r.items, r.show_alerts, r.show_detections)
+            .filter(|i| camera.is_empty() || i.camera == camera);
+        QString::from(happening(items, position).as_str())
+    }
+
     pub fn check_quiet(mut self: Pin<&mut Self>, position: f64, camera: &QString) {
         let r = self.rust();
         let camera = camera.to_string();
@@ -1437,6 +1468,21 @@ mod tests {
             zones: vec!["porch".into()],
             thumb: format!("/clips/{id}.webp"),
         }
+    }
+
+    #[test]
+    fn says_what_happens_at_a_moment() {
+        let items = [
+            item("a", 100.0, 160.0, true, "person"),
+            item("b", 120.0, 200.0, false, "dog"),
+        ];
+        assert_eq!(happening(items.iter(), 50.0), "");
+        // Playing starts a little before the item does.
+        assert_eq!(happening(items.iter(), 95.0), "Person");
+        // The alert before the detection.
+        assert_eq!(happening(items.iter(), 130.0), "Person");
+        assert_eq!(happening(items.iter(), 180.0), "Dog");
+        assert_eq!(happening(items.iter(), 201.0), "");
     }
 
     #[test]

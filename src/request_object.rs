@@ -400,7 +400,10 @@ impl qobject::FrigateDownload {
             let result = match session::current() {
                 None => Err("Not connected.".into()),
                 Some(_) if dest.starts_with(cache_dir()) && dest.exists() => Ok(()),
-                Some(s) => s.download(&path, &dest),
+                Some(s) => {
+                    let shown = crate::taskbar::Download::new(1);
+                    s.download_telling(&path, &dest, &mut |done, total| shown.report(done, total))
+                }
             };
             let (ok, text) = match result {
                 Ok(()) => (true, format!("file://{}", dest.display())),

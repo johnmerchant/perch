@@ -40,6 +40,10 @@ Settings {
     property bool closeToTray: true
     property bool startHidden: false
     property bool showMenubar: true
+    // The task manager: alerts to review on the icon, and playback controls
+    // while a recording is open (MPRIS, so media keys too).
+    property bool taskBadge: true
+    property bool mediaControls: true
     // Motion search's saved regions: a JSON list of {name, camera, region},
     // read and written by MotionPresets.
     property string motionPresets: "[]"

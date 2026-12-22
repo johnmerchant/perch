@@ -175,7 +175,7 @@ Kirigami.ScrollablePage {
             height: grid.cellHeight
             padding: Kirigami.Units.smallSpacing
             enabled: !inProgress
-            onClicked: App.window.fullscreen([App.client.mediaUrl(card.video)], false, 0, 0)
+            onClicked: App.window.fullscreen([App.client.mediaUrl(card.video)], false, 0, 0, card.name, card.camera)
 
             contentItem: ColumnLayout {
                 spacing: Kirigami.Units.smallSpacing

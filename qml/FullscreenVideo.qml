@@ -9,7 +9,11 @@ Window {
     property real startTime: 0
     property real position: 0
 
-    title: qsTr("Perch")
+    /// See VideoView.
+    property string recordingOf: ""
+    property string recordingCamera: ""
+
+    title: recordingCamera !== "" ? App.client.cameraName(recordingCamera) : qsTr("Perch")
     color: "black"
     visibility: Window.FullScreen
 
@@ -19,6 +23,8 @@ Window {
         sources: win.sources
         live: win.live
         startTime: win.startTime
+        recordingOf: win.recordingOf
+        recordingCamera: win.recordingCamera
         onFullscreenRequested: win.close()
         Component.onCompleted: if (win.position > 0) seekTimer.start()
     }

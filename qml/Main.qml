@@ -12,7 +12,12 @@ import dev.johnmerchant.perch
 Kirigami.ApplicationWindow {
     id: root
 
-    title: qsTr("Perch")
+    // What is shown, for the task manager, task switcher and Overview. Qt
+    // adds "— Perch" to it, but not to "Perch" itself.
+    title: (pageStack.currentItem as HistoryPage)?.windowTitle
+        || (pageStack.currentItem as LivePage)?.windowTitle
+        || (pageStack.currentItem as Kirigami.Page)?.title
+        || qsTr("Perch")
     width: Kirigami.Units.gridUnit * 64
     height: Kirigami.Units.gridUnit * 40
     minimumWidth: Kirigami.Units.gridUnit * 22
@@ -177,7 +182,7 @@ Kirigami.ApplicationWindow {
         else if (kind === "filter") { go(arg || "review"); arg === "explore" ? (pageStack.currentItem as ExplorePage).filterButton.click() : (pageStack.currentItem as ReviewPage).filterButton.click() }
         else if (kind === "label") go("explore", { label: arg })
         else if (kind === "export") { go("live"); exportRange(App.cameras[0], Date.now() / 1000 - 600, Date.now() / 1000 - 300) }
-        else if (kind === "fullscreen") fullscreen(App.client.cameraLiveUrls(App.cameras[0], App.settings.liveStream, true), true, 0, 0)
+        else if (kind === "fullscreen") fullscreen(App.client.cameraLiveUrls(App.cameras[0], App.settings.liveStream, true), true, 0, 0, "", App.cameras[0])
         else if (kind === "livevideo") { App.settings.gridVideo = true; go("live") }
         else if (kind === "signout") { go("settings"); App.client.logout(false); showConnect() }
         else if (kind === "ask") { go("ask"); if (arg) (pageStack.currentItem as AskPage).ask(arg) }
@@ -201,9 +206,10 @@ Kirigami.ApplicationWindow {
         exportDialog.end = end
         exportDialog.open()
     }
-    function fullscreen(sources: var, live: bool, startTime: real, position: real): void {
+    /// `subject` is what a recording shows, or "" for live video.
+    function fullscreen(sources: var, live: bool, startTime: real, position: real, subject: string, camera: string): void {
         // Parented to the window, or the garbage collector may take it.
-        const view = fullscreenComponent.createObject(root, { sources: sources, live: live, startTime: startTime, position: position }) as FullscreenVideo
+        const view = fullscreenComponent.createObject(root, { sources: sources, live: live, startTime: startTime, position: position, recordingOf: subject, recordingCamera: camera }) as FullscreenVideo
         view.show()
     }
 
@@ -621,6 +627,12 @@ Kirigami.ApplicationWindow {
             Platform.MenuSeparator {}
             Platform.MenuItem { text: qsTr("Quit"); onTriggered: Qt.quit() }
         }
+    }
+
+    // The number of alerts to review on the task manager's icon.
+    TaskBadge {
+        count: App.settings.taskBadge && App.connected ? App.unreviewedAlerts : 0
+        windowShown: root.visible
     }
 
     readonly property string trayTooltip: !App.connected ? qsTr("Not connected")

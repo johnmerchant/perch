@@ -80,7 +80,9 @@ fn refresh(camera: &str, every: Duration) {
 }
 
 /// `perch --tray-status [expanded]` and `perch --tray <command> [arg]`:
-/// talk to the running app and print its answer. Returns the exit code.
+/// talk to the running app and print its answer. Returns the exit code, or
+/// None to start the app: with none running, most commands start it and are
+/// done then.
 pub fn cli(args: &[String]) -> Option<i32> {
     match args.first().map(String::as_str) {
         Some("--tray-status") => {
@@ -103,9 +105,19 @@ pub fn cli(args: &[String]) -> Option<i32> {
                 eprintln!("perch: unknown tray command");
                 return Some(2);
             }
-            Some(i32::from(
-                instance::ask(&format!("command {name} {arg}")).is_none(),
-            ))
+            // From a menu or launcher, with leave to bring a window forward.
+            let token = std::env::var("XDG_ACTIVATION_TOKEN").unwrap_or_default();
+            if !token.is_empty() && !instance::in_background(name) {
+                instance::ask(&format!("activate {token}"));
+            }
+            if instance::ask(&format!("command {name} {arg}")).is_some() {
+                return Some(0);
+            }
+            if !instance::starts_perch(name) {
+                return Some(1);
+            }
+            instance::start_for(name, arg);
+            None
         }
         _ => None,
     }

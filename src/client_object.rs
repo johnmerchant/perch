@@ -645,6 +645,8 @@ pub struct FrigateClientRust {
     attempt: u64,
     next_id: i32,
     outbox: Option<events::Outbox>,
+    /// A command waiting for the connection.
+    held_command: Option<(String, String)>,
 }
 
 /// Send a request on the current session and wait: the status (0 when
@@ -844,16 +846,31 @@ impl cxx_qt::Initialize for qobject::FrigateClient {
                 Some(tray::status(expanded))
             }
             instance::Request::Command(name, arg) => {
-                let _ = qt_thread.queue(move |this| {
-                    this.tray_command(QString::from(name.as_str()), QString::from(arg.as_str()));
-                });
+                let _ = qt_thread.queue(move |this| this.run_command(name, arg));
                 Some(String::new())
             }
         });
+        if let Some((name, arg)) = instance::started_for() {
+            // Once the interface is there to do it.
+            let _ = self
+                .qt_thread()
+                .queue(move |this| this.run_command(name, arg));
+        }
     }
 }
 
 impl qobject::FrigateClient {
+    /// Do a command from the tray, a launcher or the command line; one that
+    /// needs Frigate shows the window now and waits for the connection.
+    fn run_command(mut self: Pin<&mut Self>, name: String, arg: String) {
+        if instance::needs_frigate(&name) && !*self.connected() {
+            self.as_mut().rust_mut().held_command = Some((name, arg));
+            self.tray_command(QString::from("open"), QString::default());
+        } else {
+            self.tray_command(QString::from(name.as_str()), QString::from(arg.as_str()));
+        }
+    }
+
     fn start_connect(mut self: Pin<&mut Self>, password: Option<String>, remember: bool) {
         self.as_mut().migrate_setting();
         let Some(server) = self.rust().list.active().cloned() else {
@@ -905,6 +922,10 @@ impl qobject::FrigateClient {
                             this.as_mut().set_error(QString::from(e.as_str()));
                         }
                         this.as_mut().set_connected(true);
+                        let held = this.as_mut().rust_mut().held_command.take();
+                        if let Some((name, arg)) = held {
+                            this.as_mut().run_command(name, arg);
+                        }
                         this.as_mut().refresh_summary();
                         this.as_mut().refresh_tray();
                     }
@@ -990,6 +1011,7 @@ impl qobject::FrigateClient {
         session::set_current(None);
         self.as_mut().rust_mut().attempt += 1;
         self.as_mut().rust_mut().outbox = None;
+        self.as_mut().rust_mut().held_command = None;
         self.as_mut().set_busy(false);
         self.as_mut().set_online(false);
         self.as_mut().set_connected(false);
@@ -1236,6 +1258,7 @@ impl qobject::FrigateClient {
         session::set_current(None);
         self.as_mut().rust_mut().attempt += 1;
         self.as_mut().rust_mut().outbox = None;
+        self.as_mut().rust_mut().held_command = None;
         self.as_mut().set_online(false);
         self.as_mut().set_connected(false);
         self.as_mut().set_needs_login(true);
@@ -1434,6 +1457,7 @@ impl qobject::FrigateClient {
 
     pub fn started_in_background(&self) -> bool {
         std::env::args().any(|a| a == "--background")
+            || instance::started_for().is_some_and(|(name, _)| instance::in_background(&name))
     }
 
     pub fn autostart(&self) -> bool {

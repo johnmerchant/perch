@@ -11,6 +11,7 @@ import dev.johnmerchant.perch
 Kirigami.ScrollablePage {
     id: page
     title: qsTr("Live")
+    readonly property string windowTitle: App.live.group !== "" ? qsTr("Live · %1").arg(App.live.group) : title
 
     // A choice of how many columns.
     component ColumnsChoice: Kirigami.Action {
