@@ -208,9 +208,31 @@ fn picture(session: &session::Session, camera: &str) -> Result<Vec<u8>, session:
     }
 }
 
-/// The greeter is handed nothing but whole JPEGs.
+/// The greeter is handed nothing but whole JPEGs, of a size that costs it
+/// little memory: they were asked for 720 pixels high.
 fn is_jpeg(data: &[u8]) -> bool {
-    data.starts_with(b"\xff\xd8\xff") && data.ends_with(b"\xff\xd9")
+    data.starts_with(b"\xff\xd8\xff")
+        && data.ends_with(b"\xff\xd9")
+        && jpeg_size(data).is_some_and(|(w, h)| (1..=4096).contains(&w) && (1..=2160).contains(&h))
+}
+
+/// Width and height, from the first frame header.
+fn jpeg_size(data: &[u8]) -> Option<(u16, u16)> {
+    let two = |at: usize| Some(u16::from_be_bytes([*data.get(at)?, *data.get(at + 1)?]));
+    let mut at = 2;
+    loop {
+        let marker = two(at)?;
+        match marker {
+            // Start of frame; C4, C8 and CC are other things.
+            0xffc0..=0xffcf if !matches!(marker, 0xffc4 | 0xffc8 | 0xffcc) => {
+                return Some((two(at + 7)?, two(at + 5)?));
+            }
+            // The picture itself: its header should have come before.
+            0xffda => return None,
+            0xff01..=0xfffe => at += 2 + usize::from(two(at + 2)?),
+            _ => return None,
+        }
+    }
 }
 
 fn minute() -> u64 {
@@ -323,9 +345,24 @@ mod tests {
     }
 
     #[test]
-    fn only_whole_jpegs() {
-        assert!(is_jpeg(b"\xff\xd8\xff\xe0 picture \xff\xd9"));
-        assert!(!is_jpeg(b"\xff\xd8\xff\xe0 cut sho"));
+    fn only_whole_jpegs_of_a_sane_size() {
+        let jpeg = |width: u16, height: u16| {
+            let mut data = b"\xff\xd8\xff\xe0\x00\x04ab\xff\xc0\x00\x0b\x08".to_vec();
+            data.extend(height.to_be_bytes());
+            data.extend(width.to_be_bytes());
+            data.extend(b"\x01\x01\x11\x00\xff\xda picture \xff\xd9");
+            data
+        };
+        assert_eq!(jpeg_size(&jpeg(1280, 720)), Some((1280, 720)));
+        assert!(is_jpeg(&jpeg(1280, 720)));
+        assert!(!is_jpeg(&jpeg(65000, 65000)));
+        assert!(!is_jpeg(&jpeg(0, 720)));
+        let whole = jpeg(1280, 720);
+        for cut in 0..whole.len() {
+            assert!(!is_jpeg(&whole[..cut]));
+        }
+        assert!(!is_jpeg(b"\xff\xd8\xff\xd9"));
+        assert!(!is_jpeg(b"\xff\xd8\xff\xda\xff\xc0 no header \xff\xd9"));
         assert!(!is_jpeg(b"<html>"));
         assert!(!is_jpeg(b""));
     }
