@@ -1,9 +1,8 @@
 //! How Frigate's server is doing, from `/api/stats` and
 //! `/api/recordings/storage`: an overview to show, a few hours of history
-//! for the System page's charts, each camera's health, and the rules for
-//! health notifications (a camera offline for a minute, and back; storage
-//! running low). Pure functions over Frigate's JSON; `health_object` runs
-//! them.
+//! for the System page's charts, each camera's health, and when to say that
+//! storage runs low (what else can go wrong is in `watch`). Pure functions
+//! over Frigate's JSON; `health_object` runs them.
 //!
 //! Frigate's stats vary between versions and hardware, so every field is
 //! optional here: numbers come as numbers or as text ("12.5%", "57.0"),
@@ -16,9 +15,6 @@ use std::fmt::Write as _;
 
 /// Where Frigate keeps recordings: its key in `service.storage`.
 pub const RECORD_DIR: &str = "/media/frigate/recordings";
-
-/// A camera is offline this long (seconds) before Perch says so.
-pub const OFFLINE_GRACE: f64 = 60.0;
 
 /// How much history to keep for the charts (seconds).
 pub const HISTORY_SPAN: f64 = 3.0 * 3600.0;
@@ -603,67 +599,31 @@ pub fn series(list: &Value) -> Vec<Option<f64>> {
 
 // ---- Notifications --------------------------------------------------------
 
-/// Something to tell the user about the server.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Notice {
-    /// A camera has been offline for a minute.
-    Offline(String),
-    /// ... and is back.
-    Online(String),
-    /// Free space for recordings (MiB) fell below the threshold.
-    StorageLow(f64),
-}
-
-/// Decides health notifications, one per change: a camera offline for
-/// `OFFLINE_GRACE` seconds, then back online (only if its going offline was
-/// announced); storage below a threshold, again only after it has
-/// recovered.
+/// What is followed from one snapshot to the next: since when each camera
+/// is offline, and whether storage is low.
 #[derive(Default, Debug)]
 pub struct Monitor {
     /// Since when (Perch's clock) each offline camera has been offline.
     pub offline_since: BTreeMap<String, f64>,
-    announced: BTreeSet<String>,
     storage_low: bool,
 }
 
 impl Monitor {
     /// A new snapshot at `now`: each camera in it and whether it is offline
-    /// (cameras turned off are left out); whether to announce cameras.
-    pub fn cameras(&mut self, now: f64, cameras: &[(String, bool)], announce: bool) -> Vec<Notice> {
-        let mut out = Vec::new();
-        let seen: BTreeSet<&String> = cameras.iter().map(|(c, _)| c).collect();
-        // A camera gone from the stats (removed, or turned off) is neither.
-        self.offline_since.retain(|c, _| seen.contains(c));
-        let gone: Vec<String> = self
-            .announced
-            .iter()
-            .filter(|c| !seen.contains(c))
-            .cloned()
-            .collect();
-        for c in gone {
-            self.announced.remove(&c);
+    /// (cameras turned off are left out).
+    pub fn cameras(&mut self, now: f64, cameras: &[(String, bool)]) {
+        self.offline_since
+            .retain(|c, _| cameras.iter().any(|(id, off)| id == c && *off));
+        for (camera, _) in cameras.iter().filter(|(_, off)| *off) {
+            self.offline_since.entry(camera.clone()).or_insert(now);
         }
-        for (camera, offline) in cameras {
-            if *offline {
-                let since = *self.offline_since.entry(camera.clone()).or_insert(now);
-                if announce && now - since >= OFFLINE_GRACE && self.announced.insert(camera.clone())
-                {
-                    out.push(Notice::Offline(camera.clone()));
-                }
-            } else {
-                self.offline_since.remove(camera);
-                if self.announced.remove(camera) && announce {
-                    out.push(Notice::Online(camera.clone()));
-                }
-            }
-        }
-        out
     }
 
     /// Free space for recordings (MiB) against a threshold (MiB, 0 for
-    /// none). Recovers once there is 5% (and at least 1 GiB) more than
-    /// the threshold, so a disk hovering at the line notifies once.
-    pub fn storage(&mut self, free: Option<f64>, threshold: f64) -> Option<Notice> {
+    /// none): the space left, when it has just fallen below. Recovers once
+    /// there is 5% (and at least 1 GiB) more than the threshold, so a disk
+    /// hovering at the line notifies once.
+    pub fn storage(&mut self, free: Option<f64>, threshold: f64) -> Option<f64> {
         let free = free?;
         if threshold <= 0.0 {
             self.storage_low = false;
@@ -672,7 +632,7 @@ impl Monitor {
         if free < threshold {
             if !self.storage_low {
                 self.storage_low = true;
-                return Some(Notice::StorageLow(free));
+                return Some(free);
             }
         } else if free > threshold + (threshold * 0.05).max(1024.0) {
             self.storage_low = false;
@@ -924,46 +884,17 @@ mod tests {
     }
 
     #[test]
-    fn offline_cameras_notify_after_a_minute_once() {
+    fn follows_since_when_cameras_are_offline() {
         let mut m = Monitor::default();
         let snap = |off: bool| vec![("back".to_owned(), off), ("front".to_owned(), false)];
-        assert_eq!(m.cameras(0.0, &snap(true), true), vec![]);
-        assert_eq!(m.cameras(45.0, &snap(true), true), vec![]);
-        assert_eq!(
-            m.cameras(60.0, &snap(true), true),
-            vec![Notice::Offline("back".into())]
-        );
-        assert_eq!(m.cameras(75.0, &snap(true), true), vec![]);
-        assert_eq!(
-            m.cameras(90.0, &snap(false), true),
-            vec![Notice::Online("back".into())]
-        );
-        assert_eq!(m.cameras(105.0, &snap(false), true), vec![]);
-        // A blip shorter than a minute says nothing either way.
-        assert_eq!(m.cameras(120.0, &snap(true), true), vec![]);
-        assert_eq!(m.cameras(150.0, &snap(false), true), vec![]);
-        assert_eq!(m.cameras(300.0, &snap(false), true), vec![]);
-    }
-
-    #[test]
-    fn offline_cameras_stay_quiet_when_not_wanted() {
-        let mut m = Monitor::default();
-        let off = vec![("back".to_owned(), true)];
-        assert_eq!(m.cameras(0.0, &off, false), vec![]);
-        assert_eq!(m.cameras(120.0, &off, false), vec![]);
-        // Never announced offline, so never announced back.
-        assert_eq!(
-            m.cameras(130.0, &[("back".to_owned(), false)], true),
-            vec![]
-        );
-        // Turned on later: it says so once the camera has been out a minute.
-        assert_eq!(m.cameras(140.0, &off, true), vec![]);
-        assert_eq!(
-            m.cameras(200.0, &off, true),
-            vec![Notice::Offline("back".into())]
-        );
-        // Turned off in Frigate (left out of the snapshot): forgotten, quietly.
-        assert_eq!(m.cameras(210.0, &[], true), vec![]);
+        m.cameras(10.0, &snap(true));
+        m.cameras(25.0, &snap(true));
+        assert_eq!(m.offline_since, BTreeMap::from([("back".to_owned(), 10.0)]));
+        m.cameras(40.0, &snap(false));
+        assert!(m.offline_since.is_empty());
+        // Turned off in Frigate (left out of the snapshot): forgotten.
+        m.cameras(55.0, &snap(true));
+        m.cameras(70.0, &[]);
         assert!(m.offline_since.is_empty());
     }
 
@@ -972,19 +903,13 @@ mod tests {
         let mut m = Monitor::default();
         let gb = 1024.0;
         assert_eq!(m.storage(Some(50.0 * gb), 20.0 * gb), None);
-        assert_eq!(
-            m.storage(Some(19.0 * gb), 20.0 * gb),
-            Some(Notice::StorageLow(19.0 * gb))
-        );
+        assert_eq!(m.storage(Some(19.0 * gb), 20.0 * gb), Some(19.0 * gb));
         assert_eq!(m.storage(Some(18.0 * gb), 20.0 * gb), None);
         // Hovering just over the line is not recovery.
         assert_eq!(m.storage(Some(20.5 * gb), 20.0 * gb), None);
         assert_eq!(m.storage(Some(19.5 * gb), 20.0 * gb), None);
         assert_eq!(m.storage(Some(22.0 * gb), 20.0 * gb), None);
-        assert_eq!(
-            m.storage(Some(19.0 * gb), 20.0 * gb),
-            Some(Notice::StorageLow(19.0 * gb))
-        );
+        assert_eq!(m.storage(Some(19.0 * gb), 20.0 * gb), Some(19.0 * gb));
         // Off, and nothing known.
         assert_eq!(m.storage(Some(1.0), 0.0), None);
         assert_eq!(m.storage(None, 20.0 * gb), None);

@@ -15,11 +15,18 @@ static STATE: Mutex<String> = Mutex::new(String::new());
 /// When each camera's snapshot was last fetched (or is being fetched).
 static FETCHED: Mutex<Option<HashMap<String, Instant>>> = Mutex::new(None);
 
+/// What is wrong now (`watch::Watch::problems`), for the popup.
+static PROBLEMS: Mutex<Value> = Mutex::new(Value::Null);
+
+pub fn set_problems(problems: Value) {
+    *crate::sync::lock(&PROBLEMS) = problems;
+}
+
 pub fn set_state(json: String) {
     *crate::sync::lock(&STATE) = json;
 }
 
-fn snapshot_path(camera: &str) -> PathBuf {
+pub fn snapshot_path(camera: &str) -> PathBuf {
     cache_dir().join("tray").join(format!("{camera}.jpg"))
 }
 
@@ -28,6 +35,7 @@ fn snapshot_path(camera: &str) -> PathBuf {
 pub fn status(expanded: bool) -> String {
     let mut state: Value = serde_json::from_str(&crate::sync::lock(&STATE)).unwrap_or(json!({}));
     state["running"] = json!(true);
+    state["problems"] = crate::sync::lock(&PROBLEMS).clone();
     let every = if expanded {
         Duration::from_secs(3)
     } else {

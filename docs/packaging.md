@@ -128,6 +128,7 @@ Every package installs its files with one shared script,
 - the KNotifications event file
 - the AppStream metainfo
 - every icon under `data/icons/`
+- the KRunner source, `share/krunner/dbusplugins/dev.johnmerchant.Perch.desktop`
 - the licence
 - the Plasma tray applet (`plasmoid/package/`) and desktop widget
   (`plasmoid/cameras/`), each with the QML they share (`plasmoid/shared/`),
@@ -214,6 +215,10 @@ signal, which the sandbox lets out. The media player's name,
 `org.mpris.MediaPlayer2.dev.johnmerchant.Perch`, is one Flatpak lets every
 app own that is named after it.
 
+**KRunner:** Flatpak exports `share/krunner/dbusplugins`, and lets an app own
+bus names below its id, so `dev.johnmerchant.Perch.KRunner` needs no
+permission.
+
 **Single instance:** `src/instance.rs` binds an abstract Unix socket,
 `dev.johnmerchant.Perch-<uid>`. Abstract sockets belong to the network namespace,
 and `--share=network` keeps the sandbox in the host's. Every copy of Perch,
@@ -273,6 +278,10 @@ fetches the KDE runtime from Flathub.
   under the snap, so in a snap `src/instance.rs` binds
   `snap.perch.perch-<uid>` instead. A snap and an unconfined Perch don't see
   each other's socket.
+
+- **No KRunner results:** a strictly confined snap can neither install a
+  KRunner source nor own a name on the session bus without the store's
+  leave, so that setting is hidden in the Snap.
 
 CI builds it with `snapcore/action-build`, installs it on the runner with
 `snap install --dangerous`, and runs the smoke test against `/snap/bin/perch`

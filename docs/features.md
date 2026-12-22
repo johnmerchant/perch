@@ -79,8 +79,14 @@
   disks; version and updates, service logs, and restarting Frigate.
   Every figure follows Frigate's stats as it takes them (every 15 s),
   updated in place.
-  Optional notifications when a camera has been offline for a minute (and
-  when it is back) and when space for recordings runs low.
+  Optional notification when space for recordings runs low.
+- **Health watch**: tells you, once, when Frigate has stopped watching, and
+  when it is over: the server cannot be reached, has stopped or wants a new
+  login; a camera is offline or frozen, or Frigate skips all its frames;
+  and, if you turn them on, a camera is black, covered or has moved. What is
+  wrong now shows in the tray popup and on the System page. Settings has
+  which checks and cameras, and how long a fault must last. The last two
+  checks look at one small picture of each camera every 3 minutes.
 - **Tray and notifications**: on Plasma, a system tray applet with a
   symbolic icon that marks waiting alerts, and a popup of every camera's
   latest picture and the day's alerts (open one, or mark it reviewed).
@@ -89,6 +95,14 @@
   open the item or mark it reviewed; they can be paused from the tray or
   the menu. Closing the window keeps Perch running, and it can start with
   the session.
+- **KRunner**: while Perch runs, type a camera's name in KRunner or the
+  application launcher to open it or its history, or an object, camera and
+  time to find what Frigate tracked: "person", "person yesterday", "car
+  driveway today", "dog last night", "front door last 2 hours". Each result
+  shows its picture, camera and time, and opens in Perch. Every word has to
+  be one Perch knows, so nothing else you type is sent to Frigate. Settings,
+  Search turns it off. KRunner looks for new sources when it starts, so log
+  out and in once after installing. The Snap can't offer this.
 - **Desktop widget**: on Plasma, "Perch Cameras", for the desktop or a
   panel (right-click, Add Widgets): one camera or a few in a grid, each in
   its true shape, with or without names; a click opens one in Perch. It

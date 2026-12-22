@@ -30,8 +30,8 @@ rustix = { version = "1.1", features = ["event", "process"] }
 nix = { version = "0.32", default-features = false, features = ["socket"] }
 log = "0.4"
 # The task manager's badge (src/taskbar.rs) and playback controls
-# (src/recording.rs). Already in the tree, and libdbus already linked, for
-# keyring's Secret Service.
+# (src/recording.rs), and KRunner's interface (src/krunner.rs): the system's
+# libdbus, which keyring already uses.
 dbus = "0.9"
 
 [build-dependencies]
