@@ -230,7 +230,10 @@ Rectangle {
             width: aspect > 0 ? Math.min(roomWidth, roomHeight * aspect) : roomWidth
             height: aspect > 0 ? width / aspect : roomHeight
             fillMode: aspect > 0 ? VideoOutput.Stretch : VideoOutput.PreserveAspectFit
-            endOfStreamPolicy: VideoOutput.KeepLastFrame
+            // Since Qt 6.9; Debian 13 has 6.8. Without it, the picture saved
+            // last stands in for the last frame.
+            readonly property bool keepsLastFrame: "endOfStreamPolicy" in output
+            Component.onCompleted: if (keepsLastFrame) output.endOfStreamPolicy = VideoOutput.KeepLastFrame
             visible: !view.adjusted
         }
         MultiEffect {
@@ -255,7 +258,7 @@ Rectangle {
         sourceComponent: LastPicture {
             camera: view.liveCamera
             reconnecting: view._flowed || view._failures > 0
-            video: view._flowed ? output : null
+            video: view._flowed && output.keepsLastFrame ? output : null
             videoTime: view._lastSeen
             latest: view.fallbackImage
         }
