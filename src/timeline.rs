@@ -406,10 +406,11 @@ pub fn next_start<'a>(
 }
 
 /// The names of what the item at `position` shows, an alert's before a
-/// detection's. Playing starts a few seconds early, which counts.
+/// detection's. Playing starts 5 seconds early and History asks for a time
+/// rounded down to 5 seconds, so up to 10 before the item counts.
 pub fn happening<'a>(items: impl Iterator<Item = &'a Item>, position: f64) -> String {
     items
-        .filter(|i| i.start - 6.0 <= position && position <= i.end)
+        .filter(|i| i.start - 10.0 <= position && position <= i.end)
         .max_by(|a, b| {
             (a.alert, a.start)
                 .partial_cmp(&(b.alert, b.start))
@@ -1478,7 +1479,7 @@ mod tests {
         ];
         assert_eq!(happening(items.iter(), 50.0), "");
         // Playing starts a little before the item does.
-        assert_eq!(happening(items.iter(), 95.0), "Person");
+        assert_eq!(happening(items.iter(), 90.0), "Person");
         // The alert before the detection.
         assert_eq!(happening(items.iter(), 130.0), "Person");
         assert_eq!(happening(items.iter(), 180.0), "Dog");

@@ -114,8 +114,9 @@ echo "== History"
 start history
 within 30 "it is a media player" named
 within 5 "there is a next one" has 'CanGoNext +variant +boolean true'
-ask Previous
-within 10 "the one before plays" said 'string "xesam:title" +variant +string ".* detected"'
+# Asked again until the timeline has its items.
+previous() { ask Previous; sleep 1; said 'string "xesam:title" +variant +string "[^"]* detected"'; }
+within 5 "the one before plays" previous
 target/debug/perch --tray section settings
 within 5 "left, it is no media player" unnamed
 stop

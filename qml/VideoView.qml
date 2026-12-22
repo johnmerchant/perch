@@ -51,7 +51,7 @@ Rectangle {
     onWindowHiddenChanged: if (windowHidden && !live && playing) media.pause()
     Loader {
         active: !view.live && view.recordingOf !== "" && App.settings.mediaControls
-        sourceComponent: RecordingControls { view: view }
+        sourceComponent: RecordingControls { video: view }
     }
 
     readonly property bool playing: media.playbackState === MediaPlayer.PlayingState

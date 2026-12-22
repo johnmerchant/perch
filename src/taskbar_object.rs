@@ -7,6 +7,7 @@
 // `unsafe_code = "deny"` is lifted for this file only.
 #![allow(
     unsafe_code,
+    clippy::float_cmp,
     clippy::multiple_unsafe_ops_per_block,
     clippy::unnecessary_box_returns
 )]
