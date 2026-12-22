@@ -119,6 +119,8 @@ for good_for in $(seq $minute $(( minute + 2 ))); do
 done
 shot lock-screen "$PWD"/tools/plasma-check/Wallpaper.qml 800x450 \
     "{\"file\":\"$wallpaper/main.qml\",\"host\":\"kscreenlocker_greet\"}"
+shot problems "$work/usr/share/plasma/plasmoids/dev.johnmerchant.perch.tray/contents/ui/ProblemList.qml" 400x220 \
+    '{"problems":[{"title":"Driveway is offline","text":"Frigate gets no frames from it.","icon":"network-disconnect","since":1700000000},{"title":"Backyard may have moved","text":"It no longer shows its usual view.","icon":"transform-move","since":1700000000}]}'
 applet widget dev.johnmerchant.perch.cameras planar
 applet widget-panel dev.johnmerchant.perch.cameras horizontal
 applet tray dev.johnmerchant.perch.tray planar

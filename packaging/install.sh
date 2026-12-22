@@ -28,6 +28,9 @@ install -Dm644 "$src/data/knotifications6/perch.notifyrc" \
     "$root/share/knotifications6/perch.notifyrc"
 install -Dm644 "$src/data/metainfo/dev.johnmerchant.Perch.metainfo.xml" \
     "$root/share/metainfo/dev.johnmerchant.Perch.metainfo.xml"
+# Perch's results in KRunner.
+install -Dm644 "$src/data/krunner/dbusplugins/dev.johnmerchant.Perch.desktop" \
+    "$root/share/krunner/dbusplugins/dev.johnmerchant.Perch.desktop"
 
 # Every icon under data/icons (the app icon, the alert icon, and any symbolic
 # or sized variants added later).

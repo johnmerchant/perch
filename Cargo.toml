@@ -23,14 +23,15 @@ keyring = { version = "3", features = ["sync-secret-service", "crypto-openssl"] 
 tiny_http = "0.12"
 tungstenite = { version = "0.30", features = ["native-tls"] }
 getrandom = "0.4"
-# The lock screen's state (src/lock.rs). In the tree for keyring already.
-dbus = "0.9"
 # getuid for the instance socket (src/instance.rs).
 rustix = { version = "1.1", features = ["process"] }
 # SO_PEERCRED for the same: rustix's UCred can't hold the pid 0 a peer
 # outside a Flatpak sandbox has. (0.29: already in the tree.)
 nix = { version = "0.32", default-features = false, features = ["socket"] }
 log = "0.4"
+# KRunner's D-Bus interface (src/krunner.rs) and the lock screen's state
+# (src/lock.rs): the system's libdbus, which keyring already uses.
+dbus = "0.9"
 
 [build-dependencies]
 cxx-qt-build = "0.10"

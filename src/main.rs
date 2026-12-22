@@ -13,6 +13,9 @@ mod grid_object;
 mod health;
 mod health_object;
 mod instance;
+mod krunner;
+mod krunner_object;
+mod krunner_query;
 mod live;
 mod live_object;
 mod lock;
@@ -24,6 +27,7 @@ mod movement;
 mod movement_object;
 mod native;
 mod period;
+mod pictures;
 mod popup;
 mod proxy;
 mod request_object;
@@ -33,6 +37,8 @@ mod sync;
 mod timeline;
 mod tray;
 mod variant;
+mod view;
+mod watch;
 
 fn main() {
     // The tray applet's commands: answered by the running copy.
