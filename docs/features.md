@@ -11,7 +11,8 @@
   pan (Ctrl and the wheel or a pinch, up to 8×; +, − and 0 on the
   keyboard), brightness, contrast and saturation kept per camera, the
   camera's switches (detection, recording, snapshots, audio, alerts,
-  detections), PTZ controls where the camera has them, and its recent
+  detections), PTZ controls where the camera has them (and, if you turn
+  it on, a gamepad or joystick: see [Gamepad](#gamepad)), and its recent
   activity. Open any camera in a window of its own, as many as you like.
 - **Saving power and data** (Settings, off by default): on battery or in
   Power Saver mode, and on a metered network, the grid shows snapshots in
@@ -140,6 +141,23 @@ expires.
 
 Not done: Frigate's configuration editor, user management, and two-way
 audio.
+
+## Gamepad
+
+Settings, "Gamepad" (off by default). On the page of a PTZ camera, with
+Perch's window in front:
+
+- **Left stick or D-pad**: pan and tilt. **Triggers or right stick**: zoom.
+- **Face buttons**: the first four presets. **Shoulder buttons**: the
+  previous and next preset. **Start or Select**: stop.
+- With a joystick, its trigger stops, the next four buttons are presets,
+  and twisting it zooms.
+
+Letting go stops the camera; so does unplugging the gamepad, leaving the
+page or the window, and quitting. Frigate moves cameras at one speed, one
+direction at a time, so how far you push does not matter. Perch opens the
+gamepad only on that page. The snap needs
+`sudo snap connect perch:joystick`.
 
 ## Playback sources
 

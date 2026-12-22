@@ -34,6 +34,9 @@ isn't first on `PATH`.
   settings), which address to use, and custom headers.
 - `src/events.rs`: Frigate's event websocket (reviews, camera state, stats),
   kept alive with pings and reconnected at once when it drops.
+- `src/gamepad.rs`, `src/gamepad_object.rs`: PTZ by gamepad, read from the
+  kernel's joystick devices (`/dev/input/js*`) by a thread that lives only
+  while a PTZ camera's page is in front.
 - `src/proxy.rs`: a local HTTP server, private to the app, that streams
   recordings and go2rtc's live MSE video to Qt Multimedia.
 - `src/client_object.rs`: the `FrigateClient` QML element, which runs all of
@@ -97,6 +100,9 @@ It runs offscreen and beside your own Perch. Under `kwin_wayland --virtual`
 with `QT_QPA_PLATFORM=wayland`, the video plays too, which is how the
 README's screenshots are made.
 
+`tools/gamepad-check.sh` (also in CI) moves the mock's PTZ camera with a
+made-up gamepad and checks that every way of letting go stops it.
+
 `tools/plasma-check.sh` (also run by CI) draws the Plasma parts as packages
 install them, on a session bus of its own, into `target/plasma-check`:
 
@@ -143,6 +149,9 @@ For screenshots and headless checks (for example under
   beside it as `file-1.png` and so on.
 - `PERCH_POWER` pretends to be on `battery`, in `powersaver` mode or on a
   `metered` network (several with commas; anything else for none).
+- `PERCH_INPUT_ROOT` is a directory to look for gamepads in, in place of `/`
+  (`sys/class/input/js0/device/...` and `dev/input/js0`, which can be a
+  pipe).
 - `PERCH_LOG` sets how much Perch says on standard error: `error`, `warn`,
   `info` (the default) or `debug`; `trace` adds the libraries' own.
 
