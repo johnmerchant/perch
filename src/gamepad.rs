@@ -234,10 +234,8 @@ struct Event {
 const EVENT_SIZE: usize = 8;
 
 impl Event {
-    fn parse(b: &[u8]) -> Option<Self> {
-        let &[_, _, _, _, low, high, kind, number] = b else {
-            return None;
-        };
+    fn parse(b: &[u8; EVENT_SIZE]) -> Option<Self> {
+        let &[_, _, _, _, low, high, kind, number] = b;
         let axis = match kind & 0x7f {
             1 => false,
             2 => true,
@@ -579,7 +577,9 @@ fn read(device: &mut File) -> std::io::Result<Vec<Event>> {
     match device.read(&mut buffer) {
         Ok(0) => Err(ErrorKind::UnexpectedEof.into()),
         Ok(n) => Ok(buffer[..n]
-            .chunks_exact(EVENT_SIZE)
+            .as_chunks()
+            .0
+            .iter()
             .filter_map(Event::parse)
             .collect()),
         Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) => {
@@ -599,12 +599,17 @@ pub fn run(root: &Path, control: &Control, send: impl Fn(&str), say: impl Fn(Sta
             said = Some(status);
         }
     };
+    let send_all = |commands: Vec<String>| {
+        for c in &commands {
+            send(c);
+        }
+    };
     let mut open_device: Option<(File, Driver)> = None;
     loop {
         let (options, end) = lock(&control.state).clone();
         if end {
             if let Some((_, driver)) = &mut open_device {
-                driver.halt().iter().for_each(|c| send(c));
+                send_all(driver.halt());
             }
             return;
         }
@@ -624,7 +629,7 @@ pub fn run(root: &Path, control: &Control, send: impl Fn(&str), say: impl Fn(Sta
         };
         if driver.options != options {
             // Not mid-move: an axis may now mean the other way.
-            driver.halt().iter().for_each(|c| send(c));
+            send_all(driver.halt());
             driver.options = options;
         }
         wait(control, Some(device), driver.wait(Instant::now()));
@@ -646,7 +651,7 @@ pub fn run(root: &Path, control: &Control, send: impl Fn(&str), say: impl Fn(Sta
                 commands
             }
         };
-        commands.iter().for_each(|c| send(c));
+        send_all(commands);
         if open_device.is_none() {
             wait(control, None, Some(LOOK_EVERY));
         }
@@ -684,10 +689,10 @@ mod tests {
                 Axis::ZoomInTrigger | Axis::ZoomOutTrigger
             );
             let value = if trigger { -32767 } else { 0 };
-            assert!(d.event(axis(number, value), now).is_empty());
+            assert_eq!(d.event(axis(number, value), now), NOTHING);
         }
         for number in 0..d.buttons.len() {
-            assert!(d.event(button(number, false), now).is_empty());
+            assert_eq!(d.event(button(number, false), now), NOTHING);
         }
         (d, now)
     }
@@ -711,6 +716,8 @@ mod tests {
     }
 
     const LATER: Duration = Duration::from_secs(1);
+    /// No commands.
+    const NOTHING: [&str; 0] = [];
 
     #[test]
     fn reads_capabilities() {
@@ -767,26 +774,25 @@ mod tests {
         assert!(e.axis && e.initial);
         assert_eq!((e.number, e.value), (5, -32767));
         assert_eq!(Event::parse(&[0; 8]), None);
-        assert_eq!(Event::parse(&[0; 7]), None);
     }
 
     #[test]
     fn moves_while_the_stick_is_held_and_stops_at_rest() {
         let (mut d, t) = driver(PAD_ABS, PAD_KEY);
-        assert!(d.event(axis(0, 8000), t).is_empty(), "in the dead zone");
+        assert_eq!(d.event(axis(0, 8000), t), NOTHING, "in the dead zone");
         assert_eq!(d.event(axis(0, -20000), t), ["MOVE_LEFT"]);
-        assert!(d.event(axis(0, -32767), t).is_empty(), "once is enough");
+        assert_eq!(d.event(axis(0, -32767), t), NOTHING, "once is enough");
         // A little less than the dead zone does not flicker.
-        assert!(d.event(axis(0, -9000), t).is_empty());
+        assert_eq!(d.event(axis(0, -9000), t), NOTHING);
         assert_eq!(d.event(axis(0, -1000), t), ["STOP"]);
-        assert!(d.halt().is_empty(), "already stopped");
+        assert_eq!(d.halt(), NOTHING, "already stopped");
     }
 
     #[test]
     fn one_direction_at_a_time() {
         let (mut d, t) = driver(PAD_ABS, PAD_KEY);
         assert_eq!(d.event(axis(1, -20000), t), ["MOVE_UP"]);
-        assert!(d.event(axis(0, 21000), t).is_empty(), "not much stronger");
+        assert_eq!(d.event(axis(0, 21000), t), NOTHING, "not much stronger");
         // Much stronger: the other way, once some time has passed.
         assert_eq!(d.event(axis(0, 32767), t), ["STOP"]);
         assert!(!d.wait(t).unwrap().is_zero());
@@ -821,18 +827,18 @@ mod tests {
     fn presets_and_stop() {
         let (mut d, t) = driver(PAD_ABS, PAD_KEY);
         assert_eq!(d.event(button(1, true), t), ["preset_street"]);
-        assert!(d.event(button(1, false), t).is_empty());
-        assert!(d.event(button(3, true), t).len() == 1);
-        assert!(d.event(button(2, true), t).is_empty(), "no fourth preset");
+        assert_eq!(d.event(button(1, false), t), NOTHING);
+        assert_eq!(d.event(button(3, true), t).len(), 1);
+        assert_eq!(d.event(button(2, true), t), NOTHING, "no fourth preset");
         // Shoulders step through them from the last one.
         assert_eq!(d.event(button(5, true), t), ["preset_gate"]);
         assert_eq!(d.event(button(4, true), t), ["preset_drive"]);
         // A preset or stop takes over from a held stick until it is let go.
         assert_eq!(d.event(axis(0, 32767), t), ["MOVE_RIGHT"]);
         assert_eq!(d.event(button(0, true), t), ["STOP", "preset_gate"]);
-        assert!(d.event(axis(0, 32000), t + LATER).is_empty());
+        assert_eq!(d.event(axis(0, 32000), t + LATER), NOTHING);
         assert_eq!(d.event(button(7, true), t + LATER), ["STOP"]);
-        assert!(d.event(axis(0, 0), t + LATER).is_empty());
+        assert_eq!(d.event(axis(0, 0), t + LATER), NOTHING);
         assert_eq!(d.event(axis(0, 32000), t + LATER), ["MOVE_RIGHT"]);
     }
 
@@ -845,16 +851,16 @@ mod tests {
             initial: true,
             ..axis(0, 32767)
         };
-        assert!(d.event(held, now).is_empty());
-        assert!(d.event(axis(0, 30000), now).is_empty());
-        assert!(d.event(axis(0, 0), now).is_empty());
+        assert_eq!(d.event(held, now), NOTHING);
+        assert_eq!(d.event(axis(0, 30000), now), NOTHING);
+        assert_eq!(d.event(axis(0, 0), now), NOTHING);
         assert_eq!(d.event(axis(0, 30000), now), ["MOVE_RIGHT"]);
         // A button held when it was opened is not a press.
         let held = Event {
             initial: true,
             ..button(7, true)
         };
-        assert!(d.event(held, now).is_empty());
+        assert_eq!(d.event(held, now), NOTHING);
     }
 
     #[test]
@@ -862,9 +868,9 @@ mod tests {
         let (mut d, t) = driver(PAD_ABS, PAD_KEY);
         assert_eq!(d.event(axis(0, 32767), t), ["MOVE_RIGHT"]);
         assert_eq!(d.wait(t), Some(SILENT));
-        assert!(d.tick(t + SILENT / 2).is_empty());
+        assert_eq!(d.tick(t + SILENT / 2), NOTHING);
         assert_eq!(d.tick(t + SILENT), ["STOP"]);
-        assert!(d.tick(t + SILENT * 2).is_empty());
+        assert_eq!(d.tick(t + SILENT * 2), NOTHING);
         assert_eq!(d.wait(t + SILENT * 2), None);
     }
 
@@ -899,13 +905,13 @@ mod tests {
             };
             for _ in 0..20_000 {
                 now += Duration::from_millis(u64::from(next() % 200));
-                let bytes = (next() as u16).to_ne_bytes();
-                let kind = [1, 2, 2, 2, 0x81, 0x82][next() as usize % 6];
-                let number = next() as u8 % 16;
-                let raw = [0, 0, 0, 0, bytes[0], bytes[1], kind, number];
+                let [low, high, ..] = next().to_le_bytes();
+                let [kind, number, ..] = next().to_le_bytes();
+                let kind = [1, 2, 2, 2, 0x81, 0x82][usize::from(kind) % 6];
+                let raw = [0, 0, 0, 0, low, high, kind, number % 16];
                 let commands = d.event(Event::parse(&raw).unwrap(), now);
                 check(commands);
-                if next() % 50 == 0 {
+                if next().is_multiple_of(50) {
                     let commands = d.halt();
                     assert!(!check(commands));
                 }
