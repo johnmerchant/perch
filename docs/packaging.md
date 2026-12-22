@@ -462,3 +462,10 @@ PERCH_SIGNING_KEY="$(cat test-key.asc)" PERCH_SIGNING_PASSPHRASE=... \
 `ssh://aur@aur.archlinux.org/perch.git` (an empty repository claims the
 name), copy in the release's `PKGBUILD`, rename `SRCINFO` to `.SRCINFO`, and
 commit and push both.
+
+## Installing the Snap
+
+The Snap isn't on the Snap Store yet. Install it from a release with
+`sudo snap install --dangerous perch_*_amd64.snap`, then let it use the
+desktop's secret store with `sudo snap connect perch:password-manager-service`.
+It doesn't update itself.
