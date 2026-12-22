@@ -66,6 +66,17 @@ QtObject {
         rules: app.settings.alertRules
         active: app.settings.alertActions
     }
+    /// Saves clips of alerts to a folder here, while turned on.
+    readonly property LocalCopies copies: LocalCopies {
+        active: app.settings.localCopies
+        folder: app.settings.copiesFolder
+        detections: app.settings.copiesDetections
+        skipCameras: app.settings.copiesSkipCameras
+        skipLabels: app.settings.copiesSkipLabels
+        days: app.settings.copiesDays
+        limitGb: app.settings.copiesLimitGb
+        spareMetered: app.settings.copiesSpareMetered
+    }
 
     /// The video codecs this system's FFmpeg decodes. Fedora's and
     /// openSUSE's own builds leave H.264 and H.265 out.

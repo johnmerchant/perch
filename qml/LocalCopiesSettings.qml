@@ -52,7 +52,7 @@ ColumnLayout {
         }
         FormCard.FormSpinBoxDelegate {
             visible: root.on
-            label: qsTr("Keep for (days)")
+            label: qsTr("Days to keep them")
             from: 1; to: 3650
             value: App.settings.copiesDays
             onValueChanged: App.settings.copiesDays = value

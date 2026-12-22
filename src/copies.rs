@@ -19,7 +19,7 @@ use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// Recordings are written in segments of about ten seconds, some time after
@@ -379,6 +379,10 @@ fn now() -> f64 {
 
 impl Worker {
     fn run(mut self, rx: &mpsc::Receiver<Message>) {
+        // Turned off and on again, the last one may still be finishing:
+        // only one at a time has the list.
+        static ONE: Mutex<()> = Mutex::new(());
+        let _one = crate::sync::lock(&ONE);
         self.index = Index::load(&self.index_file);
         if self.index.since <= 0.0 {
             self.index.since = now();
@@ -534,6 +538,9 @@ impl Worker {
 
     /// Try the clip that has waited longest.
     fn next_job(&mut self) {
+        if self.signals.interrupted() {
+            return;
+        }
         let Some(session) = (self.sessions)() else {
             return;
         };
@@ -648,7 +655,8 @@ impl Worker {
         );
         let answer = session
             .send_within("GET", &path, None, &[], ANSWER_WITHIN, WHOLE_WITHIN)
-            .map_err(|e| Fault::Rest(format!("could not reach Frigate: {e}")))?;
+            // It answered a moment ago: this clip's trouble, not all clips'.
+            .map_err(|e| Fault::Retry(format!("Frigate did not send it: {e}")))?;
         if !answer.status().is_success() {
             return Err(Fault::Retry(format!(
                 "Frigate answered HTTP {}",
@@ -750,10 +758,15 @@ impl Worker {
     fn make_room(&mut self, incoming: u64) {
         let before = self.index.files.len();
         // Of files on a disk that isn't there now, keep track.
-        self.index.files.retain(|f| {
-            untouched(f) || !f.path.parent().is_some_and(Path::is_dir)
-        });
-        let sizes: Vec<(f64, u64)> = self.index.files.iter().map(|f| (f.start, f.bytes)).collect();
+        self.index
+            .files
+            .retain(|f| untouched(f) || !f.path.parent().is_some_and(Path::is_dir));
+        let sizes: Vec<(f64, u64)> = self
+            .index
+            .files
+            .iter()
+            .map(|f| (f.start, f.bytes))
+            .collect();
         let mut gone = to_delete(
             &sizes,
             now(),
@@ -800,7 +813,8 @@ mod tests {
     struct Scratch(PathBuf);
     impl Scratch {
         fn new(name: &str) -> Self {
-            let dir = std::env::temp_dir().join(format!("perch-copies-{}-{name}", std::process::id()));
+            let dir =
+                std::env::temp_dir().join(format!("perch-copies-{}-{name}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(dir.join("clips")).unwrap();
             Self(dir)
@@ -906,8 +920,14 @@ mod tests {
         w.next_job();
         let names = scratch.names();
         assert_eq!(names.len(), 1, "{names:?} {}", w.status.error);
-        assert!(names[0].ends_with(" Front Door - Person (15abcdef).mp4"), "{names:?}");
-        assert_eq!(std::fs::read(scratch.clips().join(&names[0])).unwrap(), video(200_000));
+        assert!(
+            names[0].ends_with(" Front Door - Person (15abcdef).mp4"),
+            "{names:?}"
+        );
+        assert_eq!(
+            std::fs::read(scratch.clips().join(&names[0])).unwrap(),
+            video(200_000)
+        );
         assert_eq!(w.status.last, names[0]);
         // Not again, now or after a restart.
         w.add(i.clone(), Duration::ZERO);
@@ -986,7 +1006,10 @@ mod tests {
         let base = format!("http://{}", closed.local_addr().unwrap());
         drop(closed);
         let mut w = worker(&scratch, &Session::new(&base, "", &base, Vec::new()));
-        w.add(item("1.5-a", "front", "alert", &[], now() - 100.0), Duration::ZERO);
+        w.add(
+            item("1.5-a", "front", "alert", &[], now() - 100.0),
+            Duration::ZERO,
+        );
         w.next_job();
         assert_eq!((w.jobs.len(), w.jobs[0].tries), (1, 0));
         assert!(w.rest_until.is_some() && w.next_wait() > Duration::from_secs(60));
@@ -1040,10 +1063,22 @@ mod tests {
 
     #[test]
     fn names_are_safe_and_short() {
-        let evil = item("../../x", "../etc/\u{0}pass\nwd", "alert", &["a/b", "é😀"], 0.0);
+        let evil = item(
+            "../../x",
+            "../etc/\u{0}pass\nwd",
+            "alert",
+            &["a/b", "é😀"],
+            0.0,
+        );
         let name = file_name("2026-12-21 14.03.22", &evil);
-        assert!(!name.contains('/') && !name.contains(char::is_control), "{name:?}");
-        assert!(name.starts_with("2026-12-21 14.03.22 ") && name.ends_with("(x).mp4"), "{name:?}");
+        assert!(
+            !name.contains('/') && !name.contains(char::is_control),
+            "{name:?}"
+        );
+        assert!(
+            name.starts_with("2026-12-21 14.03.22 ") && name.ends_with("(x).mp4"),
+            "{name:?}"
+        );
         let long = "ж".repeat(500);
         let long = item("1.5-a", &long, "alert", &[&long], 0.0);
         assert!(file_name("2026-12-21 14.03.22", &long).len() < 200);
@@ -1081,7 +1116,11 @@ mod tests {
         let old = now() - 90.0 * 86_400.0;
         let mut saved = |name: &str, bytes: u64| {
             let path = scratch.clips().join(name);
-            w.index.files.push(Saved { path: path.clone(), bytes, start: old });
+            w.index.files.push(Saved {
+                path: path.clone(),
+                bytes,
+                start: old,
+            });
             path
         };
         std::fs::write(saved("ours.mp4", 4), "ours").unwrap();
@@ -1091,7 +1130,11 @@ mod tests {
         std::os::unix::fs::symlink(&secret, saved("link.mp4", 4)).unwrap();
         saved("moved.mp4", 4);
         let unplugged = scratch.0.join("unplugged/there.mp4");
-        w.index.files.push(Saved { path: unplugged, bytes: 4, start: old });
+        w.index.files.push(Saved {
+            path: unplugged,
+            bytes: 4,
+            start: old,
+        });
         std::fs::write(scratch.clips().join("theirs.mp4"), "theirs").unwrap();
         w.make_room(0);
         assert_eq!(scratch.names(), ["edited.mp4", "link.mp4", "theirs.mp4"]);
@@ -1112,6 +1155,11 @@ mod tests {
         assert_eq!(w.next_wait(), TICK);
         w.next_job();
         assert!(scratch.names().is_empty() && w.jobs.len() == 1);
+        // And one it comes in the middle of.
+        let job = w.jobs.remove(0);
+        assert_eq!(w.save(&session, &job, "clip.mp4"), Err(Fault::Interrupted));
+        assert!(scratch.names().is_empty() && w.index.partial.is_none());
+        w.jobs.push(job);
         w.signals.hold.store(false, Ordering::Relaxed);
         w.next_job();
         assert_eq!(scratch.names().len(), 1);

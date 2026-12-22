@@ -44,6 +44,16 @@ Settings {
     // AlertActions and AlertRule.
     property bool alertActions: false
     property string alertRules: "[]"
+    // Clips of alerts saved to a folder on this computer. Cameras and
+    // objects to leave out are comma-separated.
+    property bool localCopies: false
+    property string copiesFolder: ""
+    property bool copiesDetections: false
+    property string copiesSkipCameras: ""
+    property string copiesSkipLabels: ""
+    property int copiesDays: 30
+    property int copiesLimitGb: 10
+    property bool copiesSpareMetered: true
     // Tray and window
     property bool showTray: true
     property bool closeToTray: true

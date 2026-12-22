@@ -180,8 +180,10 @@ impl qobject::AlertActions {
         self.as_mut().rust_mut().active = active;
         let feed = active.then(|| {
             let engine = self.as_mut().engine();
-            feed::subscribe(move |update| {
-                engine.handle(&crate::model::from_value(update), minute_now());
+            feed::subscribe(move |news| {
+                if let feed::News::Review(update) = news {
+                    engine.handle(&crate::model::from_value(update), minute_now());
+                }
             })
         });
         self.as_mut().rust_mut().feed = feed;

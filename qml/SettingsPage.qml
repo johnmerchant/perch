@@ -113,6 +113,7 @@ FormCard.FormCardPage {
     }
 
     AlertActionsSettings {}
+    LocalCopiesSettings {}
 
     FormCard.FormHeader { title: qsTr("Live View") }
     FormCard.FormCard {

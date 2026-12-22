@@ -64,7 +64,7 @@ use core::pin::Pin;
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{QString, QUrl};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 #[derive(Default)]
 pub struct LocalCopiesRust {
@@ -86,7 +86,7 @@ pub struct LocalCopiesRust {
     /// A change to the settings is about to be applied.
     pending: bool,
     /// All only while active.
-    copies: Option<Arc<Mutex<Copies>>>,
+    copies: Option<Arc<Copies>>,
     feed: Option<feed::Subscription>,
     metered_watch: Option<cxx_qt::QMetaObjectConnectionGuard>,
 }
@@ -149,7 +149,7 @@ impl qobject::LocalCopies {
             return;
         }
         if let Some(copies) = &self.copies {
-            crate::sync::lock(copies).set_options(self.options());
+            copies.set_options(self.options());
         } else {
             self.as_mut().begin();
         }
@@ -165,7 +165,7 @@ impl qobject::LocalCopies {
             let _ = qt_thread.queue(move |this| this.show(&status));
         });
         let copies = match started {
-            Ok(c) => Arc::new(Mutex::new(c)),
+            Ok(c) => Arc::new(c),
             Err(e) => {
                 let message = format!("Could not start: {e}");
                 self.set_error(QString::from(message.as_str()));
@@ -177,10 +177,10 @@ impl qobject::LocalCopies {
             News::Review(update) => {
                 if update["type"] == "end" {
                     let item = crate::model::from_value(&update["after"]);
-                    crate::sync::lock(&told).ended(item);
+                    told.ended(item);
                 }
             }
-            News::Connected => crate::sync::lock(&told).connected(),
+            News::Connected => told.connected(),
         });
         self.as_mut().rust_mut().copies = Some(copies);
         self.as_mut().rust_mut().feed = Some(feed);
@@ -192,7 +192,7 @@ impl qobject::LocalCopies {
         self.as_mut().rust_mut().metered_watch = None;
         if let Some(copies) = self.as_mut().rust_mut().copies.take() {
             // What happens while it is off is not to be fetched later.
-            crate::sync::lock(&copies).forget();
+            copies.forget();
         }
         self.as_mut().set_held(false);
         self.as_mut().set_waiting(0);
@@ -223,7 +223,7 @@ impl qobject::LocalCopies {
 
     fn hold(mut self: Pin<&mut Self>, hold: bool) {
         if let Some(copies) = &self.copies {
-            crate::sync::lock(copies).set_hold(hold);
+            copies.set_hold(hold);
         }
         self.as_mut().set_held(hold);
     }
