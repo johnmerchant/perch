@@ -13,6 +13,11 @@
   camera's switches (detection, recording, snapshots, audio, alerts,
   detections), PTZ controls where the camera has them, and its recent
   activity. Open any camera in a window of its own, as many as you like.
+- **Saving power and data** (Settings, off by default): on battery or in
+  Power Saver mode, and on a metered network, the grid shows snapshots in
+  place of live video, less often if you like. The Live page's button says
+  why, and plays video for now when clicked. A camera opened on its own
+  still plays live.
 - **Review**: a grid of alerts and detections, filtered by camera, day,
   object and zone, with unreviewed counts; hover one for what happened; play an item, mark it reviewed (or not), save its clip,
   export it, or delete it.
@@ -54,6 +59,13 @@
   0.18 or later, group them into cases: create, rename and delete cases,
   file exports in one (or none), show one case or the unfiled exports, and
   save every export of a case into a folder.
+- **Local copies** (Settings, off by default): clips of alerts, and of
+  detections if wanted, saved to a folder on this computer as each one
+  ends, so they are here even if the server fails. Choose the cameras and
+  objects, how many days to keep them and how much space they may take.
+  Perch catches up on the last three days' after being off or offline,
+  waits on a metered network, stops while less than 1 GB of the disk is
+  free, and deletes only files it saved itself and nobody changed since.
 - **Motion search** (Frigate 0.18 or later): on a camera, drag a box over
   the part of its picture to watch, pick a day and times, and Frigate
   searches the recordings for movement there. The moments it finds come in

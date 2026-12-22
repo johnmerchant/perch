@@ -31,6 +31,8 @@ apps:
       - home
       # The login is kept in the desktop's secret store (KWallet, GNOME Keyring).
       - password-manager-service
+      # Whether the computer is on battery, for the option to save power.
+      - upower-observe
 
 plugs:
   ffmpeg-2404:

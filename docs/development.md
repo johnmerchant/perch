@@ -44,6 +44,12 @@ isn't first on `PATH`.
 - `src/actions.rs`, `src/actions_object.rs`: the user's rules for acting on
   alerts, which hear of them from `src/feed.rs`, the event socket's news
   for Rust.
+- `src/power.rs`, `src/power_object.rs`: whether to spare the battery or a
+  metered network: UPower, the desktop portal and Qt's network
+  information, watched only while an option needs them.
+- `src/copies.rs`, `src/copies_object.rs`: local copies of alerts, saved
+  by one thread while turned on. `copies.json` in Perch's data folder
+  lists them.
 - `src/instance.rs`: one instance per user; launching again raises it. The
   same socket answers the tray applet, for this user only.
 - `src/health.rs`, `src/health_object.rs`: the server's health (load,
@@ -115,6 +121,8 @@ For screenshots and headless checks (for example under
 - `PERCH_SCREENSHOT=file.png` saves the window after
   `PERCH_SCREENSHOT_DELAY` milliseconds and quits; other open windows go
   beside it as `file-1.png` and so on.
+- `PERCH_POWER` pretends to be on `battery`, in `powersaver` mode or on a
+  `metered` network (several with commas; anything else for none).
 - `PERCH_LOG` sets how much Perch says on standard error: `error`, `warn`,
   `info` (the default) or `debug`; `trace` adds the libraries' own.
 

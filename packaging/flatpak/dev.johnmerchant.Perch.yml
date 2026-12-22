@@ -25,6 +25,9 @@ finish-args:
   - --talk-name=org.kde.StatusNotifierWatcher
   # Pausing media players when an alert comes in, if the user asks for that.
   - --talk-name=org.mpris.MediaPlayer2.*
+  # Whether the computer is on battery, only while the option to save power
+  # is on (src/power.rs).
+  - --system-talk-name=org.freedesktop.UPower
   # Saving clips and exports.
   - --filesystem=xdg-download
 
