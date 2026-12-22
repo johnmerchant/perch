@@ -56,7 +56,7 @@ Rectangle {
         // Here and not in a file of its own: Qt 6.8 takes no two
         // types that name each other.
         sourceComponent: RecordingPlayer {
-            id: controls
+            id: remote
             open: view.opened && !view.windowHidden
             playing: view.playing
             title: view.recordingOf
@@ -66,7 +66,7 @@ Rectangle {
             rate: view.playbackRate
             onPlay: media.play()
             onPause: media.pause()
-            onSeek: view.seekTo(controls.target)
+            onSeek: view.seekTo(remote.target)
             onRaise: App.window.showMain()
         }
     }
