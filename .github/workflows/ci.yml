@@ -31,6 +31,8 @@ jobs:
           nix shell nixpkgs#zizmor --command zizmor --offline .github/workflows/
       - name: No agent instruction files
         run: tools/no-agent-files.sh
+      - name: README takes two minutes to read
+        run: tools/readme-length.sh
       - name: QML logic budget (docs/qml.md)
         run: tools/qml-logic.sh
       - name: cargo fmt
