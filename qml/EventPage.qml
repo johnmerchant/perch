@@ -269,6 +269,12 @@ Kirigami.Page {
             Layout.fillWidth: true
             Layout.fillHeight: true
             color: "black"
+            // The clip while it plays, else the snapshot.
+            ClipDrag {
+                enabled: page.event.has_clip || page.event.has_snapshot
+                picture: App.client.image("/api/events/" + page.event.id + "/thumbnail.webp")
+                onPulled: App.window.dragOut.source.trackedObject(page.event, App.client.cameraName(page.event.camera), !page.showClip)
+            }
             Image {
                 id: snapshot
                 anchors.fill: parent

@@ -61,6 +61,10 @@ isn't first on `PATH`.
   `src/krunner_query.rs` reads what was typed. A copy with
   `PERCH_INSTANCE=x` takes the name `dev.johnmerchant.PerchTest.xx.KRunner`,
   which KRunner doesn't look for: call it with `busctl` or `gdbus`.
+- `src/drag_object.rs`: the file behind a drag to another app: fetched into
+  the cache's `share` folder and, for sandboxed apps, offered through the
+  desktop's file transfer portal. `qml/ClipDrag.qml` goes in whatever can be
+  dragged, `qml/DragOut.qml` is the window's one source of drags.
 - `src/native.rs`: the application setup, bound straight to Qt (the
   QApplication, the QML engine, the network watch, the screenshot hook).
   `src/theme_icon.h` is the one line of C++ cxx can't express. Images in
