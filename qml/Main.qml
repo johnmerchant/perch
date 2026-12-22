@@ -597,9 +597,17 @@ Kirigami.ApplicationWindow {
         // blank slot. White, as symbolic tray icons are on Plasma's panels.
         icon.source: root.iconBase + (App.unreviewedAlerts > 0 ? "dev.johnmerchant.Perch-alert-symbolic.svg" : "dev.johnmerchant.Perch-symbolic.svg")
         tooltip: root.trayTooltip
+        // A double click comes as two: the second leaves the window shown.
+        property real shownAt: 0
         onActivated: reason => {
-            if (reason === Platform.SystemTrayIcon.Trigger || reason === Platform.SystemTrayIcon.MiddleClick)
-                root.visible && root.active ? root.hide() : root.showMain()
+            if (reason !== Platform.SystemTrayIcon.Trigger && reason !== Platform.SystemTrayIcon.MiddleClick)
+                return
+            if (!root.visible || !root.active) {
+                tray.shownAt = Date.now()
+                root.showMain()
+            } else if (Date.now() - tray.shownAt > Application.styleHints.mouseDoubleClickInterval) {
+                root.hide()
+            }
         }
         menu: Platform.Menu {
             id: trayMenu

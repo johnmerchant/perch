@@ -131,6 +131,10 @@ PlasmoidItem {
             if (mouse.button === Qt.MiddleButton) root.running ? root.command("open") : root.start()
             else root.expanded = !root.expanded
         }
+        // The first click has opened the popup, at once; this closes it.
+        onDoubleClicked: mouse => {
+            if (mouse.button === Qt.LeftButton) root.running ? root.openInApp("open") : root.start()
+        }
 
         TrayIcon {
             anchors.fill: parent
