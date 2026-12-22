@@ -332,7 +332,6 @@ impl Server {
         }
         match &self.running {
             Some(running) if running.key != key => self.cancel(),
-            Some(_) => {}
             None if now >= waiting.due => {
                 self.searched = Some(now);
                 self.running = Some(search(
@@ -342,7 +341,7 @@ impl Server {
                     crate::sync::lock(&self.known).clone(),
                 ));
             }
-            None => {}
+            _ => {}
         }
         Vec::new()
     }

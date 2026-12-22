@@ -661,7 +661,8 @@ mod tests {
         assert_eq!(rows[0].subtext, "at 10");
         assert_eq!(rows[1].text, "Car · ABC123 · Gone Cam");
         assert!(rows[0].relevance > rows[1].relevance);
-        assert!(event_rows(&known(), &Value::Null, &|_| String::new()).is_empty());
+        let none = event_rows(&known(), &Value::Null, &|_| String::new());
+        assert_eq!(none.len(), 0);
     }
 
     #[test]
