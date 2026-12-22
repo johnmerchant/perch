@@ -29,6 +29,8 @@ struct Track {
     /// The sample duration and flags of a fragment that gives none (`trex`).
     duration: u32,
     flags: u32,
+    /// Where the codec is described (`stsd`).
+    description: Option<Range<usize>>,
 }
 
 /// What a player needs before any fragment.
@@ -68,7 +70,12 @@ pub enum Part {
     Damaged,
 }
 
-fn u32_at(b: &[u8], at: usize) -> Option<u32> {
+pub fn u16_at(b: &[u8], at: usize) -> Option<u16> {
+    let bytes = b.get(at..at.checked_add(2)?)?;
+    Some(u16::from_be_bytes(bytes.try_into().ok()?))
+}
+
+pub fn u32_at(b: &[u8], at: usize) -> Option<u32> {
     let bytes = b.get(at..at.checked_add(4)?)?;
     Some(u32::from_be_bytes(bytes.try_into().ok()?))
 }
@@ -81,7 +88,7 @@ fn u64_at(b: &[u8], at: usize) -> Option<u64> {
 /// The boxes in `data[within]`, as their kind and where their contents lie;
 /// None when they do not fill it exactly. (Sizes of 0, "to the end", and 1,
 /// "64 bits follow", are for files: no stream sends them.)
-fn boxes(data: &[u8], within: Range<usize>) -> Option<Vec<([u8; 4], Range<usize>)>> {
+pub fn boxes(data: &[u8], within: Range<usize>) -> Option<Vec<([u8; 4], Range<usize>)>> {
     let mut found = Vec::new();
     let mut at = within.start;
     while at < within.end {
@@ -96,7 +103,7 @@ fn boxes(data: &[u8], within: Range<usize>) -> Option<Vec<([u8; 4], Range<usize>
     Some(found)
 }
 
-fn child(data: &[u8], within: Range<usize>, kind: [u8; 4]) -> Option<Range<usize>> {
+pub fn child(data: &[u8], within: Range<usize>, kind: [u8; 4]) -> Option<Range<usize>> {
     boxes(data, within)?
         .into_iter()
         .find(|(k, _)| *k == kind)
@@ -107,7 +114,10 @@ fn track(data: &[u8], trak: Range<usize>) -> Option<Track> {
     let tkhd = child(data, trak.clone(), *b"tkhd")?;
     let mdia = child(data, trak, *b"mdia")?;
     let mdhd = child(data, mdia.clone(), *b"mdhd")?;
-    let hdlr = child(data, mdia, *b"hdlr")?;
+    let hdlr = child(data, mdia.clone(), *b"hdlr")?;
+    let description = child(data, mdia, *b"minf")
+        .and_then(|minf| child(data, minf, *b"stbl"))
+        .and_then(|stbl| child(data, stbl, *b"stsd"));
     // Version 1 boxes keep two 64-bit dates before what is wanted.
     let after_dates = |r: &Range<usize>| {
         let wide = *data.get(r.start)? == 1;
@@ -123,6 +133,7 @@ fn track(data: &[u8], trak: Range<usize>) -> Option<Track> {
         timescale: u32_at(data, scale_at).filter(|s| *s > 0)?,
         duration: 0,
         flags: 0,
+        description,
     })
 }
 
@@ -154,6 +165,15 @@ impl Init {
         Some(Self { bytes, tracks })
     }
 
+    /// Where each track's codec is described, in `bytes`.
+    pub fn descriptions(&self) -> impl Iterator<Item = Option<Range<usize>>> + '_ {
+        self.tracks.iter().map(|t| t.description.clone())
+    }
+
+    pub fn is_video(&self, track: usize) -> bool {
+        self.tracks.get(track).is_some_and(|t| t.video)
+    }
+
     /// Ticks of `track`'s clock as seconds.
     fn seconds(&self, track: usize, ticks: u64) -> f64 {
         #[allow(clippy::cast_precision_loss)] // Exact for centuries.
@@ -165,67 +185,118 @@ impl Init {
 /// `sample_is_non_sync_sample`: not a key frame.
 const NOT_SYNC: u32 = 0x1_0000;
 
+/// A frame, or a piece of sound.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Sample {
+    /// Index into the tracks.
+    pub track: usize,
+    /// Its place in the fragment.
+    pub data: Range<usize>,
+    /// When it is shown, in seconds.
+    pub time: f64,
+    pub key: bool,
+}
+
+/// What a fragment says of a track's samples where they do not (`tfhd`).
+struct Defaults {
+    track: usize,
+    duration: u32,
+    size: u32,
+    flags: u32,
+}
+
+impl Defaults {
+    fn parse(init: &Init, header: &[u8]) -> Option<Self> {
+        let has = u32_at(header, 0)?;
+        let id = u32_at(header, 4)?;
+        let track = init.tracks.iter().position(|t| t.id == id)?;
+        let defaults = init.tracks.get(track)?;
+        // Offsets from the start of the stream don't survive moving it.
+        if has & 0x1 != 0 {
+            return None;
+        }
+        let mut at = 8 + if has & 0x2 != 0 { 4 } else { 0 };
+        let mut next = |flag: u32| {
+            if has & flag == 0 {
+                return Some(None);
+            }
+            at += 4;
+            u32_at(header, at - 4).map(Some)
+        };
+        Some(Self {
+            track,
+            duration: next(0x8)?.unwrap_or(defaults.duration),
+            size: next(0x10)?.unwrap_or(0),
+            flags: next(0x20)?.unwrap_or(defaults.flags),
+        })
+    }
+}
+
+/// A sample in a `trun`.
+struct Entry {
+    duration: u32,
+    size: u32,
+    flags: u32,
+    /// From when it is decoded to when it is shown, in ticks.
+    offset: i32,
+}
+
+/// A run of samples (`trun`): where the first lies from the fragment's
+/// start, if it says, and each of them.
+fn run(defaults: &Defaults, run: &[u8]) -> Option<(Option<u32>, Vec<Entry>)> {
+    let has = u32_at(run, 0)?;
+    let count = usize::try_from(u32_at(run, 4)?).ok()?;
+    if count > MAX_SAMPLES {
+        return None;
+    }
+    let mut at = 8;
+    let mut next = |flag: u32| {
+        if has & flag == 0 {
+            return Some(None);
+        }
+        at += 4;
+        u32_at(run, at - 4).map(Some)
+    };
+    let place = next(0x1)?;
+    let first = next(0x4)?;
+    let fields = usize::try_from((has & 0xF00).count_ones()).ok()?;
+    if run.len() < at.checked_add((fields * 4).checked_mul(count)?)? {
+        return None;
+    }
+    let mut next = |flag: u32| {
+        if has & flag == 0 {
+            return Some(None);
+        }
+        at += 4;
+        u32_at(run, at - 4).map(Some)
+    };
+    let mut entries = Vec::with_capacity(count);
+    for i in 0..count {
+        entries.push(Entry {
+            duration: next(0x100)?.unwrap_or(defaults.duration),
+            size: next(0x200)?.unwrap_or(defaults.size),
+            flags: next(0x400)?
+                .or(first.filter(|_| i == 0))
+                .unwrap_or(defaults.flags),
+            offset: next(0x800)?.unwrap_or(0).cast_signed(),
+        });
+    }
+    Some((place, entries))
+}
+
 /// One track's part (`traf`) of a fragment, and whether it starts with a
 /// key frame.
 fn timing(init: &Init, data: &[u8], traf: Range<usize>) -> Option<(Timing, bool)> {
     let inside = boxes(data, traf)?;
     let (_, tfhd) = inside.iter().find(|(k, _)| k == b"tfhd")?;
     let (_, tfdt) = inside.iter().find(|(k, _)| k == b"tfdt")?;
-    let header = data.get(tfhd.clone())?;
-    let has = u32_at(header, 0)?;
-    let id = u32_at(header, 4)?;
-    let track = init.tracks.iter().position(|t| t.id == id)?;
-    let defaults = init.tracks.get(track)?;
-    // Offsets from the start of the stream don't survive moving it.
-    if has & 0x1 != 0 {
-        return None;
-    }
-    let mut at = 8 + if has & 0x2 != 0 { 4 } else { 0 };
-    let mut next = |flag: u32| {
-        if has & flag == 0 {
-            return Some(None);
-        }
-        at += 4;
-        u32_at(header, at - 4).map(Some)
-    };
-    let duration = next(0x8)?.unwrap_or(defaults.duration);
-    next(0x10)?;
-    let flags = next(0x20)?.unwrap_or(defaults.flags);
-
+    let defaults = Defaults::parse(init, data.get(tfhd.clone())?)?;
     let mut total: u64 = 0;
     let mut first_flags = None;
     for (_, r) in inside.iter().filter(|(k, _)| k == b"trun") {
-        let run = data.get(r.clone())?;
-        let has = u32_at(run, 0)?;
-        let count = usize::try_from(u32_at(run, 4)?).ok()?;
-        if count > MAX_SAMPLES {
-            return None;
-        }
-        let mut at = 8 + if has & 0x1 != 0 { 4 } else { 0 };
-        let mut flags = flags;
-        if has & 0x4 != 0 {
-            flags = u32_at(run, at)?;
-            at += 4;
-        }
-        // Each sample: duration, size, flags, composition offset.
-        let fields = |mask: u32| usize::try_from((has & mask).count_ones()).unwrap_or(0) * 4;
-        let step = fields(0xF00);
-        if run.len() < at.checked_add(step.checked_mul(count)?)? {
-            return None;
-        }
-        if count > 0 && first_flags.is_none() {
-            first_flags = Some(if has & 0x404 == 0x400 {
-                u32_at(run, at + fields(0x300))?
-            } else {
-                flags
-            });
-        }
-        if has & 0x100 != 0 {
-            for i in 0..count {
-                total = total.checked_add(u32_at(run, at + i * step)?.into())?;
-            }
-        } else {
-            total = total.checked_add(u64::from(duration) * u64::try_from(count).ok()?)?;
+        for e in run(&defaults, data.get(r.clone())?)?.1 {
+            total = total.checked_add(e.duration.into())?;
+            first_flags.get_or_insert(e.flags);
         }
     }
     let wide = *data.get(tfdt.start)? == 1;
@@ -239,7 +310,7 @@ fn timing(init: &Init, data: &[u8], traf: Range<usize>) -> Option<(Timing, bool)
         u32_at(data, at)?.into()
     };
     let timing = Timing {
-        track,
+        track: defaults.track,
         at,
         wide,
         start,
@@ -266,6 +337,49 @@ impl Fragment {
             key,
             timings,
         })
+    }
+
+    /// Its samples, as they lie in it. Any that reach out of it are left out.
+    pub fn samples(&self, init: &Init) -> Vec<Sample> {
+        self.read_samples(init).unwrap_or_default()
+    }
+
+    fn read_samples(&self, init: &Init) -> Option<Vec<Sample>> {
+        let data = &self.bytes;
+        let end = usize::try_from(u32_at(data, 0)?).ok()?;
+        let trafs = boxes(data, 8..end)?
+            .into_iter()
+            .filter(|(k, _)| k == b"traf");
+        let mut samples = Vec::new();
+        // Past the `mdat`'s own header.
+        let mut at = end + 8;
+        for ((_, traf), t) in trafs.zip(&self.timings) {
+            let inside = boxes(data, traf)?;
+            let (_, tfhd) = inside.iter().find(|(k, _)| k == b"tfhd")?;
+            let defaults = Defaults::parse(init, data.get(tfhd.clone())?)?;
+            let mut ticks = t.start;
+            for (_, r) in inside.iter().filter(|(k, _)| k == b"trun") {
+                let (place, entries) = run(&defaults, data.get(r.clone())?)?;
+                if let Some(place) = place {
+                    at = usize::try_from(place).ok()?;
+                }
+                for e in entries {
+                    let to = at.checked_add(usize::try_from(e.size).ok()?)?;
+                    if at >= end + 8 && to <= data.len() {
+                        samples.push(Sample {
+                            track: t.track,
+                            data: at..to,
+                            time: init
+                                .seconds(t.track, ticks.saturating_add_signed(e.offset.into())),
+                            key: e.flags & NOT_SYNC == 0,
+                        });
+                    }
+                    at = to;
+                    ticks = ticks.saturating_add(e.duration.into());
+                }
+            }
+        }
+        Some(samples)
     }
 
     /// Where its video starts and ends, in seconds; None without video.
@@ -451,23 +565,48 @@ pub mod sample {
         b
     }
 
-    fn trak(id: u32, handler: [u8; 4], timescale: u32) -> Vec<u8> {
+    fn trak(id: u32, handler: [u8; 4], timescale: u32, entry: Vec<u8>) -> Vec<u8> {
         let tkhd = boxed(*b"tkhd", &[&[0; 12], &id.to_be_bytes(), &[0; 60]]);
         let mdhd = boxed(*b"mdhd", &[&[0; 12], &timescale.to_be_bytes(), &[0; 8]]);
         let hdlr = boxed(*b"hdlr", &[&[0; 8], &handler, &[0; 13]]);
-        boxed(*b"trak", &[&tkhd, &boxed(*b"mdia", &[&mdhd, &hdlr])])
+        let stbl = boxed(*b"stbl", &[&boxed(*b"stsd", &[&[0; 7], &[1], &entry])]);
+        let mdia = boxed(*b"mdia", &[&mdhd, &hdlr, &boxed(*b"minf", &[&stbl])]);
+        boxed(*b"trak", &[&tkhd, &mdia])
+    }
+
+    fn picture(kind: [u8; 4]) -> Vec<u8> {
+        let size = [2, 128, 1, 104]; // 640 by 360
+        let avcc = boxed(*b"avcC", &[&[1, 100, 0, 31]]);
+        boxed(kind, &[&[0; 24], &size, &[0; 50], &avcc])
+    }
+
+    fn sound() -> Vec<u8> {
+        let config = [&[5, 2, 0x14, 0x08][..]].concat();
+        let decoder = [&[4, 17][..], &[0; 13], &config].concat();
+        let esds = boxed(*b"esds", &[&[0; 4], &[3, 22, 0, 1, 0], &decoder]);
+        let about = [0, 1, 0, 16, 0, 0, 0, 0, 0x3E, 0x80, 0, 0]; // 16 kHz
+        boxed(*b"mp4a", &[&[0; 16], &about, &esds])
     }
 
     /// Video (track 1, 90 kHz) and sound (track 2, 16 kHz); `mark` tells
     /// one init segment from another.
     pub fn init(mark: u8) -> Vec<u8> {
+        build(mark, *b"avc1")
+    }
+
+    /// One whose video is of this kind.
+    pub fn init_with(video: [u8; 4]) -> Vec<u8> {
+        build(0, video)
+    }
+
+    fn build(mark: u8, video: [u8; 4]) -> Vec<u8> {
         let trex = |id: u32| boxed(*b"trex", &[&[0; 4], &id.to_be_bytes(), &[0; 16]]);
         let moov = boxed(
             *b"moov",
             &[
                 &boxed(*b"mvhd", &[&[mark; 100]]),
-                &trak(1, *b"vide", 90000),
-                &trak(2, *b"soun", 16000),
+                &trak(1, *b"vide", 90000, picture(video)),
+                &trak(2, *b"soun", 16000, sound()),
                 &boxed(*b"mvex", &[&trex(1), &trex(2)]),
             ],
         );
@@ -488,7 +627,9 @@ pub mod sample {
             ],
         );
         let tfdt = boxed(*b"tfdt", &[&[1, 0, 0, 0], &start.to_be_bytes()]);
-        let trun = boxed(*b"trun", &[&[0, 0, 0, 1], &1_u32.to_be_bytes(), &[0; 4]]);
+        // The data follows this moof, 100 bytes long, and the mdat's header.
+        let place = 108_u32.to_be_bytes();
+        let trun = boxed(*b"trun", &[&[0, 0, 0, 1], &1_u32.to_be_bytes(), &place]);
         let traf = boxed(*b"traf", &[&tfhd, &tfdt, &trun]);
         let moof = boxed(*b"moof", &[&boxed(*b"mfhd", &[&[0; 8]]), &traf]);
         [moof, boxed(*b"mdat", &[data])].concat()
@@ -517,7 +658,7 @@ pub mod sample {
             &[
                 &0xF01_u32.to_be_bytes(),
                 &2_u32.to_be_bytes(),
-                &[0; 4],
+                &108_u32.to_be_bytes(),
                 &sample(first),
                 &sample(DELTA),
             ],
@@ -585,6 +726,37 @@ mod tests {
         };
         let (start, end) = f.video(&i).unwrap();
         assert!((start - 1.0).abs() < 1e-9 && (end - 1.0 - 6000.0 / 90000.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn finds_each_sample() {
+        let Some(Part::Init(i)) = parts(&[&init(0)]).unwrap().pop() else {
+            panic!("no init")
+        };
+        let samples = |bytes: &[u8]| {
+            let f = fragment(bytes).unwrap();
+            let of = |s: Sample| (f.bytes[s.data].to_vec(), s.time, s.key);
+            f.samples(&i).into_iter().map(of).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            samples(&frame(2, 8000, 1024, KEY, b"sound")),
+            [(b"sound".to_vec(), 0.5, true)]
+        );
+        // Several, each of its own size.
+        let one = |d: &[u8], t: f64, key| (d.to_vec(), t, key);
+        let two = samples(&full(90000, KEY));
+        assert_eq!(
+            two,
+            [
+                one(b"a", 1.0, true),
+                one(b"b", 1.0 + 3000.0 / 90000.0, false)
+            ]
+        );
+        // One that says it is longer than what there is.
+        let mut lying = video(0, 5);
+        let at = lying.windows(4).position(|w| w == b"tfhd").unwrap() + 16;
+        lying[at..at + 4].copy_from_slice(&500_u32.to_be_bytes());
+        assert_eq!(samples(&lying), []);
     }
 
     #[test]

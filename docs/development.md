@@ -59,6 +59,8 @@ isn't first on `PATH`.
 - `src/preroll.rs`, `src/preroll_object.rs`: pre-roll: a thread per camera
   filling a bounded ring in a memory file, and the clips cut from it.
   `src/fmp4.rs` splits go2rtc's fragmented MP4 and moves its times.
+- `src/matroska.rs` repacks live video for the player, whose MP4 reader
+  would remember every frame for as long as a stream is open.
 - `src/power.rs`, `src/power_object.rs`: whether to spare the battery or a
   metered network: UPower, the desktop portal and Qt's network
   information, watched only while an option needs them.

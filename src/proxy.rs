@@ -6,11 +6,11 @@
 //! - `/<secret>/f/<path>`: GET `<path>` from Frigate with the token, passing
 //!   Range through so clips seek and HLS (`/vod/...`) works.
 //! - `/<secret>/live/<stream>`: a camera's live stream as one endless
-//!   fragmented MP4, bridged from go2rtc's MSE WebSocket.
+//!   Matroska file, bridged from go2rtc's MSE WebSocket (see `matroska`).
 //! - `/<secret>/preroll/<clip>`: a clip pre-roll keeps (see `preroll`),
 //!   which needs no Frigate.
 
-use crate::{pictures, preroll, session};
+use crate::{matroska, pictures, preroll, session};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::io::Read;
@@ -257,23 +257,25 @@ fn forward(request: tiny_http::Request, path: &str) -> Result<(), session::BoxEr
     Ok(())
 }
 
-/// Bytes from a channel, as a reader the HTTP response can stream.
+/// Live video from a channel, repacked, as a reader the HTTP response can
+/// stream.
 struct ChannelReader {
     rx: mpsc::Receiver<Vec<u8>>,
+    repack: matroska::Repack,
     buf: Vec<u8>,
     pos: usize,
 }
 
 impl Read for ChannelReader {
     fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
-        if self.pos >= self.buf.len() {
-            match self.rx.recv() {
-                Ok(chunk) => {
-                    self.buf = chunk;
-                    self.pos = 0;
-                }
-                Err(_) => return Ok(0),
-            }
+        // A piece may complete no frame.
+        while self.pos >= self.buf.len() {
+            let piece = self.rx.recv().ok();
+            let Some(piece) = piece.and_then(|p| self.repack.feed(p)) else {
+                return Ok(0);
+            };
+            self.buf = piece;
+            self.pos = 0;
         }
         let n = out.len().min(self.buf.len() - self.pos);
         out[..n].copy_from_slice(&self.buf[self.pos..self.pos + n]);
@@ -409,13 +411,17 @@ fn stream_video(
 ) -> Result<(), session::BoxError> {
     let reader = ChannelReader {
         rx,
+        repack: matroska::Repack::default(),
         buf: Vec::new(),
         pos: 0,
     };
-    let headers: Vec<Header> = [("content-type", "video/mp4"), ("cache-control", "no-store")]
-        .into_iter()
-        .filter_map(|(k, v)| header(k, v))
-        .collect();
+    let headers: Vec<Header> = [
+        ("content-type", "application/octet-stream"),
+        ("cache-control", "no-store"),
+    ]
+    .into_iter()
+    .filter_map(|(k, v)| header(k, v))
+    .collect();
     request.respond(Response::new(StatusCode(200), headers, reader, None, None))?;
     Ok(())
 }
