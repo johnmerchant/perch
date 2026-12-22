@@ -669,10 +669,28 @@ Kirigami.ApplicationWindow {
             if (name === "open") root.showMain()
             else if (name === "section") { if (root.sections[arg]) { root.go(arg); root.showMain() } }
             else if (name === "camera") { if (App.cameras.indexOf(arg) >= 0) root.openCamera(arg) }
+            else if (name === "history") { if (App.cameras.indexOf(arg) >= 0) root.openHistory(arg, 0) }
+            else if (name === "event") { if (App.connected) { root.openEventId(arg); root.showMain() } }
             else if (name === "review") reviewFetch.sendTo("GET", "/api/review/" + encodeURIComponent(arg), undefined)
             else if (name === "reviewed") App.client.markReviewed([arg])
             else if (name === "pause") root.pauseFor(parseInt(arg) || 0)
             else if (name === "resume") root.pausedUntil = 0
+        }
+    }
+
+    // Results in KRunner and the application launcher; choosing one is a
+    // command, as the tray's are.
+    KRunnerResults {
+        id: krunner
+        enabled: App.settings.krunner
+        cameras: App.client.cameras
+        titles: App.client.cameraNames(App.client.cameras)
+        labels: App.client.labels
+        timeFormat: Qt.locale().timeFormat(Locale.ShortFormat)
+        dateFormat: Qt.locale().dateFormat(Locale.ShortFormat)
+        onChosen: {
+            App.client.setActivationToken(krunner.token)
+            App.client.trayCommand(krunner.command, krunner.argument)
         }
     }
 

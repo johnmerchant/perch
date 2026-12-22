@@ -128,6 +128,7 @@ Every package installs its files with one shared script,
 - the KNotifications event file
 - the AppStream metainfo
 - every icon under `data/icons/`
+- the KRunner source, `share/krunner/dbusplugins/dev.johnmerchant.Perch.desktop`
 - the licence
 - the Plasma tray applet: `plasmoid/package/` is installed to
   `share/plasma/plasmoids/dev.johnmerchant.perch.tray/`, but only once that directory
@@ -208,6 +209,10 @@ The sandbox permissions:
 | `--talk-name=org.kde.StatusNotifierWatcher` | the tray icon |
 | `--filesystem=xdg-download` | saving clips and exports |
 
+**KRunner:** Flatpak exports `share/krunner/dbusplugins`, and lets an app own
+bus names below its id, so `dev.johnmerchant.Perch.KRunner` needs no
+permission.
+
 **Single instance:** `src/instance.rs` binds an abstract Unix socket,
 `dev.johnmerchant.Perch-<uid>`. Abstract sockets belong to the network namespace,
 and `--share=network` keeps the sandbox in the host's. Every copy of Perch,
@@ -264,6 +269,10 @@ fetches the KDE runtime from Flathub.
   under the snap, so in a snap `src/instance.rs` binds
   `snap.perch.perch-<uid>` instead. A snap and an unconfined Perch don't see
   each other's socket.
+
+- **No KRunner results:** a strictly confined snap can neither install a
+  KRunner source nor own a name on the session bus without the store's
+  leave, so that setting is hidden in the Snap.
 
 CI builds it with `snapcore/action-build`, installs it on the runner with
 `snap install --dangerous`, and runs the smoke test against `/snap/bin/perch`
@@ -451,3 +460,10 @@ PERCH_SIGNING_KEY="$(cat test-key.asc)" PERCH_SIGNING_PASSPHRASE=... \
 `ssh://aur@aur.archlinux.org/perch.git` (an empty repository claims the
 name), copy in the release's `PKGBUILD`, rename `SRCINFO` to `.SRCINFO`, and
 commit and push both.
+
+## Installing the Snap
+
+The Snap isn't on the Snap Store yet. Install it from a release with
+`sudo snap install --dangerous perch_*_amd64.snap`, then let it use the
+desktop's secret store with `sudo snap connect perch:password-manager-service`.
+It doesn't update itself.

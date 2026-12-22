@@ -112,6 +112,10 @@ functions (33 untyped), 32 arrow functions, 52 `property var`s, 5 loops and
   cards, the filter counts, the motion to fetch, quiet stretches to skip,
   and the scrub preview's frames. Its lists come as arrays of flat
   objects, so delegates take typed roles (`required property real start`).
+- `DragFile` (`App.window.dragOut.source`): what is being dragged out: fetches
+  it, and gives the drag's data.
+- `KRunnerResults`: Perch's results in KRunner: given the cameras and
+  labels, it says what was chosen.
 - `ExportLibrary`: the Exports page's exports and cases, as rows with typed
   roles, and every change to them; `RecordingCoverage`: how much of a
   period a camera recorded.

@@ -29,8 +29,9 @@ rustix = { version = "1.1", features = ["process"] }
 # outside a Flatpak sandbox has. (0.29: already in the tree.)
 nix = { version = "0.32", default-features = false, features = ["socket"] }
 log = "0.4"
-# The portal that hands dragged files to sandboxed apps (src/drag_object.rs):
-# the system's libdbus, which keyring already uses.
+# KRunner's D-Bus interface (src/krunner.rs) and the portal that hands
+# dragged files to sandboxed apps (src/drag_object.rs): the system's
+# libdbus, which keyring already uses.
 dbus = "0.9"
 
 [build-dependencies]
