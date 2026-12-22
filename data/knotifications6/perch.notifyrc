@@ -23,3 +23,8 @@ Action=Popup
 Name=Server Health
 Comment=A camera stopped working or came back, or storage for recordings ran low
 Action=Popup
+
+[Event/paused]
+Name=Notifications Paused
+Comment=Notifications were paused or resumed with a key
+Action=Popup

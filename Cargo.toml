@@ -38,8 +38,9 @@ log = "0.4"
 # The system's libdbus, which keyring already uses: KRunner (src/krunner.rs),
 # the portal that hands dragged files to sandboxed apps (src/drag_object.rs),
 # the power supply (src/power.rs), pausing media players (src/actions.rs),
-# whether the screen is locked (src/lock.rs), and the task manager's badge
-# (src/taskbar.rs) and playback controls (src/recording.rs).
+# whether the screen is locked (src/lock.rs), global shortcuts
+# (src/shortcuts.rs), and the task manager's badge (src/taskbar.rs) and
+# playback controls (src/recording.rs).
 dbus = { version = "0.9", features = ["stdfd"] }
 
 [build-dependencies]

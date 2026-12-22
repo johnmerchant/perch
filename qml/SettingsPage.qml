@@ -99,6 +99,7 @@ FormCard.FormCardPage {
     }
 
     LivePopupSettings {}
+    ShortcutSettings {}
     AlertActionsSettings {}
     LocalCopiesSettings {}
     HealthWatchSettings {}

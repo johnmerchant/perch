@@ -56,6 +56,7 @@ fn main() {
             "src/power_object.rs",
             "src/exports_object.rs",
             "src/motion_object.rs",
+            "src/shortcuts_object.rs",
             "src/explore_object.rs",
             "src/drag_object.rs",
             "src/faces_object.rs",

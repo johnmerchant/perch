@@ -145,6 +145,14 @@
   Sway, Hyprland, COSMIC and others). Elsewhere, GNOME included, it is an
   ordinary window: the desktop decides where it goes and whether it is on
   top, so alerts are always notified about as well.
+- **Global shortcuts** (off until you turn them on in Settings): keys that
+  work in any app, to show or hide Perch, to open or close each camera's
+  live pop-up, and to pause or resume notifications. Perch assigns none
+  itself: choose them in System Settings, Shortcuts, under Perch. In the
+  Flatpak or Snap, and on other desktops, the desktop's portal asks which
+  keys to use, where it supports that. The same actions are commands, for
+  any other way to run one: `perch --tray toggle`, `perch --tray popup
+  <camera>` and `perch --tray pausetoggle`.
 - **Acting on alerts** (Settings, off by default): your own rules. When an
   alert or detection matches one (camera, object, zone, severity, time of
   day), Perch runs a program you chose or pauses the media players on this

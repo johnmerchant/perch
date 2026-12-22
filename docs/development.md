@@ -51,6 +51,8 @@ isn't first on `PATH`.
   opens and closes, from Frigate's `events` messages.
   `qml/LivePopupHost.qml` makes its window, and only then loads
   LayerShellQt (`qml/LivePopupLayer.qml`).
+- `src/shortcuts.rs` and `src/shortcuts_object.rs`: system-wide keys, from
+  Plasma or the desktop portal, over D-Bus. The tests run their own bus.
 - `src/actions.rs`, `src/actions_object.rs`: the user's rules for acting on
   alerts, which hear of them from `src/feed.rs`, the event socket's news
   for Rust.

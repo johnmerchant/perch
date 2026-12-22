@@ -31,8 +31,18 @@ pub enum Request {
 /// The tray's actions, and KRunner's. Arguments are camera names, review and
 /// tracked object ids, section names or minutes.
 pub const COMMANDS: &[&str] = &[
-    "open", "section", "camera", "history", "event", "review", "reviewed", "pause", "resume",
+    "open",
+    "section",
+    "camera",
+    "history",
+    "event",
+    "review",
+    "reviewed",
+    "pause",
+    "resume",
     "popup",
+    "toggle",
+    "pausetoggle",
 ];
 
 /// A command this copy was started to do, because no copy ran.
@@ -46,16 +56,21 @@ pub fn starts_perch(command: &str) -> bool {
 
 /// Whether a command does its work without the window.
 pub fn in_background(command: &str) -> bool {
-    matches!(command, "reviewed" | "pause" | "resume")
+    matches!(
+        command,
+        "reviewed" | "pause" | "resume" | "pausetoggle" | "popup"
+    )
 }
 
 /// Whether a command waits for the connection to Frigate: it shows
 /// something of Frigate's.
 pub fn needs_frigate(command: &str) -> bool {
-    !in_background(command) && command != "open"
+    command == "popup" || !(in_background(command) || matches!(command, "open" | "toggle"))
 }
 
 pub fn start_for(command: &str, argument: &str) {
+    // Not there is hidden, so this shows it.
+    let command = if command == "toggle" { "open" } else { command };
     *crate::sync::lock(&STARTED_FOR) = Some((command.to_owned(), argument.to_owned()));
 }
 
@@ -254,6 +269,10 @@ mod tests {
             Some(Request::Command("popup".into(), "front_door".into()))
         );
         assert_eq!(
+            parse("command pausetoggle"),
+            Some(Request::Command("pausetoggle".into(), String::new()))
+        );
+        assert_eq!(
             parse("command open"),
             Some(Request::Command("open".into(), String::new()))
         );
@@ -309,10 +328,14 @@ mod tests {
             assert!(needs_frigate(command) && starts_perch(command) && !in_background(command));
         }
         // From the task manager's menu, with no Perch running.
-        for command in ["pause", "resume"] {
+        for command in ["pause", "resume", "pausetoggle"] {
             assert!(starts_perch(command) && in_background(command) && !needs_frigate(command));
         }
-        assert!(!needs_frigate("open") && !in_background("open"));
+        for command in ["open", "toggle"] {
+            assert!(!needs_frigate(command) && !in_background(command));
+        }
+        // It has a window of its own.
+        assert!(needs_frigate("popup") && in_background("popup"));
         assert!(!starts_perch("reviewed"));
     }
 

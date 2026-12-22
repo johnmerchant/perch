@@ -53,6 +53,7 @@ Window {
             cursorShape: Qt.PointingHandCursor
             Accessible.role: Accessible.Button
             Accessible.name: qsTr("Open %1").arg(App.client.cameraName(win.popup.camera))
+            Accessible.onPressAction: clicked(null)
             onClicked: {
                 App.window.openCamera(win.popup.camera)
                 win.popup.close()
