@@ -64,20 +64,6 @@ FormCard.FormCardPage {
         }
         FormCard.FormDelegateSeparator {}
         FormCard.FormSwitchDelegate {
-            text: qsTr("Connection")
-            description: qsTr("When the connection to Frigate is lost for a while")
-            checked: App.settings.notifyConnection
-            onToggled: App.settings.notifyConnection = checked
-        }
-        FormCard.FormDelegateSeparator {}
-        FormCard.FormSwitchDelegate {
-            text: qsTr("Camera offline")
-            description: qsTr("When a camera sends Frigate no frames for a minute, and when it is back")
-            checked: App.settings.notifyCameraOffline
-            onToggled: App.settings.notifyCameraOffline = checked
-        }
-        FormCard.FormDelegateSeparator {}
-        FormCard.FormSwitchDelegate {
             text: qsTr("Low storage")
             description: qsTr("When the space left for recordings falls below a limit")
             checked: App.settings.notifyLowStorage
@@ -113,6 +99,7 @@ FormCard.FormCardPage {
     }
 
     LivePopupSettings {}
+    HealthWatchSettings {}
 
     FormCard.FormHeader { title: qsTr("Live View") }
     FormCard.FormCard {

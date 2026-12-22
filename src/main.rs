@@ -25,6 +25,7 @@ mod movement;
 mod movement_object;
 mod native;
 mod period;
+mod pictures;
 mod popup;
 mod proxy;
 mod request_object;
@@ -34,6 +35,8 @@ mod sync;
 mod timeline;
 mod tray;
 mod variant;
+mod view;
+mod watch;
 
 fn main() {
     // The tray applet's commands: answered by the running copy.

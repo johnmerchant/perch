@@ -126,8 +126,11 @@ functions (33 untyped), 32 arrow functions, 52 `property var`s, 5 loops and
   when each was last seen, the faces not yet named, and the changes.
 - `FrigateHealth` (`App.window.health`): the server's health, read while
   Perch runs: the System page's figures, rows and charts (as `data:` SVG
-  images for an `Image`, so no drawing code in QML), and health
-  notifications.
+  images for an `Image`, so no drawing code in QML), and the health
+  watch: what is wrong with the server or its cameras now (`problems`), and
+  what to tell the user (`notice`). `src/watch.rs` holds its rules,
+  `src/view.rs` what a camera's picture shows, `src/pictures.rs` where the
+  pictures come from.
 - `MovementModel`: a list model of where tracked objects went (paths as
   SVG path data for `QtQuick.Shapes`, labels with counts, hourly bars, a
   tracked object's lifecycle), so delegates take typed roles as
