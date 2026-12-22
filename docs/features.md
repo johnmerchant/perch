@@ -98,6 +98,19 @@
   needs Plasma 6.4 or later: before that the widget cannot tell that the
   screen is locked, and keeps to snapshots. The Flatpak and the Snap cannot
   add widgets to Plasma, so it comes with the other packages only.
+- **Wallpaper**: on Plasma, the wallpaper type "Perch Cameras" fills a
+  screen with the chosen cameras, for a second monitor kept as a display. It
+  has the widget's settings and stops when the widget does. It can keep the
+  screens on while the cameras show: every screen, as Plasma has no setting
+  for one, and without holding off the lock screen. That one is off by
+  default and needs Plasma 6.3.
+- **Lock screen**: off by default. Settings, Lock Screen allows chosen
+  cameras on Plasma's lock screen, and then "Perch Cameras" can be chosen as
+  its wallpaper in System Settings, Screen Locking. **Anyone at the computer
+  can see those cameras without the password.** It shows still pictures,
+  taken every 10 seconds, with no names and no controls; a plain background
+  if Perch is not running, not signed in or anything else is wrong. Perch
+  must be running and signed in. The Flatpak and the Snap cannot do it.
 - **Servers**: several Frigate servers, switched from the sidebar; each
   with a home and an away address, chosen by which answers, and optional
   HTTP headers for a proxy in front of it.

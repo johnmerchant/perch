@@ -55,5 +55,6 @@ plasma_part() { # its directory in plasmoid/, then where Plasma looks for it
 }
 plasma_part package plasmoids/dev.johnmerchant.perch.tray
 plasma_part cameras plasmoids/dev.johnmerchant.perch.cameras
+plasma_part wallpaper wallpapers/dev.johnmerchant.perch.wallpaper
 
 install -Dm644 "$src/LICENSE" "$root/share/licenses/perch/LICENSE"

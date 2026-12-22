@@ -40,6 +40,10 @@ Settings {
     property bool closeToTray: true
     property bool startHidden: false
     property bool showMenubar: true
+    // Cameras on Plasma's lock screen (LockScreenSettings): whether, and
+    // which, as `server/camera` comma-separated
+    property bool lockScreen: false
+    property string lockScreenCameras: ""
     // Motion search's saved regions: a JSON list of {name, camera, region},
     // read and written by MotionPresets.
     property string motionPresets: "[]"

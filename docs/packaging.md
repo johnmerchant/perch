@@ -129,10 +129,11 @@ Every package installs its files with one shared script,
 - the AppStream metainfo
 - every icon under `data/icons/`
 - the licence
-- the Plasma tray applet (`plasmoid/package/`) and desktop widget
-  (`plasmoid/cameras/`), each with the QML they share (`plasmoid/shared/`),
+- the Plasma tray applet (`plasmoid/package/`), desktop widget
+  (`plasmoid/cameras/`) and wallpaper (`plasmoid/wallpaper/`), each with the QML they share (`plasmoid/shared/`),
   to `share/plasma/plasmoids/dev.johnmerchant.perch.tray/` and
-  `.../dev.johnmerchant.perch.cameras/`
+  `.../dev.johnmerchant.perch.cameras/`, and
+  `share/plasma/wallpapers/dev.johnmerchant.perch.wallpaper/`
 
 To add or move an installed file, change `install.sh` only. The RPM spec's
 `%files` list is the one exception: it names the files and must be kept in

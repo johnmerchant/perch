@@ -28,7 +28,7 @@ The screenshots show test patterns from Perch's mock Frigate
 - **People and Movement**: Frigate's face library, and the paths objects took.
 - **Ask**: Frigate's AI chat, titles and summaries.
 - **System**: the server's and each camera's health, storage and logs.
-- **On the desktop**: a Plasma tray applet and widget, notifications with thumbnails,
+- **On the desktop**: a Plasma tray applet, widget and wallpaper, notifications with thumbnails,
   KDE's Share menu, and several servers with home and away addresses.
 
 [docs/features.md](docs/features.md) has the details. Perch doesn't edit

@@ -15,6 +15,7 @@ mod health_object;
 mod instance;
 mod live;
 mod live_object;
+mod lock;
 mod logger;
 mod model;
 mod motion;
@@ -45,5 +46,8 @@ fn main() {
     }
     session::init_tls();
     client_object::migrate_autostart();
-    std::process::exit(native::run_app());
+    lock::remove();
+    let code = native::run_app();
+    lock::allow(Vec::new());
+    std::process::exit(code);
 }

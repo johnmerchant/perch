@@ -23,6 +23,8 @@ keyring = { version = "3", features = ["sync-secret-service", "crypto-openssl"] 
 tiny_http = "0.12"
 tungstenite = { version = "0.30", features = ["native-tls"] }
 getrandom = "0.4"
+# The lock screen's state (src/lock.rs). In the tree for keyring already.
+dbus = "0.9"
 # getuid for the instance socket (src/instance.rs).
 rustix = { version = "1.1", features = ["process"] }
 # SO_PEERCRED for the same: rustix's UCred can't hold the pid 0 a peer

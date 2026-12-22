@@ -82,8 +82,9 @@ sh packaging/install.sh %{buildroot} %{_prefix}
 # rpm's own %%license handles the licence file.
 rm -rf %{buildroot}%{_datadir}/licenses/perch
 echo '%%dir %{_datadir}/knotifications6' > extra.files
-# Perch's Plasma parts: the tray applet and the desktop widget.
-for part in plasmoids/dev.johnmerchant.perch.tray plasmoids/dev.johnmerchant.perch.cameras; do
+# Perch's Plasma parts: the tray applet, the desktop widget and the wallpaper.
+for part in plasmoids/dev.johnmerchant.perch.tray plasmoids/dev.johnmerchant.perch.cameras \
+        wallpapers/dev.johnmerchant.perch.wallpaper; do
     echo "%{_datadir}/plasma/$part" >> extra.files
 done
 
