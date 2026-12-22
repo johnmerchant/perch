@@ -23,6 +23,7 @@ Window {
         color: "black"
         sources: win.sources
         live: win.live
+        liveCamera: win.live ? win.recordingCamera : ""
         startTime: win.startTime
         recordingOf: win.recordingOf
         recordingCamera: win.recordingCamera

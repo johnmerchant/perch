@@ -206,7 +206,7 @@ The sandbox permissions:
 | `--socket=wayland`, `--socket=fallback-x11`, `--share=ipc`, `--device=dri` | the window and GPU video decoding |
 | `--share=network` | Frigate; also the single-instance socket (below) |
 | `--device=input` | a gamepad, to move PTZ cameras (below) |
-| `--socket=pulseaudio` | camera audio |
+| `--socket=pulseaudio` | camera audio; also the microphone, for two-way talk (below) |
 | `--talk-name=org.freedesktop.secrets` | the password, in KWallet or any Secret Service store |
 | `--talk-name=org.freedesktop.Notifications` | alerts |
 | `--talk-name=org.kde.StatusNotifierWatcher` | the tray icon |
@@ -225,6 +225,12 @@ user at the screen read joysticks, and no other input device.
 `/dev/input`, but those same permissions still apply, so keyboards and mice
 stay unreadable. The kernel's `joydev` module, which makes the devices, loads
 by itself when a gamepad is plugged in.
+
+**Microphone:** Flatpak has no permission for playing sound alone:
+`--socket=pulseaudio`, which camera audio needs, also lets an app record.
+Perch opens the microphone only for two-way talk, which is off until turned on
+in Settings, and only while the talk button is held and the camera is
+connected.
 
 **KRunner:** Flatpak exports `share/krunner/dbusplugins`, and lets an app own
 bus names below its id, so `dev.johnmerchant.Perch.KRunner` needs no
@@ -281,8 +287,9 @@ fetches the KDE runtime from Flathub.
   store); the extension adds the desktop, Wayland, X11, OpenGL and audio
   ones. `password-manager-service` isn't connected automatically: run
   `sudo snap connect perch:password-manager-service` once, or Perch can't
-  keep the password. Nor is `joystick` (moving PTZ cameras with a gamepad):
-  `sudo snap connect perch:joystick`.
+  keep the password. Nor are `joystick` (moving PTZ cameras with a gamepad)
+  and `audio-record` (the microphone, for two-way talk):
+  `sudo snap connect perch:joystick`, `sudo snap connect perch:audio-record`.
 - Slot: `mpris`, to be a media player (`org.mpris.MediaPlayer2.perch`) while
   a recording is open. The number on the task manager's icon goes through
   the extension's `unity7` plug.

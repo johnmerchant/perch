@@ -1115,6 +1115,15 @@ fn handle(state: &Mutex<State>, method: &str, url: &str, body: &str, range: Opti
         ("GET", ["api", "vlm", "monitor"]) => json_reply(&json!([])),
         (_, ["api", "vlm", ..]) => ok(),
         ("POST", ["api", "chat", "completion"]) => chat(&s, body),
+        // go2rtc's account of a stream. The front door has a speaker:
+        // Perch shows its talk button.
+        ("GET", ["api", "go2rtc", "streams", stream]) => {
+            let mut medias = vec!["video, recvonly, H264", "audio, recvonly, PCMA/8000"];
+            if *stream == "front_door" {
+                medias.push("audio, sendonly, PCMA/8000");
+            }
+            json_reply(&json!({"producers": [{"medias": medias}], "consumers": []}))
+        }
         ("GET", ["api", camera, "ptz", "info"]) => json_reply(&json!({
             "name": camera, "features": ["pt", "zoom", "pt-r-fov"], "presets": ["gate", "street"],
         })),
@@ -1482,6 +1491,18 @@ fn live_socket(request: tiny_http::Request, media: &Path, src: &str) {
     }
 }
 
+/// go2rtc's WebRTC socket, for talking to a camera: the mock has no WebRTC,
+/// so it refuses the offer as go2rtc would for a camera that is busy.
+fn talk_socket(request: tiny_http::Request) {
+    let Some(mut ws) = upgrade(request) else {
+        return;
+    };
+    let _ = ws.read();
+    let refusal = json!({"type": "error", "value": "streams: the mock has no speaker"});
+    let _ = ws.send(tungstenite::Message::text(refusal.to_string()));
+    let _ = ws.read();
+}
+
 /// The mock's session token, as `/api/login` hands it out, in a Bearer or
 /// the `frigate_token` cookie.
 fn signed_in(headers: &[tiny_http::Header]) -> bool {
@@ -1576,6 +1597,9 @@ fn main() {
             }
             if path == "/ws" {
                 return events_socket(request, &state, visits, alerts);
+            }
+            if path == "/live/webrtc/api/ws" {
+                return talk_socket(request);
             }
             if path == "/live/mse/api/ws" {
                 let src = q.get("src").cloned().unwrap_or_default();

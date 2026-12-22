@@ -35,6 +35,8 @@ apps:
       - upower-observe
       # A gamepad, to move PTZ cameras. Not connected automatically.
       - joystick
+      # The microphone, to talk through cameras. Not connected automatically.
+      - audio-record
     slots:
       # Being a media player while a recording is open, for the desktop's
       # playback controls (org.mpris.MediaPlayer2.perch).

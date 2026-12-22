@@ -97,4 +97,6 @@ Settings {
     property bool gamepadInvertPan: false
     property bool gamepadInvertTilt: false
     property int gamepadDeadZone: 30
+    // Speaking through cameras that have a speaker
+    property bool twoWayTalk: false
 }

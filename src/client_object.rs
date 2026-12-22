@@ -166,6 +166,11 @@ pub mod qobject {
         fn camera_live_urls(&self, camera: &QString, quality: &QString, large: bool)
             -> QStringList;
 
+        /// A camera's go2rtc streams, the main one first, one a line.
+        #[qinvokable]
+        #[cxx_name = "liveStreamNames"]
+        fn live_stream_names(&self, camera: &QString) -> QString;
+
         /// The shape of a camera's picture (width over height), or 0.
         #[qinvokable]
         #[cxx_name = "cameraAspect"]
@@ -1839,6 +1844,14 @@ impl qobject::FrigateClient {
             urls.append(QString::from(proxy::live_url(&stream).as_str()));
         }
         urls
+    }
+
+    pub fn live_stream_names(&self, camera: &QString) -> QString {
+        let streams = self
+            .rust()
+            .config
+            .live_streams_for(&camera.to_string(), "main", true);
+        QString::from(streams.join("\n").as_str())
     }
 
     pub fn set_video_codecs(&self, h264: bool, h265: bool) {

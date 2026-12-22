@@ -37,6 +37,9 @@ isn't first on `PATH`.
 - `src/gamepad.rs`, `src/gamepad_object.rs`: PTZ by gamepad, read from the
   kernel's joystick devices (`/dev/input/js*`) by a thread that lives only
   while a PTZ camera's page is in front.
+- `src/talk.rs`, `src/talk_object.rs`, `src/microphone.rs`, `src/g711.rs`:
+  two-way talk: a WebRTC sender (str0m) on a thread that lives only while
+  the button is held, and the microphone (Qt Multimedia).
 - `src/proxy.rs`: a local HTTP server, private to the app, that streams
   recordings and go2rtc's live MSE video to Qt Multimedia.
 - `src/client_object.rs`: the `FrigateClient` QML element, which runs all of
@@ -199,6 +202,10 @@ For screenshots and headless checks (for example under
 - `PERCH_INPUT_ROOT` is a directory to look for gamepads in, in place of `/`
   (`sys/class/input/js0/device/...` and `dev/input/js0`, which can be a
   pipe).
+- `PERCH_TALK_TONE=1` makes two-way talk send a tone and never open the
+  microphone; `PERCH_PAGE=talk[:name]` then holds the button (and turns
+  the setting on). `PERCH_TALK_TONE=microphone` holds it with the real
+  one: only for a stand-in sound server.
 - `PERCH_LOG` sets how much Perch says on standard error: `error`, `warn`,
   `info` (the default) or `debug`; `trace` adds the libraries' own.
 

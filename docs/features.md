@@ -208,8 +208,7 @@ are kept in KWallet (or any Secret Service store), never in Perch's
 settings, and Perch logs in again with the password when the session
 expires.
 
-Not done: Frigate's configuration editor, user management, and two-way
-audio.
+Not done: Frigate's configuration editor and user management.
 
 ## Gamepad
 
@@ -227,6 +226,23 @@ page or the window, and quitting. Frigate moves cameras at one speed, one
 direction at a time, so how far you push does not matter. Perch opens the
 gamepad only on that page. The snap needs
 `sudo snap connect perch:joystick`.
+
+## Two-way talk
+
+Settings, "Two-way talk" (off by default). The page of a camera that takes
+sound then has a **Hold to Talk** button: hold it, or Space, and speak.
+It says "On Air" while you are heard. The microphone opens only then, and
+closes when you let go, leave the page or the window, or after a minute;
+the camera's own sound is muted meanwhile.
+
+- The camera needs a speaker that go2rtc can send G.711 (PCMA or PCMU)
+  sound to, as most do; the button does not appear for others. To find
+  out, go2rtc connects to the camera when you open its page.
+- The sound goes to go2rtc's WebRTC port (8555, UDP) on the server, not
+  through Frigate's web port. A reverse proxy does not carry it: away
+  from home, use a VPN or forward that port as Frigate's documentation
+  describes.
+- The snap needs `sudo snap connect perch:audio-record`.
 
 ## Playback sources
 

@@ -15,6 +15,7 @@ Kirigami.Page {
     padding: 0
 
     readonly property CameraView view: video
+    property bool talkDemo: false
     readonly property var reviews: reviewList.ok ? reviewList.result : []
 
     FrigateRequest {
@@ -90,6 +91,15 @@ Kirigami.Page {
             camera: page.camera
             shortcutsEnabled: page.isCurrentPage
             onFullscreenRequested: App.window.fullscreen(App.client.cameraLiveUrls(page.camera, App.settings.liveStream, true), true, 0, 0, "", page.camera)
+            hushed: talkLoader.active && talkLoader.talk !== null && talkLoader.talk.hush
+
+            Loader {
+                id: talkLoader
+                readonly property TalkButton talk: item as TalkButton
+                anchors { bottom: parent.bottom; horizontalCenter: parent.horizontalCenter; bottomMargin: Kirigami.Units.gridUnit * 3 }
+                active: App.settings.twoWayTalk
+                sourceComponent: TalkButton { camera: page.camera; current: page.isCurrentPage; demo: page.talkDemo }
+            }
         }
 
         Kirigami.Separator { Layout.fillHeight: true; visible: side.visible }
