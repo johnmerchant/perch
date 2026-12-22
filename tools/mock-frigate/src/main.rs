@@ -739,6 +739,10 @@ fn handle(state: &Mutex<State>, method: &str, url: &str, body: &str, range: Opti
             let items = s.reviews.iter().filter(|r| matches(r, &q)).cloned().collect();
             json_reply(&page(items, &q))
         }
+        ("GET", ["api", "review", id, "clip.mp4"]) => {
+            let camera = s.reviews.iter().find(|r| r["id"] == *id).and_then(|r| r["camera"].as_str()).unwrap_or(CAMERAS[0].0);
+            file(&media.join(camera).join("clip.mp4"), range)
+        }
         ("GET", ["api", "review", id]) => s
             .reviews
             .iter()

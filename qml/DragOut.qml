@@ -15,12 +15,16 @@ Item {
     property url picture
     readonly property alias source: fetched
     readonly property bool held: by !== null && by.active
+    readonly property point at: held ? out.mapFromItem(null, by.centroid.scenePosition) : Qt.point(0, 0)
 
     z: 1000
     Drag.dragType: Drag.Automatic
     Drag.supportedActions: Qt.CopyAction
     Drag.proposedAction: Qt.CopyAction
+    // It is a QVariantMap, under the name Rust gives it.
+    // qmllint disable incompatible-type
     Drag.mimeData: fetched.mime
+    // qmllint enable incompatible-type
     Drag.imageSource: picture
     Drag.hotSpot: Qt.point(-Kirigami.Units.largeSpacing, -Kirigami.Units.largeSpacing)
     Drag.onDragFinished: { Drag.active = false; fetched.done() }
@@ -45,8 +49,8 @@ Item {
 
     Loader {
         active: out.held && fetched.loading
-        x: active ? out.by.centroid.scenePosition.x + Kirigami.Units.largeSpacing : 0
-        y: active ? out.by.centroid.scenePosition.y + Kirigami.Units.largeSpacing : 0
+        x: out.at.x + Kirigami.Units.largeSpacing
+        y: out.at.y + Kirigami.Units.largeSpacing
         sourceComponent: Controls.Pane {
             contentItem: RowLayout {
                 Controls.BusyIndicator {

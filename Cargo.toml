@@ -32,7 +32,7 @@ log = "0.4"
 # KRunner's D-Bus interface (src/krunner.rs) and the portal that hands
 # dragged files to sandboxed apps (src/drag_object.rs): the system's
 # libdbus, which keyring already uses.
-dbus = "0.9"
+dbus = { version = "0.9", features = ["stdfd"] }
 
 [build-dependencies]
 cxx-qt-build = "0.10"

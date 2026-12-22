@@ -254,7 +254,7 @@ impl qobject::DragFile {
         }));
     }
 
-    pub fn done(mut self: Pin<&mut Self>) {
+    pub fn done(self: Pin<&mut Self>) {
         self.rust_mut().transfer = None;
     }
 
