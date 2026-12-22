@@ -6,7 +6,7 @@
 #![allow(clippy::many_single_char_names)]
 use crate::{
     cases, chat_object, events, explore_object, faces_object, fmp4, frigate, health, instance,
-    live, model, motion, movement, movement_object, period, preroll, proxy, timeline,
+    live, model, motion, movement, movement_object, period, preroll, proxy, timeline, view, watch,
 };
 use serde_json::{json, Map, Value};
 
@@ -255,6 +255,41 @@ impl Rng {
 
 fn rng() -> Rng {
     Rng(0x5EED_CAFE_F00D_0001)
+}
+
+/// What Perch wrote down of the cameras' usual views, damaged.
+#[test]
+fn usual_views_from_anything() {
+    let mut r = Rng(0x5EE5);
+    let look = view::Look {
+        covered: true,
+        moved: true,
+    };
+    for i in 0..40 {
+        let kept = json!({"front": {
+            "colour": [{"grey": "7f".repeat(view::W * view::H), "matched": 1.0}],
+            "infrared": [], "detail": [[5.0, 9.0], null],
+            "light": [1, 2, 3], "dark": [], "day": 20_000, "movedSince": null,
+        }});
+        let mut views = view::Views::parse(&r.mutate(kept).to_string());
+        for n in 0..4 {
+            let picture = view::Picture {
+                grey: (0..view::W * view::H)
+                    .map(|_| u8::try_from(r.below(256)).unwrap())
+                    .collect(),
+                colour: 20.0,
+                source: String::new(),
+                hash: n,
+            };
+            let when = view::When {
+                time: f64::from(i) * 180.0,
+                day: i64::from(i) * 5 - 20,
+                hour: r.below(30),
+            };
+            views.look("front", picture, when, look);
+        }
+        let _ = view::Views::parse(&views.to_json());
+    }
 }
 
 #[test]
@@ -736,6 +771,12 @@ fn server_stats_never_panic() {
     });
     let mut history = health::History::default();
     let mut monitor = health::Monitor::default();
+    let mut watch = watch::Watch::default();
+    watch.set_checks(watch::Checks {
+        server: true,
+        frames: true,
+        ..watch::Checks::default()
+    });
     for i in 0..ROUNDS {
         let stats = if r.chance(4) {
             r.value(4)
@@ -760,7 +801,12 @@ fn server_stats_never_panic() {
         let offline = health::offline_cameras(&stats, &cameras);
         #[allow(clippy::cast_precision_loss)]
         let now = i as f64;
-        let _ = monitor.cameras(now, &offline, r.chance(2));
+        monitor.cameras(now, &offline);
+        watch.look(now);
+        watch.stats(now * 15.0, &stats, &cameras);
+        let problems = watch.problems(now * 15.0, &cameras);
+        let _ = watch::summary(&problems);
+        let _ = watch.notices(now * 15.0, r.chance(2), &cameras);
         let _ = monitor.storage(health::recordings_space(&stats).map(|s| s.0), 1.0);
         // Charts of anything are drawable: never NaN or infinite.
         let series = health::series(&r.value(2));

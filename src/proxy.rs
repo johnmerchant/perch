@@ -10,7 +10,7 @@
 //! - `/<secret>/preroll/<clip>`: a clip pre-roll keeps (see `preroll`),
 //!   which needs no Frigate.
 
-use crate::{preroll, session};
+use crate::{pictures, preroll, session};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::io::Read;
@@ -223,6 +223,27 @@ fn forward(request: tiny_http::Request, path: &str) -> Result<(), session::BoxEr
             } else if let Some(h) = header(name, v) {
                 out_headers.push(h);
             }
+        }
+    }
+    // A camera's latest picture, wanted by the health watch too: keep it.
+    if status == 200 && !resp.headers().contains_key(pictures::OFFLINE_HEADER) {
+        if let Some(camera) = pictures::wanted(path) {
+            let bytes = resp
+                .into_body()
+                .into_with_config()
+                .limit(pictures::LARGEST)
+                .read_to_vec()?;
+            pictures::offer(&camera, &bytes);
+            let length = bytes.len();
+            let body = std::io::Cursor::new(bytes);
+            request.respond(Response::new(
+                StatusCode(status),
+                out_headers,
+                body,
+                Some(length),
+                None,
+            ))?;
+            return Ok(());
         }
     }
     let body = resp.into_body().into_with_config().limit(u64::MAX).reader();

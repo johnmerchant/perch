@@ -51,7 +51,12 @@ isn't first on `PATH`.
   same socket answers the tray applet, for this user only.
 - `src/health.rs`, `src/health_object.rs`: the server's health (load,
   cameras online, storage), its history for the System page's charts, and
-  when to notify about it.
+  the thread that reads it.
+- `src/watch.rs`: the health watch's rules: what is a fault, and when to
+  tell of it. `src/view.rs` says what a camera's picture shows (frozen,
+  black, covered, moved), with the thresholds and why; `cargo test scores --
+  --ignored --nocapture` prints how synthetic scenes score.
+  `src/pictures.rs` gets the pictures.
 - `src/tray.rs`: what the applet shows (`perch --tray-status`) and its
   actions (`perch --tray <command>`).
 - `src/native.rs`: the application setup, bound straight to Qt (the
@@ -96,6 +101,17 @@ install them, on a session bus of its own, into `target/plasma-check`:
 ```sh
 nix develop .#plasma -c tools/plasma-check.sh
 ```
+
+The mock can be made to fail, to test the health watch:
+
+```sh
+curl -X POST localhost:5055/mock/driveway/black
+```
+
+A camera can be `offline`, `skipping`, `frozen`, `black`, `covered`, `moved`
+or `infrared`, and `ok` again; `server` can be `error`, `signin`,
+`noevents`, `stuck` or `restarted`, and `ok`. Stop the mock to have the
+server gone.
 
 ## Testing hooks
 

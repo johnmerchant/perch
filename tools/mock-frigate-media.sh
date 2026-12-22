@@ -30,5 +30,19 @@ for cam in "${!pattern[@]}"; do
     "${ff[@]}" "${src[@]}" -frames:v 1 -c:v libwebp "$out/latest.webp"
     "${ff[@]}" "${src[@]}" -frames:v 1 "$out/snapshot.jpg"
     "${ff[@]}" "${src[@]}" -frames:v 1 -vf scale=320:180 -c:v libwebp "$out/thumb.webp"
+    # What the health watch looks at: the camera's picture at the size Perch
+    # asks for, and each fault, in both sizes.
+    mkdir -p "$out/still"
+    declare -A still=(
+        [day]="null"
+        [infrared]="hue=s=0,eq=contrast=0.8:brightness=0.05"
+        [moved]="scroll=hpos=0.12:vpos=0.08"
+        [black]="eq=brightness=-1:contrast=0,hue=s=0"
+        [covered]="boxblur=100:3,eq=contrast=0.05:brightness=-0.1"
+    )
+    for kind in "${!still[@]}"; do
+        "${ff[@]}" "${src[@]}" -frames:v 1 -vf "${still[$kind]}" -q:v 4 "$out/still/$kind.jpg"
+        "${ff[@]}" "${src[@]}" -frames:v 1 -vf "${still[$kind]},scale=-2:108" -q:v 6 "$out/still/$kind-small.jpg"
+    done
 done
 echo "Mock media in $dir"
