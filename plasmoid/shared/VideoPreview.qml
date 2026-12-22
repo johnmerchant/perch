@@ -15,6 +15,11 @@ Rectangle {
     property real aspect: 0
     /// A picture to show until the video starts (a snapshot or thumbnail).
     property url poster
+    /// Mark live video as such.
+    property bool badge: true
+
+    /// Live video did not open, or broke off; it is tried again.
+    signal failed()
 
     color: "black"
     radius: Kirigami.Units.cornerRadius
@@ -30,7 +35,7 @@ Rectangle {
         onMediaStatusChanged: if (preview.live && preview.active
                                   && (mediaStatus === MediaPlayer.EndOfMedia || mediaStatus === MediaPlayer.InvalidMedia))
                                   retry.restart()
-        onErrorOccurred: if (preview.live && preview.active) retry.restart()
+        onErrorOccurred: if (preview.live && preview.active) { retry.restart(); preview.failed() }
     }
     Timer { id: retry; interval: 2000; onTriggered: { player.stop(); player.play() } }
 
@@ -82,7 +87,7 @@ Rectangle {
         }
     }
     Rectangle {
-        visible: preview.live && player.hasVideo
+        visible: preview.live && preview.badge && player.hasVideo
         anchors { top: parent.top; left: parent.left; margins: Kirigami.Units.smallSpacing }
         width: liveLabel.implicitWidth + Kirigami.Units.smallSpacing * 2
         height: liveLabel.implicitHeight + 2

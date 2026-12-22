@@ -99,7 +99,8 @@ pub mod qobject {
         #[cxx_name = "trayItem"]
         fn tray_item(&self, review: &QVariant, thumb: &QString) -> QVariant;
 
-        /// The cameras as the tray applet shows them: {name, title, live}.
+        /// The cameras as the tray applet shows them: {name, title, live,
+        /// main, aspect}; `main` is the stream for a camera on its own.
         #[qinvokable]
         #[cxx_name = "trayCameras"]
         fn tray_cameras(&self, cameras: &QStringList, quality: &QString) -> QVariant;
@@ -843,6 +844,8 @@ impl cxx_qt::Initialize for qobject::FrigateClient {
                 let _ = qt_thread.queue(qobject::FrigateClient::tray_polled);
                 Some(tray::status(expanded))
             }
+            // Not a poll by the tray applet: the plain tray icon stays.
+            instance::Request::Cameras => Some(tray::cameras()),
             instance::Request::Command(name, arg) => {
                 let _ = qt_thread.queue(move |this| {
                     this.tray_command(QString::from(name.as_str()), QString::from(arg.as_str()));
@@ -1667,7 +1670,8 @@ impl qobject::FrigateClient {
             .map(|c| {
                 let c = c.to_string();
                 let live = proxy::live_url(&config.live_stream_for(&c, &quality, false));
-                serde_json::json!({"name": c, "title": config.camera_name(&c), "live": live,
+                let main = proxy::live_url(&config.live_stream_for(&c, &quality, true));
+                serde_json::json!({"name": c, "title": config.camera_name(&c), "live": live, "main": main,
                     "aspect": config.aspect(&c)})
             })
             .collect();

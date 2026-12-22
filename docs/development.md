@@ -58,10 +58,12 @@ isn't first on `PATH`.
   `src/theme_icon.h` is the one line of C++ cxx can't express. Images in
   QML load through the local proxy, which adds the login token, so the QML
   engine never sees it.
-- `plasmoid/`: the Plasma tray applet. It runs in plasmashell and holds no
-  session: it asks the app. Packages install it to
-  `share/plasma/plasmoids/dev.johnmerchant.perch.tray` with the app's absolute path in
-  place of `@PERCH@`.
+- `plasmoid/`: Perch's Plasma parts, which run in plasmashell and hold no
+  session: they ask the app. `package/` is the tray applet, `cameras/` the
+  desktop widget, and `shared/` the QML they have in common, which
+  `packaging/install.sh` puts in each, with the app's absolute path in place
+  of `@PERCH@`. The widget asks with `perch --tray-status cameras`, which
+  gives the cameras alone and does not count as the tray applet polling.
 - `qml/`: the Kirigami UI. `App.qml` holds the shared state; `Main.qml` the
   window, navigation, tray and notifications. Files stay in one directory:
   cxx-qt names compiled QML by file name. Logic belongs in Rust, not here:
@@ -86,6 +88,13 @@ nix develop -c bash -c 'cargo build && tools/page-check.sh'
 It runs offscreen and beside your own Perch. Under `kwin_wayland --virtual`
 with `QT_QPA_PLATFORM=wayland`, the video plays too, which is how the
 README's screenshots are made.
+
+`tools/plasma-check.sh` (also run by CI) draws the Plasma parts as packages
+install them, on a session bus of its own, into `target/plasma-check`:
+
+```sh
+nix develop .#plasma -c tools/plasma-check.sh
+```
 
 ## Testing hooks
 

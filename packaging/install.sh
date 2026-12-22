@@ -38,14 +38,25 @@ install -Dm644 "$src/data/krunner/dbusplugins/dev.johnmerchant.Perch.desktop" \
     install -Dm644 "$src/data/icons/$icon" "$root/share/icons/$icon"
 done
 
-# The Plasma tray applet, with the app's installed path in place of @PERCH@:
-# plasmashell's PATH need not have it.
-applet=$root/share/plasma/plasmoids/dev.johnmerchant.perch.tray
-(cd "$src/plasmoid/package" && find . -type f) | while read -r f; do
-    install -Dm644 "$src/plasmoid/package/$f" "$applet/$f"
-done
-sed -i "s|\"@PERCH@\"|\"$prefix/bin/perch\"|g" "$applet/contents/ui/main.qml"
-grep -q '"@PERCH@"' "$applet/contents/ui/main.qml" &&
-    { echo "error: @PERCH@ left in the applet" >&2; exit 1; }
+# Perch's Plasma parts, each with the QML they share (plasmoid/shared), and
+# with the app's installed path in place of @PERCH@: plasmashell's PATH need
+# not have it.
+copy_tree() {
+    (cd "$1" && find . -type f) | while read -r f; do
+        install -Dm644 "$1/$f" "$2/$f"
+    done
+}
+plasma_part() { # its directory in plasmoid/, then where Plasma looks for it
+    part=$root/share/plasma/$2
+    copy_tree "$src/plasmoid/$1" "$part"
+    copy_tree "$src/plasmoid/shared" "$part/contents/ui"
+    sed -i "s|\"@PERCH@\"|\"$prefix/bin/perch\"|g" "$part/contents/ui/PerchApp.qml"
+    if grep -rq '"@PERCH@"' "$part"; then
+        echo "error: @PERCH@ left in $2" >&2
+        exit 1
+    fi
+}
+plasma_part package plasmoids/dev.johnmerchant.perch.tray
+plasma_part cameras plasmoids/dev.johnmerchant.perch.cameras
 
 install -Dm644 "$src/LICENSE" "$root/share/licenses/perch/LICENSE"
