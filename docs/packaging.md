@@ -204,11 +204,21 @@ The sandbox permissions:
 |---|---|
 | `--socket=wayland`, `--socket=fallback-x11`, `--share=ipc`, `--device=dri` | the window and GPU video decoding |
 | `--share=network` | Frigate; also the single-instance socket (below) |
+| `--device=input` | a gamepad, to move PTZ cameras (below) |
 | `--socket=pulseaudio` | camera audio |
 | `--talk-name=org.freedesktop.secrets` | the password, in KWallet or any Secret Service store |
 | `--talk-name=org.freedesktop.Notifications` | alerts |
 | `--talk-name=org.kde.StatusNotifierWatcher` | the tray icon |
 | `--filesystem=xdg-download` | saving clips and exports |
+
+**Gamepads:** Perch reads the kernel's joystick devices, `/dev/input/js*`,
+and only while a PTZ camera's page is in front and the setting is on. No
+package needs a udev rule or a group: systemd's `70-uaccess.rules` lets the
+user at the screen read joysticks, and no other input device.
+`--device=input` (Flatpak 1.15.6 or later) shows the sandbox all of
+`/dev/input`, but those same permissions still apply, so keyboards and mice
+stay unreadable. The kernel's `joydev` module, which makes the devices, loads
+by itself when a gamepad is plugged in.
 
 **KRunner:** Flatpak exports `share/krunner/dbusplugins`, and lets an app own
 bus names below its id, so `dev.johnmerchant.Perch.KRunner` needs no
@@ -265,7 +275,8 @@ fetches the KDE runtime from Flathub.
   store); the extension adds the desktop, Wayland, X11, OpenGL and audio
   ones. `password-manager-service` isn't connected automatically: run
   `sudo snap connect perch:password-manager-service` once, or Perch can't
-  keep the password.
+  keep the password. Nor is `joystick` (moving PTZ cameras with a gamepad):
+  `sudo snap connect perch:joystick`.
 - **Single instance:** strict confinement only allows abstract sockets named
   under the snap, so in a snap `src/instance.rs` binds
   `snap.perch.perch-<uid>` instead. A snap and an unconfined Perch don't see

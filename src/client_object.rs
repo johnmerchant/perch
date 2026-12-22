@@ -658,7 +658,6 @@ pub struct FrigateClientRust {
     /// finishes later cannot undo a newer one.
     attempt: u64,
     next_id: i32,
-    outbox: Option<events::Outbox>,
 }
 
 /// Send a request on the current session and wait: the status (0 when
@@ -1006,7 +1005,7 @@ impl qobject::FrigateClient {
     fn disconnect(mut self: Pin<&mut Self>) {
         session::set_current(None);
         self.as_mut().rust_mut().attempt += 1;
-        self.as_mut().rust_mut().outbox = None;
+        events::close();
         self.as_mut().set_busy(false);
         self.as_mut().set_online(false);
         self.as_mut().set_connected(false);
@@ -1215,9 +1214,9 @@ impl qobject::FrigateClient {
         });
     }
 
-    fn start_events(mut self: Pin<&mut Self>, session: Arc<Session>) {
+    fn start_events(self: Pin<&mut Self>, session: Arc<Session>) {
         let qt_thread = self.qt_thread();
-        let outbox = events::spawn(session, move |event| {
+        events::spawn(session, move |event| {
             let _ = qt_thread.queue(move |mut this| match event {
                 events::Event::Connected(up) => {
                     this.as_mut().set_online(up);
@@ -1230,7 +1229,6 @@ impl qobject::FrigateClient {
                 }
             });
         });
-        self.as_mut().rust_mut().outbox = Some(outbox);
     }
 
     pub fn connect_to_server(self: Pin<&mut Self>) {
@@ -1252,7 +1250,7 @@ impl qobject::FrigateClient {
         }
         session::set_current(None);
         self.as_mut().rust_mut().attempt += 1;
-        self.as_mut().rust_mut().outbox = None;
+        events::close();
         self.as_mut().set_online(false);
         self.as_mut().set_connected(false);
         self.as_mut().set_needs_login(true);
@@ -1410,9 +1408,7 @@ impl qobject::FrigateClient {
     }
 
     pub fn publish(self: Pin<&mut Self>, topic: &QString, payload: &QString) {
-        if let Some(outbox) = &self.rust().outbox {
-            let _ = outbox.send((topic.to_string(), payload.to_string()));
-        }
+        events::publish(&topic.to_string(), &payload.to_string());
     }
 
     pub fn api_url(&self, path: &QString) -> QUrl {
