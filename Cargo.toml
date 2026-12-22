@@ -23,16 +23,25 @@ keyring = { version = "3", features = ["sync-secret-service", "crypto-openssl"] 
 tiny_http = "0.12"
 tungstenite = { version = "0.30", features = ["native-tls"] }
 getrandom = "0.4"
-# getuid for the instance socket (src/instance.rs).
-rustix = { version = "1.1", features = ["process"] }
+# getuid for the instance socket (src/instance.rs); poll for src/power.rs
+# and src/recording.rs; memfd and fallocate for pre-roll's buffers
+# (src/preroll.rs).
+rustix = { version = "1.1", features = ["event", "fs", "process"] }
 # SO_PEERCRED for the same: rustix's UCred can't hold the pid 0 a peer
 # outside a Flatpak sandbox has. (0.29: already in the tree.) And poll with
 # an eventfd, to wait for a device or socket and a message at once.
 nix = { version = "0.32", default-features = false, features = ["socket", "event", "poll"] }
+# WebRTC, to speak through cameras (src/talk.rs): only the protocol, with
+# no threads or async runtime, and OpenSSL for its cryptography.
+str0m = { version = "0.24", default-features = false, features = ["openssl"] }
 log = "0.4"
-# KRunner's D-Bus interface (src/krunner.rs) and global shortcuts
-# (src/shortcuts.rs): the system's libdbus, which keyring already uses.
-dbus = "0.9"
+# The system's libdbus, which keyring already uses: KRunner (src/krunner.rs),
+# the portal that hands dragged files to sandboxed apps (src/drag_object.rs),
+# the power supply (src/power.rs), pausing media players (src/actions.rs),
+# whether the screen is locked (src/lock.rs), global shortcuts
+# (src/shortcuts.rs), and the task manager's badge (src/taskbar.rs) and
+# playback controls (src/recording.rs).
+dbus = { version = "0.9", features = ["stdfd"] }
 
 [build-dependencies]
 cxx-qt-build = "0.10"

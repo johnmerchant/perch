@@ -130,10 +130,11 @@ Every package installs its files with one shared script,
 - every icon under `data/icons/`
 - the KRunner source, `share/krunner/dbusplugins/dev.johnmerchant.Perch.desktop`
 - the licence
-- the Plasma tray applet (`plasmoid/package/`) and desktop widget
-  (`plasmoid/cameras/`), each with the QML they share (`plasmoid/shared/`),
+- the Plasma tray applet (`plasmoid/package/`), desktop widget
+  (`plasmoid/cameras/`) and wallpaper (`plasmoid/wallpaper/`), each with the QML they share (`plasmoid/shared/`),
   to `share/plasma/plasmoids/dev.johnmerchant.perch.tray/` and
-  `.../dev.johnmerchant.perch.cameras/`
+  `.../dev.johnmerchant.perch.cameras/`, and
+  `share/plasma/wallpapers/dev.johnmerchant.perch.wallpaper/`
 
 To add or move an installed file, change `install.sh` only. The RPM spec's
 `%files` list is the one exception: it names the files and must be kept in
@@ -205,11 +206,16 @@ The sandbox permissions:
 | `--socket=wayland`, `--socket=fallback-x11`, `--share=ipc`, `--device=dri` | the window and GPU video decoding |
 | `--share=network` | Frigate; also the single-instance socket (below) |
 | `--device=input` | a gamepad, to move PTZ cameras (below) |
-| `--socket=pulseaudio` | camera audio |
+| `--socket=pulseaudio` | camera audio; also the microphone, for two-way talk (below) |
 | `--talk-name=org.freedesktop.secrets` | the password, in KWallet or any Secret Service store |
 | `--talk-name=org.freedesktop.Notifications` | alerts |
 | `--talk-name=org.kde.StatusNotifierWatcher` | the tray icon |
 | `--filesystem=xdg-download` | saving clips and exports |
+
+The task manager needs no permission. The number on the icon is a broadcast
+signal, which the sandbox lets out. The media player's name,
+`org.mpris.MediaPlayer2.dev.johnmerchant.Perch`, is one Flatpak lets every
+app own that is named after it.
 
 **Gamepads:** Perch reads the kernel's joystick devices, `/dev/input/js*`,
 and only while a PTZ camera's page is in front and the setting is on. No
@@ -219,6 +225,12 @@ user at the screen read joysticks, and no other input device.
 `/dev/input`, but those same permissions still apply, so keyboards and mice
 stay unreadable. The kernel's `joydev` module, which makes the devices, loads
 by itself when a gamepad is plugged in.
+
+**Microphone:** Flatpak has no permission for playing sound alone:
+`--socket=pulseaudio`, which camera audio needs, also lets an app record.
+Perch opens the microphone only for two-way talk, which is off until turned on
+in Settings, and only while the talk button is held and the camera is
+connected.
 
 **KRunner:** Flatpak exports `share/krunner/dbusplugins`, and lets an app own
 bus names below its id, so `dev.johnmerchant.Perch.KRunner` needs no
@@ -275,8 +287,12 @@ fetches the KDE runtime from Flathub.
   store); the extension adds the desktop, Wayland, X11, OpenGL and audio
   ones. `password-manager-service` isn't connected automatically: run
   `sudo snap connect perch:password-manager-service` once, or Perch can't
-  keep the password. Nor is `joystick` (moving PTZ cameras with a gamepad):
-  `sudo snap connect perch:joystick`.
+  keep the password. Nor are `joystick` (moving PTZ cameras with a gamepad)
+  and `audio-record` (the microphone, for two-way talk):
+  `sudo snap connect perch:joystick`, `sudo snap connect perch:audio-record`.
+- Slot: `mpris`, to be a media player (`org.mpris.MediaPlayer2.perch`) while
+  a recording is open. The number on the task manager's icon goes through
+  the extension's `unity7` plug.
 - **Single instance:** strict confinement only allows abstract sockets named
   under the snap, so in a snap `src/instance.rs` binds
   `snap.perch.perch-<uid>` instead. A snap and an unconfined Perch don't see

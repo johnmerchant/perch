@@ -12,6 +12,12 @@ PlasmaComponents3.ItemDelegate {
     property string title: item.labels || ""
     property string subtitle: (item.cameraTitle || "") + (item.ago ? " · " + item.ago : "")
     readonly property bool playable: !!item.clip
+    /// The camera's live stream and shape, while the item is still going
+    /// on; empty once it is over.
+    property string liveUrl
+    property real liveAspect: 0
+    /// The popup is open.
+    property bool shown: true
 
     /// Play it in the popup.
     signal opened(var item)
@@ -21,11 +27,25 @@ PlasmaComponents3.ItemDelegate {
     onClicked: if (playable) opened(item)
     Accessible.name: title + ", " + subtitle
 
+    // Rest the pointer on a row to see it move in its thumbnail; passing
+    // over the list opens nothing.
+    Timer {
+        id: rest
+        interval: 400
+        running: row.hovered && row.shown && row.playable
+        onTriggered: video.active = true
+    }
+    Connections {
+        target: row
+        function onHoveredChanged() { if (!row.hovered) video.active = false }
+        function onShownChanged() { if (!row.shown) video.active = false }
+    }
+
     contentItem: RowLayout {
         spacing: Kirigami.Units.largeSpacing
         Rectangle {
-            Layout.preferredWidth: Kirigami.Units.gridUnit * 4.5
-            Layout.preferredHeight: Kirigami.Units.gridUnit * 2.5
+            Layout.preferredWidth: Kirigami.Units.gridUnit * 6
+            Layout.preferredHeight: Kirigami.Units.gridUnit * 3.375
             color: "black"
             radius: Kirigami.Units.cornerRadius
             clip: true
@@ -35,6 +55,19 @@ PlasmaComponents3.ItemDelegate {
                 fillMode: Image.PreserveAspectCrop
                 asynchronous: true
                 source: row.item.thumb || ""
+            }
+            Loader {
+                id: video
+                anchors.fill: parent
+                active: false
+                // The thumbnail shows until there is a picture.
+                opacity: item && (item as VideoPreview).started ? 1 : 0
+                sourceComponent: VideoPreview {
+                    compact: true
+                    live: row.liveUrl !== ""
+                    source: live ? row.liveUrl : row.item.clip || ""
+                    aspect: live ? row.liveAspect : 0
+                }
             }
             Rectangle {
                 anchors { left: parent.left; top: parent.top; bottom: parent.bottom }

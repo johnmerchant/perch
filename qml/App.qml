@@ -42,9 +42,58 @@ QtObject {
         layout: app.settings.liveLayout
         onLayoutChanged: app.settings.liveLayout = app.live.layout
     }
+    /// The last seconds of some cameras' video, kept on this computer.
+    readonly property PreRoll preRoll: PreRoll {
+        configJson: app.client.configJson
+        cameras: app.settings.preRollCameras
+        seconds: app.settings.preRollSeconds
+        full: app.settings.preRollFull
+        detections: app.settings.notifyDetections
+        active: app.settings.preRoll && app.client.connected
+        held: app.preRollSaver.saving
+        onSaved: saveError === "" ? app.noticeRaised(qsTr("Saved %1").arg(app.client.fileName(savedTo)))
+            : app.errorRaised(qsTr("Could not save: %1").arg(saveError))
+    }
+    /// Holds it off on battery or a metered network.
+    readonly property PowerSaver preRollSaver: PowerSaver {
+        onPower: app.settings.preRoll && !app.settings.preRollAlways
+        onMetered: app.settings.preRoll && !app.settings.preRollAlways
+    }
+    /// Holds back the grid's live video on battery or a metered network.
+    readonly property PowerSaver saver: PowerSaver {
+        onPower: app.settings.saveOnBattery
+        onMetered: app.settings.saveOnMetered
+    }
+    /// What the grid shows now: live video, and otherwise how often the
+    /// snapshots refresh.
+    readonly property bool gridVideo: settings.gridVideo && !saver.saving
+    readonly property int snapshotInterval: saver.saving ? Math.max(settings.snapshotInterval, settings.savingInterval) : settings.snapshotInterval
+    /// Why there are snapshots where the user chose video, or "".
+    readonly property string videoHeld: !settings.gridVideo || !saver.saving ? ""
+        : saver.reason === "battery" ? qsTr("On battery")
+        : saver.reason === "powersaver" ? qsTr("Power Saver mode")
+        : qsTr("Metered network")
+
     /// A camera in a window of its own: `createObject(App.client, { camera })`
     /// (owned by the client, so the garbage collector leaves it).
     readonly property Component cameraWindow: Component { CameraWindow {} }
+
+    /// Runs the user's rules for acting on alerts, while turned on.
+    readonly property AlertActions actions: AlertActions {
+        rules: app.settings.alertRules
+        active: app.settings.alertActions
+    }
+    /// Saves clips of alerts to a folder here, while turned on.
+    readonly property LocalCopies copies: LocalCopies {
+        active: app.settings.localCopies
+        folder: app.settings.copiesFolder
+        detections: app.settings.copiesDetections
+        skipCameras: app.settings.copiesSkipCameras
+        skipLabels: app.settings.copiesSkipLabels
+        days: app.settings.copiesDays
+        limitGb: app.settings.copiesLimitGb
+        spareMetered: app.settings.copiesSpareMetered
+    }
 
     /// The video codecs this system's FFmpeg decodes. Fedora's and
     /// openSUSE's own builds leave H.264 and H.265 out.
@@ -124,6 +173,10 @@ QtObject {
             : s < 86400 ? qsTr("%1 h ago").arg(Math.floor(s / 3600))
             : s < 2592000 ? qsTr("%1 d ago").arg(Math.floor(s / 86400))
             : dateTime(ts)
+    }
+    /// "Front Door · 14:05", with the date when it isn't today.
+    function whereAndWhen(where: string, ts: real): string {
+        return ts <= 0 ? where : where + " · " + (client.daysAgo(ts) === 0 ? time(ts) : dateTime(ts))
     }
     function bytes(mb: real): string {
         return mb >= 1024 * 1024 ? qsTr("%1 TB").arg((mb / 1024 / 1024).toFixed(1))

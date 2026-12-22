@@ -67,6 +67,32 @@ Kirigami.Page {
     /// The grid pauses and plays together: each tile follows this.
     signal gridPlay(bool play)
 
+    // The desktop's own playback controls (see VideoView), here for
+    // one camera or all, stretch after stretch.
+    RecordingPlayer {
+        id: recording
+        /// The time playing, to 5 seconds: what it shows is looked up again
+        /// only as this changes.
+        readonly property real moment: Math.floor(page.clock / 5) * 5
+        readonly property string shown: tl.happeningAt(moment, page.all ? "" : page.camera)
+        /// Played to the end, with no more recorded yet.
+        readonly property bool finished: !page.all && video.player.mediaStatus === MediaPlayer.EndOfMedia
+                                         && page.playStart + page.window >= Date.now() / 1000 - 30
+        open: App.settings.mediaControls && page.playStart > 0 && !finished && page.Window.visibility !== Window.Hidden
+        playing: page.playing
+        title: shown !== "" ? qsTr("%1 detected").arg(shown) : qsTr("Recording")
+        subtitle: App.whereAndWhen(page.all ? qsTr("All Cameras") : App.client.cameraName(page.camera), moment)
+        position: page.clock - page.playStart
+        length: Math.min(page.window, Date.now() / 1000 - page.playStart)
+        rate: App.settings.historySpeed
+        canSkip: true
+        onPlay: if (!page.playing) page.togglePlay()
+        onPause: if (page.playing) page.togglePlay()
+        onSkip: page.jump(recording.direction)
+        onSeek: page.all ? page.playFrom(page.playStart + recording.target, false) : video.seekTo(recording.target)
+        onRaise: App.window.showMain()
+    }
+
     // Skip ahead over stretches where nothing shown happens.
     Timer {
         interval: 1000
@@ -76,6 +102,7 @@ Kirigami.Page {
     }
 
     title: qsTr("History") + " · " + (all ? qsTr("All Cameras") : App.client.cameraName(camera))
+    readonly property string windowTitle: title + " · " + App.day(tl.dayStart)
     padding: 0
 
     /// Watch one camera alone from where the grid is (or from `time`).
@@ -195,6 +222,7 @@ Kirigami.Page {
                     Layout.preferredHeight: 1
                     controlsVisible: false
                     muted: true
+                    shape: App.client.cameraAspect(modelData)
                     unavailableText: qsTr("No recording here")
                     playbackRate: App.settings.historySpeed
                     fallbackImage: page.playStart > 0 ? "" : App.client.mediaUrl("/api/" + modelData + "/latest.webp?height=360")
@@ -219,7 +247,7 @@ Kirigami.Page {
                         }
                     }
                     Controls.Label {
-                        anchors { left: parent.left; top: parent.top; margins: Kirigami.Units.smallSpacing }
+                        anchors { left: tile.picture.left; top: tile.picture.top; margins: Kirigami.Units.smallSpacing }
                         text: App.client.cameraName(tile.modelData)
                         color: "white"
                         font.bold: true
@@ -227,7 +255,7 @@ Kirigami.Page {
                         styleColor: "#80000000"
                     }
                     Controls.ToolButton {
-                        anchors { right: parent.right; top: parent.top }
+                        anchors { right: tile.picture.right; top: tile.picture.top }
                         icon.name: "zoom-in"
                         icon.color: "white"
                         display: Controls.AbstractButton.IconOnly
@@ -250,7 +278,8 @@ Kirigami.Page {
                      ? App.client.recordingSources(page.camera, page.playStart, Math.min(page.playStart + page.window, Date.now() / 1000))
                      : []
             startTime: page.playStart
-            onFullscreenRequested: App.window.fullscreen(sources, false, page.playStart, player.position)
+            shape: App.client.cameraAspect(page.camera)
+            onFullscreenRequested: App.window.fullscreen(sources, false, page.playStart, player.position, recording.title, page.camera)
             // The speed is remembered; the video's own button changes it too.
             onPlaybackRateChanged: App.settings.historySpeed = playbackRate
             Binding { target: video; property: "playbackRate"; value: App.settings.historySpeed }
@@ -270,8 +299,6 @@ Kirigami.Page {
                 icon.name: "view-history"
                 text: qsTr("Pick a moment on the timeline")
                 explanation: qsTr("Cards are alerts (red) and detections (orange); grey bars are motion. Hover a lane to preview it, scroll to move along it, and Ctrl+scroll to zoom.")
-                Kirigami.Theme.colorSet: Kirigami.Theme.Complementary
-                Kirigami.Theme.inherit: false
             }
         }
 
@@ -507,8 +534,9 @@ Kirigami.Page {
         onFrameChanged: if (frame.toString() !== "") (aFront ? previewB : previewA).source = frame
         visible: tl.previewCamera !== "" && tl.previewTime > 0 && frame.toString() !== ""
                  && front.status === Image.Ready
+        readonly property real shape: App.client.cameraAspect(tl.previewCamera) || 16 / 9
         width: Kirigami.Units.gridUnit * 12
-        height: width * 9 / 16 + caption.implicitHeight + Kirigami.Units.smallSpacing * 3
+        height: picture.height + caption.implicitHeight + Kirigami.Units.smallSpacing * 3
         x: Math.max(0, Math.min(body.width - width,
             axis.mapToItem(body, 0, 0).x + (tl.previewTime - tl.start) * tl.scale - width / 2))
         y: footerBar.y - height - Kirigami.Units.smallSpacing
@@ -521,7 +549,7 @@ Kirigami.Page {
             id: picture
             x: Kirigami.Units.smallSpacing; y: x
             width: parent.width - x * 2
-            height: width * 9 / 16
+            height: Math.min(width / scrubPreview.shape, width)
             color: "black"
             Image {
                 id: previewA

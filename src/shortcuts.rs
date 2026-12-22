@@ -547,11 +547,6 @@ impl Portal {
     }
 }
 
-/// Perch runs in a Flatpak or a Snap, where only the portal can be reached.
-pub fn sandboxed() -> bool {
-    std::path::Path::new("/.flatpak-info").exists() || std::env::var_os("SNAP").is_some()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

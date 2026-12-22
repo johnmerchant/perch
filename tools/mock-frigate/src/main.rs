@@ -821,6 +821,10 @@ fn handle(state: &Mutex<State>, method: &str, url: &str, body: &str, range: Opti
             let items = s.reviews.iter().filter(|r| matches(r, &q)).cloned().collect();
             json_reply(&page(items, &q))
         }
+        ("GET", ["api", "review", id, "clip.mp4"]) => {
+            let camera = s.reviews.iter().find(|r| r["id"] == *id).and_then(|r| r["camera"].as_str()).unwrap_or(CAMERAS[0].0);
+            file(&media.join(camera).join("clip.mp4"), range)
+        }
         ("GET", ["api", "review", id]) => s
             .reviews
             .iter()
@@ -1111,6 +1115,15 @@ fn handle(state: &Mutex<State>, method: &str, url: &str, body: &str, range: Opti
         ("GET", ["api", "vlm", "monitor"]) => json_reply(&json!([])),
         (_, ["api", "vlm", ..]) => ok(),
         ("POST", ["api", "chat", "completion"]) => chat(&s, body),
+        // go2rtc's account of a stream. The front door has a speaker:
+        // Perch shows its talk button.
+        ("GET", ["api", "go2rtc", "streams", stream]) => {
+            let mut medias = vec!["video, recvonly, H264", "audio, recvonly, PCMA/8000"];
+            if *stream == "front_door" {
+                medias.push("audio, sendonly, PCMA/8000");
+            }
+            json_reply(&json!({"producers": [{"medias": medias}], "consumers": []}))
+        }
         ("GET", ["api", camera, "ptz", "info"]) => json_reply(&json!({
             "name": camera, "features": ["pt", "zoom", "pt-r-fov"], "presets": ["gate", "street"],
         })),
@@ -1298,6 +1311,28 @@ const VISITS: &[(u64, &str, &str, &str, &str)] = &[
     (15, "update", "c", "front_door", "dog"),
 ];
 
+/// An alert that starts (`began` none) or ends, kept among the reviews: its
+/// update for the event socket, and its start.
+fn alert_update(state: &Mutex<State>, began: Option<f64>) -> (Value, f64) {
+    let start = began.unwrap_or_else(now);
+    let id = format!("{start:.6}-alert");
+    let item = json!({
+        "id": id, "camera": "front_door", "start_time": start,
+        "end_time": began.map(|_| now()), "severity": "alert", "has_been_reviewed": false,
+        "thumb_path": format!("/media/frigate/clips/review/thumb-front_door-{id}.webp"),
+        "data": {"detections": [], "objects": ["person"], "sub_labels": [], "zones": ["porch"], "audio": []},
+    });
+    let mut s = state.lock().unwrap();
+    let before = s.reviews.iter().position(|r| r["id"] == id.as_str());
+    let before = before.map_or(Value::Null, |i| s.reviews.remove(i));
+    s.reviews.insert(0, item.clone());
+    let kind = if began.is_some() { "end" } else { "new" };
+    (
+        json!({"type": kind, "before": before, "after": item}),
+        start,
+    )
+}
+
 /// What the server answers to everything (or to `/ws`) when at fault.
 fn refuses(state: &Mutex<State>, path: &str) -> Option<u16> {
     match state.lock().unwrap().fault("server") {
@@ -1311,8 +1346,18 @@ fn refuses(state: &Mutex<State>, path: &str) -> Option<u16> {
 
 /// Frigate's event socket: every camera's state, then the new state of
 /// whatever Perch switches. Asked for its state again, a person is at the
-/// front door.
-fn events_socket(request: tiny_http::Request, state: &Mutex<State>, visits: bool) {
+/// front door. With `alerts`, an alert starts at once, and another starts or
+/// ends each time Perch pings (every 15 seconds).
+///
+/// With `alert_after`, a person comes to the front door that many seconds
+/// after Perch connects, and again each time it is due when Perch pings.
+fn events_socket(
+    request: tiny_http::Request,
+    state: &Mutex<State>,
+    visits: bool,
+    alerts: bool,
+    alert_after: Option<f64>,
+) {
     let Some(mut ws) = upgrade(request) else {
         return;
     };
@@ -1355,10 +1400,33 @@ fn events_socket(request: tiny_http::Request, state: &Mutex<State>, visits: bool
         }
     }
     let mut asked = false;
+    let mut began = None;
+    let mut alert = |ws: &mut tungstenite::WebSocket<_>| {
+        if alerts {
+            let (update, start) = alert_update(state, began);
+            began = began.is_none().then_some(start);
+            let _ = send(ws, "reviews", &update.to_string());
+        }
+    };
+    alert(&mut ws);
+    let mut alerted = now();
     loop {
         // Perch pings every 15 seconds: a fault closes the socket then.
         if refuses(state, "/ws").is_some() {
             return;
+        }
+        if let Some(wait) = alert_after.filter(|w| alerted + w <= now()) {
+            alerted = now();
+            let id = format!("{alerted:.6}-alert");
+            let after = json!({
+                "id": id, "camera": "front_door", "start_time": alerted, "end_time": null,
+                "severity": "alert", "has_been_reviewed": false, "thumb_path": "",
+                "data": {"detections": [], "objects": ["person"], "sub_labels": [],
+                         "zones": ["porch"], "audio": []},
+            });
+            let update = json!({"type": "new", "before": after, "after": after}).to_string();
+            eprintln!("alert {id} after {wait} s");
+            let _ = send(&mut ws, "reviews", &update);
         }
         // Answer "camera/feature/set" with its new state, as Frigate does.
         match ws.read() {
@@ -1388,13 +1456,17 @@ fn events_socket(request: tiny_http::Request, state: &Mutex<State>, visits: bool
                 if e.kind() == std::io::ErrorKind::WouldBlock
                     || e.kind() == std::io::ErrorKind::TimedOut => {}
             Err(_) => return,
+            Ok(tungstenite::Message::Ping(_)) => alert(&mut ws),
             Ok(_) => {}
         }
     }
 }
 
-/// go2rtc's MSE socket: the codec, then the camera's fragmented MP4 in real
-/// time, a fragment a second.
+/// How long the live video made by tools/mock-frigate-media.sh is.
+const LIVE_SECONDS: f64 = 600.0;
+
+/// go2rtc's MSE socket: the codec, then the camera's ten minutes of
+/// fragmented MP4 in real time, a frame to a fragment.
 fn live_socket(request: tiny_http::Request, media: &Path, src: &str) {
     let camera = camera_in(src);
     let name = if src.ends_with("_sub") {
@@ -1428,6 +1500,9 @@ fn live_socket(request: tiny_http::Request, media: &Path, src: &str) {
         boxes.push((&data[at + 4..at + 8], &data[at..at + size]));
         at += size;
     }
+    let fragments = boxes.iter().filter(|(kind, _)| *kind == b"mdat").count();
+    let start = std::time::Instant::now();
+    let mut sent = 0.0;
     let mut chunk = Vec::new();
     for (kind, bytes) in boxes {
         chunk.extend_from_slice(bytes);
@@ -1439,10 +1514,24 @@ fn live_socket(request: tiny_http::Request, media: &Path, src: &str) {
                 return;
             }
             if kind == b"mdat" {
-                std::thread::sleep(Duration::from_secs(1));
+                sent += 1.0;
+                let due = Duration::from_secs_f64(LIVE_SECONDS * sent / fragments as f64);
+                std::thread::sleep(due.saturating_sub(start.elapsed()));
             }
         }
     }
+}
+
+/// go2rtc's WebRTC socket, for talking to a camera: the mock has no WebRTC,
+/// so it refuses the offer as go2rtc would for a camera that is busy.
+fn talk_socket(request: tiny_http::Request) {
+    let Some(mut ws) = upgrade(request) else {
+        return;
+    };
+    let _ = ws.read();
+    let refusal = json!({"type": "error", "value": "streams: the mock has no speaker"});
+    let _ = ws.send(tungstenite::Message::text(refusal.to_string()));
+    let _ = ws.read();
 }
 
 /// The mock's session token, as `/api/login` hands it out, in a Bearer or
@@ -1464,6 +1553,8 @@ fn main() {
     let mut auth = false;
     let mut visits = false;
     let mut refuse_websockets = false;
+    let mut alerts = false;
+    let mut alert_after = None;
     let mut media = PathBuf::from(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../target/mock-frigate"
@@ -1485,9 +1576,15 @@ fn main() {
             // As a proxy that drops the Upgrade header: every WebSocket
             // (events and live video) is refused with a 400.
             "--refuse-websockets" => refuse_websockets = true,
+            // Alerts keep starting and ending while Perch is connected.
+            "--alerts" => alerts = true,
+            "--alert-after" => {
+                alert_after = args.next().and_then(|s| s.parse().ok());
+                assert!(alert_after.is_some(), "--alert-after SECONDS");
+            }
             _ => {
                 eprintln!(
-                    "usage: mock_frigate [--port N] [--media DIR] [--require-header 'Name: value'] [--viewer] [--auth] [--visits] [--refuse-websockets]"
+                    "usage: mock_frigate [--port N] [--media DIR] [--require-header 'Name: value'] [--viewer] [--auth] [--visits] [--refuse-websockets] [--alerts] [--alert-after SECONDS]"
                 );
                 std::process::exit(2);
             }
@@ -1535,7 +1632,10 @@ fn main() {
                 return;
             }
             if path == "/ws" {
-                return events_socket(request, &state, visits);
+                return events_socket(request, &state, visits, alerts, alert_after);
+            }
+            if path == "/live/webrtc/api/ws" {
+                return talk_socket(request);
             }
             if path == "/live/mse/api/ws" {
                 let src = q.get("src").cloned().unwrap_or_default();

@@ -59,6 +59,7 @@ pub mod qobject {
     impl cxx_qt::Threading for GlobalShortcuts {}
 }
 
+use crate::actions;
 use crate::shortcuts::{self, Action, Service, Shortcuts, Told};
 use core::pin::Pin;
 use cxx_qt::{CxxQtType, Threading};
@@ -131,7 +132,9 @@ impl qobject::GlobalShortcuts {
         let tell = move |told| {
             let _ = qt_thread.queue(move |this| this.told(told));
         };
-        match Shortcuts::start(None, shortcuts::sandboxed(), self.actions(), tell) {
+        // Only the portal can be reached from inside a Flatpak or a Snap.
+        let sandboxed = actions::sandbox() != actions::Sandbox::None;
+        match Shortcuts::start(None, sandboxed, self.actions(), tell) {
             Ok(started) => *running = Some(started),
             Err(e) => {
                 log::warn!("global shortcuts: {e}");

@@ -105,6 +105,20 @@ board grid 800x450 '{"unchosen":9}'
 board tall 300x700 '{"unchosen":9,"showNames":false}'
 board live 800x450 '{"unchosen":9,"live":true}'
 shot settings "$ui/configGeneral.qml" 640x420 '{}'
+wallpaper=$work/usr/share/plasma/wallpapers/dev.johnmerchant.perch.wallpaper/contents/ui
+shot wallpaper-settings "$wallpaper/config.qml" 640x620 '{}'
+shot wallpaper "$PWD"/tools/plasma-check/Wallpaper.qml 800x450 \
+    "{\"file\":\"$wallpaper/main.qml\",\"host\":\"plasmashell\"}"
+# As the lock screen, with pictures as Perch writes them (src/lock.rs).
+mkdir -p "$XDG_RUNTIME_DIR/perch-lock"
+minute=$(( $(date +%s) / 60 ))
+for good_for in $(seq $minute $(( minute + 2 ))); do
+    cp target/mock-frigate/front_door/snapshot.jpg "$XDG_RUNTIME_DIR/perch-lock/$good_for-0"
+    cp target/mock-frigate/driveway/snapshot.jpg "$XDG_RUNTIME_DIR/perch-lock/$good_for-1"
+    printf 'P5 1 1 255 \0' > "$XDG_RUNTIME_DIR/perch-lock/$good_for-2"
+done
+shot lock-screen "$PWD"/tools/plasma-check/Wallpaper.qml 800x450 \
+    "{\"file\":\"$wallpaper/main.qml\",\"host\":\"kscreenlocker_greet\"}"
 shot problems "$work/usr/share/plasma/plasmoids/dev.johnmerchant.perch.tray/contents/ui/ProblemList.qml" 400x220 \
     '{"problems":[{"title":"Driveway is offline","text":"Frigate gets no frames from it.","icon":"network-disconnect","since":1700000000},{"title":"Backyard may have moved","text":"It no longer shows its usual view.","icon":"transform-move","since":1700000000}]}'
 applet widget dev.johnmerchant.perch.cameras planar

@@ -180,7 +180,7 @@ const TIMING: Timing = Timing {
 const MAX_BACKOFF: Duration = Duration::from_secs(15);
 /// A connection that lasted this long was healthy: the next drop starts
 /// the backoff again.
-const HEALTHY: Duration = Duration::from_secs(30);
+pub const HEALTHY: Duration = Duration::from_secs(30);
 
 /// Why a connection ended.
 #[derive(Debug, PartialEq)]
@@ -189,20 +189,6 @@ enum Ended {
     Replaced,
     /// The server closed it, or it broke, or went silent.
     Dropped(String),
-}
-
-type Socket = tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<std::net::TcpStream>>;
-
-/// The TCP connection under a socket, to wait on.
-fn tcp_of(ws: &Socket) -> Option<std::net::TcpStream> {
-    use tungstenite::stream::MaybeTlsStream;
-    match ws.get_ref() {
-        MaybeTlsStream::NativeTls(s) => s.get_ref(),
-        MaybeTlsStream::Plain(s) => s,
-        _ => return None,
-    }
-    .try_clone()
-    .ok()
 }
 
 /// Reads return at once when there is nothing to read: `pump` does its
@@ -366,7 +352,8 @@ fn run(session: Arc<Session>, inbox: &Inbox, on_event: impl Fn(Event)) {
                     log::info!("event socket: connected again");
                 }
                 let hello = envelope("onConnect", "");
-                let ended = match (ws.send(tungstenite::Message::text(hello)), tcp_of(&ws)) {
+                let tcp = session::tcp(&ws).and_then(|t| t.try_clone().ok());
+                let ended = match (ws.send(tungstenite::Message::text(hello)), tcp) {
                     (Ok(()), Some(tcp)) => {
                         read_at_once(&tcp);
                         pump(&mut ws, &tcp, inbox, &on_event, TIMING, &current)

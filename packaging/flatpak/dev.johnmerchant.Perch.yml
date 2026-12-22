@@ -19,13 +19,19 @@ finish-args:
   # abstract Unix socket namespace, which src/instance.rs uses to keep one
   # copy running and to raise it.
   - --share=network
-  # Audio from cameras.
+  # Audio from cameras; and the microphone, to talk through one (off unless
+  # turned on in Settings, and open only while the talk button is held).
   - --socket=pulseaudio
   # The password, in KWallet or any Secret Service store.
   - --talk-name=org.freedesktop.secrets
   # Alerts, and the tray icon (Qt's StatusNotifierItem).
   - --talk-name=org.freedesktop.Notifications
   - --talk-name=org.kde.StatusNotifierWatcher
+  # Pausing media players when an alert comes in, if the user asks for that.
+  - --talk-name=org.mpris.MediaPlayer2.*
+  # Whether the computer is on battery, only while the option to save power
+  # is on (src/power.rs).
+  - --system-talk-name=org.freedesktop.UPower
   # Saving clips and exports.
   - --filesystem=xdg-download
 

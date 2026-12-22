@@ -7,3 +7,29 @@ Exec=perch
 Icon=dev.johnmerchant.Perch
 Categories=Qt;KDE;AudioVideo;Video;
 Terminal=false
+Actions=Live;Review;History;PauseNotifications;ResumeNotifications;
+
+[Desktop Action Live]
+Name=Live
+Icon=camera-web
+Exec=perch --tray section live
+
+[Desktop Action Review]
+Name=Review
+Icon=view-media-recent
+Exec=perch --tray section review
+
+[Desktop Action History]
+Name=History
+Icon=view-history
+Exec=perch --tray section history
+
+[Desktop Action PauseNotifications]
+Name=Pause Notifications for 1 Hour
+Icon=notifications-disabled
+Exec=perch --tray pause 60
+
+[Desktop Action ResumeNotifications]
+Name=Resume Notifications
+Icon=notifications
+Exec=perch --tray resume

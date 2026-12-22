@@ -286,7 +286,7 @@ Kirigami.Page {
             Rectangle {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                color: "black"
+                color: Kirigami.Theme.backgroundColor
                 clip: true
 
                 Image {
@@ -304,7 +304,10 @@ Kirigami.Page {
                         id: clipVideo
                         sources: [App.client.mediaUrl("/api/events/" + page.playing + "/clip.mp4")]
                         startTime: page.playingStart
-                        onFullscreenRequested: App.window.fullscreen(sources, false, page.playingStart, player.position)
+                        shape: App.client.cameraAspect(page.camera)
+                        recordingOf: qsTr("%1 detected").arg(App.client.labelName((tracks.eventFor(page.playing) || {}).label || ""))
+                        recordingCamera: page.camera
+                        onFullscreenRequested: App.window.fullscreen(sources, false, page.playingStart, player.position, recordingOf, recordingCamera)
                         // Where the object is now, on its path.
                         Rectangle {
                             readonly property point at: tracks.pointAt(page.playing, clipVideo.wallClock)
