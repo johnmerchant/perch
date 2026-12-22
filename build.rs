@@ -54,6 +54,7 @@ fn main() {
             "src/exports_object.rs",
             "src/motion_object.rs",
             "src/explore_object.rs",
+            "src/drag_object.rs",
             "src/faces_object.rs",
             "src/krunner_object.rs",
             "src/health_object.rs",
