@@ -66,6 +66,7 @@ pub mod qobject {
     impl cxx_qt::Threading for DragFile {}
 }
 
+use crate::bus::{At, Bus};
 use crate::client_object::{prune_shared, safe_file_name, share_dir};
 use crate::variant::{from_variant, QVariantMap};
 use crate::{frigate, session};
@@ -73,8 +74,6 @@ use core::pin::Pin;
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{QDateTime, QString, QVariant};
 use dbus::arg::{OwnedFd, PropMap, Variant};
-use dbus::channel::{BusType, Channel};
-use dbus::Message;
 use serde_json::Value;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -205,26 +204,23 @@ fn fetch(source: &Source) -> Result<PathBuf, session::BoxError> {
 
 /// Offer `file` through the desktop's file transfer portal: the key that
 /// gets it. The offer stands until the returned connection is dropped.
-fn offer(file: &Path) -> Result<(String, Channel), session::BoxError> {
-    let bus = Channel::get_private(BusType::Session)?;
-    let call = |method: &str| {
-        Message::new_method_call(
-            "org.freedesktop.portal.Documents",
-            "/org/freedesktop/portal/documents",
-            "org.freedesktop.portal.FileTransfer",
-            method,
-        )
+fn offer(file: &Path) -> Result<(String, Bus), session::BoxError> {
+    let portal = At {
+        service: "org.freedesktop.portal.Documents",
+        path: "/org/freedesktop/portal/documents",
+        interface: "org.freedesktop.portal.FileTransfer",
     };
+    let bus = Bus::session()?;
     // Kept until the end: some apps read it as the pointer passes over.
     let mut options = PropMap::new();
     options.insert("autostop".to_owned(), Variant(Box::new(false)));
-    let started = bus.send_with_reply_and_block(call("StartTransfer")?.append1(options), PORTAL)?;
+    let started = bus.call(portal.method("StartTransfer")?.append1(options), PORTAL)?;
     let key: String = started.read1()?;
     let files = vec![OwnedFd::from(std::fs::File::open(file)?)];
-    bus.send_with_reply_and_block(
-        call("AddFiles")?.append3(key.as_str(), files, PropMap::new()),
-        PORTAL,
-    )?;
+    let add = portal
+        .method("AddFiles")?
+        .append3(key.as_str(), files, PropMap::new());
+    bus.call(add, PORTAL)?;
     Ok((key, bus))
 }
 

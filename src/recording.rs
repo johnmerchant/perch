@@ -7,13 +7,11 @@
 //! never here. With several recordings open (one full screen over its page),
 //! the one opened last is the player.
 
+use crate::bus::{self, Bus, PROPERTIES};
 use dbus::arg::{Append, PropMap, RefArg, Variant};
-use dbus::channel::{BusType, Channel};
 use dbus::strings::Path;
 use dbus::Message;
-use rustix::event::{poll, PollFd, PollFlags};
-use std::io::{ErrorKind, Read, Write};
-use std::os::fd::BorrowedFd;
+use std::io::Write;
 use std::os::unix::net::UnixStream;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -22,7 +20,6 @@ const PREFIX: &str = "org.mpris.MediaPlayer2.";
 const PATH: &str = "/org/mpris/MediaPlayer2";
 const ROOT: &str = "org.mpris.MediaPlayer2";
 const PLAYER: &str = "org.mpris.MediaPlayer2.Player";
-const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 /// A position this far from where playing on would have led is a seek.
 const SEEK: f64 = 2.0;
 
@@ -200,18 +197,9 @@ fn start() -> std::io::Result<UnixStream> {
 
 /// Be the player until told to stop. Leaving the bus gives up the name.
 fn serve(wake: &UnixStream) -> Result<(), String> {
-    let mut bus = Channel::get_private(BusType::Session).map_err(|e| e.to_string())?;
-    bus.set_watch_enabled(true);
-    let name = Message::new_method_call(
-        "org.freedesktop.DBus",
-        "/org/freedesktop/DBus",
-        "org.freedesktop.DBus",
-        "RequestName",
-    )?
-    // No flags: if the thread before this one still has it, wait in line.
-    .append2(bus_name(), 0u32);
-    bus.send_with_reply_and_block(name, Duration::from_secs(5))
-        .map_err(|e| e.to_string())?;
+    let bus = Bus::session().map_err(|e| e.to_string())?;
+    // The thread before this one may still have it, for a moment.
+    bus.take_name(&bus_name()).map_err(|e| e.to_string())?;
 
     let Some((mut key, mut told)) = current() else {
         return Ok(());
@@ -243,41 +231,10 @@ fn serve(wake: &UnixStream) -> Result<(), String> {
         if !bus.is_connected() {
             return Err("the session bus went away".to_owned());
         }
-        if !wait(wake, &bus) {
+        if !bus::wait(wake, &[&bus], None) {
             return Ok(());
         }
         let _ = bus.read_write(Some(Duration::ZERO));
-    }
-}
-
-/// Sleep until the bus or Perch has something to say; false to stop.
-fn wait(mut wake: &UnixStream, bus: &Channel) -> bool {
-    // SAFETY: the channel's own socket, which stays open as long as the
-    // channel, borrowed for longer than `fds`. libdbus gives only its number.
-    #[allow(unsafe_code)]
-    let fd = unsafe { BorrowedFd::borrow_raw(bus.watch().fd) };
-    let mut fds = [
-        PollFd::new(wake, PollFlags::IN),
-        PollFd::from_borrowed_fd(fd, PollFlags::IN),
-    ];
-    loop {
-        match poll(&mut fds, None) {
-            Ok(_) => break,
-            Err(rustix::io::Errno::INTR) => {}
-            Err(e) => {
-                log::warn!("playback controls stopped: {e}");
-                return false;
-            }
-        }
-    }
-    let mut bytes = [0; 64];
-    loop {
-        match wake.read(&mut bytes) {
-            Ok(0) => return false,
-            Ok(_) => {}
-            Err(e) if e.kind() == ErrorKind::Interrupted => {}
-            Err(e) => return e.kind() == ErrorKind::WouldBlock,
-        }
     }
 }
 

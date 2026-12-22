@@ -1,6 +1,7 @@
 mod about;
 mod actions;
 mod actions_object;
+mod bus;
 mod cases;
 mod chat_object;
 mod client_object;
@@ -32,6 +33,7 @@ mod live_popup;
 mod live_popup_object;
 mod lock;
 mod logger;
+mod memory;
 mod microphone;
 mod model;
 mod motion;
@@ -70,6 +72,7 @@ fn main() {
     if let Some(code) = tray::cli(&args) {
         std::process::exit(code);
     }
+    memory::limit();
     logger::init();
     if !instance::claim() {
         // Another copy started meanwhile: the command is for it.

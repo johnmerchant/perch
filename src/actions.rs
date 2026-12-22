@@ -7,6 +7,7 @@
 //! variables, never in its arguments, and no shell is involved unless the
 //! user names one as the program.
 
+use crate::bus::{At, Bus};
 use crate::frigate::label_name;
 use crate::model::{Review, ReviewUpdate, Severity, UpdateKind};
 use crate::period::time_of_day;
@@ -320,44 +321,24 @@ fn run_program(
 
 /// Pause every media player that is playing, over MPRIS, but Perch's own.
 fn pause_players() -> Result<(), String> {
-    use dbus::arg::Variant;
-    use dbus::channel::{BusType, Channel};
-    use dbus::Message;
-    const PLAYER: &str = "org.mpris.MediaPlayer2.Player";
-    const PATH: &str = "/org/mpris/MediaPlayer2";
-    let bus = Channel::get_private(BusType::Session).map_err(|e| e.to_string())?;
-    let ask = |message: Message| {
-        bus.send_with_reply_and_block(message, Duration::from_secs(2))
-            .map_err(|e| e.to_string())
-    };
-    let names = Message::new_method_call(
-        "org.freedesktop.DBus",
-        "/org/freedesktop/DBus",
-        "org.freedesktop.DBus",
-        "ListNames",
-    )?;
-    let names: Vec<String> = ask(names)?.read1().map_err(|e| e.to_string())?;
+    const WITHIN: Duration = Duration::from_secs(2);
+    let bus = Bus::session().map_err(|e| e.to_string())?;
+    let names = bus.names().map_err(|e| e.to_string())?;
     let mut failed = None;
     for name in names
         .iter()
         .filter(|n| n.starts_with("org.mpris.MediaPlayer2.") && **n != crate::recording::bus_name())
     {
-        let get = Message::new_method_call(
-            name.as_str(),
-            PATH,
-            "org.freedesktop.DBus.Properties",
-            "Get",
-        )?
-        .append2(PLAYER, "PlaybackStatus");
-        let playing = ask(get).is_ok_and(|answer| {
-            answer
-                .read1::<Variant<String>>()
-                .is_ok_and(|v| v.0 == "Playing")
-        });
-        if playing {
-            let pause = Message::new_method_call(name.as_str(), PATH, PLAYER, "Pause")?;
-            if let Err(e) = ask(pause) {
-                failed = Some(e);
+        let player = At {
+            service: name,
+            path: "/org/mpris/MediaPlayer2",
+            interface: "org.mpris.MediaPlayer2.Player",
+        };
+        let status = bus.property::<String>(player, "PlaybackStatus", WITHIN);
+        if status.is_ok_and(|s| s == "Playing") {
+            let paused = player.method("Pause").and_then(|m| bus.call(m, WITHIN));
+            if let Err(e) = paused {
+                failed = Some(e.to_string());
             }
         }
     }

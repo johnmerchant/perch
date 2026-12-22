@@ -10,13 +10,14 @@
 //! typing, runs one at a time, is dropped when more is typed, and gives up
 //! after a few seconds.
 
+use crate::bus::{self, Bus};
 use crate::krunner_query::{self as query, Calendar, Known, Row, Search};
 use crate::{client_object, frigate, period, session};
 use cxx_qt_lib::{AspectRatioMode, QDate, QDateTime, QImage, QString, TransformationMode};
 use dbus::arg::{PropMap, RefArg, Variant};
-use dbus::channel::{BusType, Channel};
 use dbus::Message;
 use serde_json::Value;
+use std::os::unix::net::UnixStream;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -24,10 +25,7 @@ use std::time::{Duration, Instant};
 /// The bus name, under the app's own so a Flatpak may have it. The runner
 /// file names it with a `*`.
 const BUS_NAME: &str = "dev.johnmerchant.Perch.KRunner";
-const PATH: &str = "/krunner";
 const INTERFACE: &str = "org.kde.krunner1";
-/// Wakes the thread to see that it should stop.
-const WAKE: &str = "Wake";
 
 /// A pause in the typing before Frigate is asked.
 const PAUSE: Duration = Duration::from_millis(200);
@@ -54,37 +52,21 @@ pub type Chosen = Box<dyn Fn(&'static str, String, String) + Send>;
 
 /// The runner, while this exists.
 pub struct Runner {
-    stop: Arc<AtomicBool>,
+    /// Closing this end wakes the thread, which then ends.
+    _stop: UnixStream,
 }
 
 impl Runner {
     pub fn start(known: Arc<Mutex<Known>>, chosen: Chosen) -> std::io::Result<Self> {
-        let stop = Arc::new(AtomicBool::new(false));
-        let stopping = stop.clone();
+        let (ours, theirs) = UnixStream::pair()?;
         std::thread::Builder::new()
             .name("krunner".into())
             .spawn(move || {
-                if let Err(e) = serve(known, chosen, &stopping) {
+                if let Err(e) = serve(known, chosen, &theirs) {
                     log::warn!("no results in KRunner: {e}");
                 }
             })?;
-        Ok(Self { stop })
-    }
-}
-
-impl Drop for Runner {
-    fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
-        std::thread::spawn(|| {
-            let name = bus_name();
-            if let (Ok(bus), Ok(wake)) = (
-                Channel::get_private(BusType::Session),
-                Message::new_method_call(name, PATH, INTERFACE, WAKE),
-            ) {
-                let _ = bus.send(wake);
-                bus.flush();
-            }
-        });
+        Ok(Self { _stop: ours })
     }
 }
 
@@ -103,22 +85,9 @@ fn bus_name() -> String {
     }
 }
 
-fn serve(known: Arc<Mutex<Known>>, chosen: Chosen, stop: &AtomicBool) -> Result<(), String> {
-    let bus = Channel::get_private(BusType::Session).map_err(|e| e.to_string())?;
-    let ask = |method: &str| {
-        Message::new_method_call(
-            "org.freedesktop.DBus",
-            "/org/freedesktop/DBus",
-            "org.freedesktop.DBus",
-            method,
-        )
-    };
-    // No flags: when another copy has the name, wait in line for it.
-    bus.send_with_reply_and_block(
-        ask("RequestName")?.append2(bus_name(), 0u32),
-        Duration::from_secs(5),
-    )
-    .map_err(|e| e.to_string())?;
+fn serve(known: Arc<Mutex<Known>>, chosen: Chosen, stop: &UnixStream) -> Result<(), String> {
+    let bus = Bus::session().map_err(|e| e.to_string())?;
+    bus.take_name(&bus_name()).map_err(|e| e.to_string())?;
 
     let mut server = Server {
         known,
@@ -133,9 +102,6 @@ fn serve(known: Arc<Mutex<Known>>, chosen: Chosen, stop: &AtomicBool) -> Result<
     let mut trusted = String::new();
     loop {
         while let Some(message) = bus.pop_message() {
-            if stop.load(Ordering::Relaxed) {
-                return Ok(());
-            }
             if message.msg_type() != dbus::MessageType::MethodCall {
                 continue;
             }
@@ -143,15 +109,7 @@ fn serve(known: Arc<Mutex<Known>>, chosen: Chosen, stop: &AtomicBool) -> Result<
             // let others in.
             let sender = message.sender().map(|s| s.to_string()).unwrap_or_default();
             if sender != trusted {
-                let uid = ask("GetConnectionUnixUser")
-                    .map(|m| m.append1(sender.as_str()))
-                    .ok()
-                    .and_then(|m| {
-                        bus.send_with_reply_and_block(m, Duration::from_secs(1))
-                            .ok()
-                    })
-                    .and_then(|r| r.get1::<u32>());
-                if uid != Some(crate::instance::uid()) {
+                if bus.user_of(&sender) != Some(crate::instance::uid()) {
                     let refused = message.error(
                         &"org.freedesktop.DBus.Error.AccessDenied".into(),
                         c"Not this user's",
@@ -165,14 +123,15 @@ fn serve(known: Arc<Mutex<Known>>, chosen: Chosen, stop: &AtomicBool) -> Result<
                 let _ = bus.send(reply);
             }
         }
-        if stop.load(Ordering::Relaxed) {
-            return Ok(());
-        }
         let now = Instant::now();
         for reply in server.tick(now) {
             let _ = bus.send(reply);
         }
-        if bus.read_write(server.sleep(now)).is_err() {
+        bus.flush();
+        if !bus::wait(stop, &[&bus], server.sleep(now)) {
+            return Ok(());
+        }
+        if bus.read_write(Some(Duration::ZERO)).is_err() {
             return Err("the session bus went away".to_owned());
         }
     }

@@ -126,19 +126,6 @@ impl Control {
     }
 }
 
-type Socket = tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<TcpStream>>;
-
-fn tcp_of(ws: &Socket) -> Option<TcpStream> {
-    use tungstenite::stream::MaybeTlsStream;
-    match ws.get_ref() {
-        MaybeTlsStream::NativeTls(s) => s.get_ref(),
-        MaybeTlsStream::Plain(s) => s,
-        _ => return None,
-    }
-    .try_clone()
-    .ok()
-}
-
 /// This computer's address on the way to Frigate: go2rtc is most likely
 /// there too. Beside Frigate itself that is the loopback, which go2rtc
 /// does not use; then the one for the rest of the network. (Connecting a
@@ -156,7 +143,7 @@ fn local_address(tcp: &TcpStream) -> std::io::Result<IpAddr> {
 }
 
 struct Talk<'a> {
-    ws: Socket,
+    ws: crate::session::Socket,
     tcp: TcpStream,
     udp: UdpSocket,
     here: SocketAddr,
@@ -206,7 +193,9 @@ impl<'a> Talk<'a> {
     ) -> Result<Self, Ended> {
         let path = format!("/live/webrtc/api/ws?src={}", percent_encode(stream));
         let mut ws = session.websocket(&path).map_err(failed)?;
-        let tcp = tcp_of(&ws).ok_or_else(|| failed("no connection"))?;
+        let tcp = crate::session::tcp(&ws)
+            .and_then(|t| t.try_clone().ok())
+            .ok_or_else(|| failed("no connection"))?;
         // Reads return at once; `wait` does the waiting.
         tcp.set_read_timeout(Some(Duration::from_millis(1)))
             .map_err(failed)?;

@@ -30,11 +30,7 @@ pub mod qobject {
         include!("cxx-qt-lib/qrectf.h");
         type QRectF = cxx_qt_lib::QRectF;
         include!(<QtGui/QWindow>);
-        type QWindow;
-        /// Whether the window is on screen: on Wayland, false while the
-        /// compositor suspends it (minimized, or on another desktop).
-        #[cxx_name = "isExposed"]
-        fn is_exposed(self: &QWindow) -> bool;
+        type QWindow = crate::native::ffi::QWindow;
     }
 
     unsafe extern "RustQt" {
@@ -677,18 +673,14 @@ impl qobject::LiveWall {
     }
 
     pub fn release_memory(&self) {
-        #[cfg(all(target_os = "linux", target_env = "gnu"))]
-        // SAFETY: malloc_trim only hands free memory back to the system.
-        unsafe {
-            libc::malloc_trim(0);
-        }
+        crate::memory::give_back();
     }
 
     /// # Safety
     /// `window` is null or points to a live `QWindow`.
     pub unsafe fn window_exposed(&self, window: *mut qobject::QWindow) -> bool {
         // SAFETY: QML passes its own window, alive while it asks.
-        unsafe { window.as_ref() }.is_none_or(qobject::QWindow::is_exposed)
+        unsafe { window.as_ref() }.is_none_or(crate::native::ffi::QWindow::is_exposed)
     }
 
     pub fn status(&self, camera: &QString, _revision: i32) -> i32 {
