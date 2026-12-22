@@ -31,6 +31,8 @@ jobs:
           nix shell nixpkgs#zizmor --command zizmor --offline .github/workflows/
       - name: No agent instruction files
         run: tools/no-agent-files.sh
+      - name: README takes two minutes to read
+        run: tools/readme-length.sh
       - name: QML logic budget (docs/qml.md)
         run: tools/qml-logic.sh
       - name: cargo fmt
@@ -58,12 +60,16 @@ jobs:
         run: nix develop --command tools/mock-frigate-media.sh target/mock-frigate
       - name: Open every page; fail on any QML warning
         run: nix develop --command tools/page-check.sh
+      - name: Draw the Plasma parts; fail on any QML warning
+        run: nix develop .#plasma --command tools/plasma-check.sh
       - name: Keep the screenshots
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: page-check
-          path: target/page-check
+          path: |
+            target/page-check
+            target/plasma-check
 
   nix:
     name: nix build

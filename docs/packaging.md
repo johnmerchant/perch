@@ -129,9 +129,10 @@ Every package installs its files with one shared script,
 - the AppStream metainfo
 - every icon under `data/icons/`
 - the licence
-- the Plasma tray applet: `plasmoid/package/` is installed to
-  `share/plasma/plasmoids/dev.johnmerchant.perch.tray/`, but only once that directory
-  exists
+- the Plasma tray applet (`plasmoid/package/`) and desktop widget
+  (`plasmoid/cameras/`), each with the QML they share (`plasmoid/shared/`),
+  to `share/plasma/plasmoids/dev.johnmerchant.perch.tray/` and
+  `.../dev.johnmerchant.perch.cameras/`
 
 To add or move an installed file, change `install.sh` only. The RPM spec's
 `%files` list is the one exception: it names the files and must be kept in
@@ -451,3 +452,10 @@ PERCH_SIGNING_KEY="$(cat test-key.asc)" PERCH_SIGNING_PASSPHRASE=... \
 `ssh://aur@aur.archlinux.org/perch.git` (an empty repository claims the
 name), copy in the release's `PKGBUILD`, rename `SRCINFO` to `.SRCINFO`, and
 commit and push both.
+
+## Installing the Snap
+
+The Snap isn't on the Snap Store yet. Install it from a release with
+`sudo snap install --dangerous perch_*_amd64.snap`, then let it use the
+desktop's secret store with `sudo snap connect perch:password-manager-service`.
+It doesn't update itself.
