@@ -63,6 +63,12 @@ Requires:       qt6-qtsvg
 %endif
 # KDE's Share menu (Purpose); Perch hides sharing without it.
 Recommends:     kf6-purpose
+# The live pop-up's place on Wayland; without it, an ordinary window.
+%if 0%{?suse_version}
+Recommends:     layer-shell-qt6-imports
+%else
+Recommends:     layer-shell-qt
+%endif
 
 %description
 Perch is a native desktop client for the Frigate network video recorder,

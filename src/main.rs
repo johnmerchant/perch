@@ -15,6 +15,8 @@ mod health_object;
 mod instance;
 mod live;
 mod live_object;
+mod live_popup;
+mod live_popup_object;
 mod logger;
 mod model;
 mod motion;

@@ -1521,6 +1521,10 @@ impl qobject::FrigateClient {
     }
 
     fn handle_event(mut self: Pin<&mut Self>, topic: &str, payload: &str) {
+        if topic == "events" {
+            crate::live_popup_object::heard(payload);
+            return;
+        }
         let event = frigate::event(&self.rust().config, topic, payload);
         if self.as_mut().rust_mut().state.apply(&event) {
             self.as_mut().publish_state();

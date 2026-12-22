@@ -23,6 +23,7 @@
       <li>Exports: start, play, save, rename and delete exports</li>
       <li>System: detectors, GPUs, per-camera rates, storage and service logs</li>
       <li>A tray icon and desktop notifications for new alerts</li>
+      <li>If you like, a small live view in a corner of the screen when a camera sees someone</li>
     </ul>
     <p>
       The password can be kept in KWallet or any Secret Service store.

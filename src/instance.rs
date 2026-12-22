@@ -29,7 +29,7 @@ pub enum Request {
 /// The tray's actions. Arguments are camera names, review ids, section
 /// names or minutes.
 pub const COMMANDS: &[&str] = &[
-    "open", "section", "camera", "review", "reviewed", "pause", "resume",
+    "open", "section", "camera", "review", "reviewed", "pause", "resume", "popup",
 ];
 
 fn address() -> std::io::Result<SocketAddr> {
@@ -213,6 +213,10 @@ mod tests {
                 "review".into(),
                 "1797398247.344265-ovyajp".into()
             ))
+        );
+        assert_eq!(
+            parse("command popup front_door"),
+            Some(Request::Command("popup".into(), "front_door".into()))
         );
         assert_eq!(
             parse("command open"),

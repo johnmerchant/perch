@@ -35,6 +35,18 @@ Settings {
     property bool notifyLowStorage: false
     property int lowStorageGb: 50
     property string mutedCameras: "" // comma-separated
+    // The live pop-up on detection: the cameras left out and the kinds of
+    // object to open for (comma-separated), the screen corner, the size
+    // (small, medium or large), and the seconds it stays after they left
+    // and at most.
+    property bool livePopup: false
+    property string livePopupCamerasOff: ""
+    property string livePopupLabels: "person"
+    property string livePopupCorner: "top-right"
+    property string livePopupSize: "medium"
+    property int livePopupLinger: 5
+    property int livePopupLongest: 60
+    property bool livePopupInstead: false // of a notification
     // Tray and window
     property bool showTray: true
     property bool closeToTray: true

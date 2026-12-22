@@ -112,6 +112,8 @@ FormCard.FormCardPage {
         }
     }
 
+    LivePopupSettings {}
+
     FormCard.FormHeader { title: qsTr("Live View") }
     FormCard.FormCard {
         FormCard.FormComboBoxDelegate {

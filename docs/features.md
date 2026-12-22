@@ -89,6 +89,21 @@
   open the item or mark it reviewed; they can be paused from the tray or
   the menu. Closing the window keeps Perch running, and it can start with
   the session.
+- **Live pop-up** (off until you turn it on in Settings): when a camera sees
+  something, a small live view of it opens in a corner of the screen,
+  without sound and without taking the keyboard, over full-screen apps too.
+  Choose the cameras, the kinds of object (people, at first), the corner,
+  the size, and how long it stays after they leave and at most. Click it to
+  open the camera, mark its alert reviewed there, or close it: it stays
+  closed until that camera has been quiet for half a minute. There is only ever one: with
+  something on two cameras it shows the newest, then the other again.
+  Pausing notifications pauses it. It can also stand in for the desktop
+  notification: an alert is then notified about only if the pop-up doesn't
+  show it playing. `perch --tray popup <camera>` opens or closes it by hand.
+  On Wayland it needs LayerShellQt and a desktop with layer shell (Plasma,
+  Sway, Hyprland, COSMIC and others). Elsewhere, GNOME included, it is an
+  ordinary window: the desktop decides where it goes and whether it is on
+  top, so alerts are always notified about as well.
 - **Servers**: several Frigate servers, switched from the sidebar; each
   with a home and an away address, chosen by which answers, and optional
   HTTP headers for a proxy in front of it.

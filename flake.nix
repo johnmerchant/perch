@@ -21,6 +21,8 @@
         knotifications
         # KDE's Share menu; optional at run time (App.shareAvailable).
         purpose
+        # The live pop-up's place on Wayland; optional too (LivePopupLayer.qml).
+        layer-shell-qt
         breeze-icons
       ];
       # cxx-qt asks qmake where Qt's libraries live and expects every module
