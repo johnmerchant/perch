@@ -291,7 +291,7 @@ Kirigami.ApplicationWindow {
         }
     }
 
-    Shortcut { sequence: StandardKey.Quit; onActivated: Qt.quit() }
+    Shortcut { sequences: [StandardKey.Quit]; onActivated: Qt.quit() }
     // F5: reload the page shown, if it can.
     Shortcut {
         sequence: "F5"
