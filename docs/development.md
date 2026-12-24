@@ -67,6 +67,8 @@ isn't first on `PATH`.
 - `src/copies.rs`, `src/copies_object.rs`: local copies of alerts, saved
   by one thread while turned on. `copies.json` in Perch's data folder
   lists them.
+- `src/update.rs`, `src/update_object.rs`: whether GitHub has a newer
+  release, asked daily by copies that no package manager keeps up to date.
 - `src/instance.rs`: one instance per user; launching again raises it. The
   same socket answers the tray applet, for this user only.
 - `src/health.rs`, `src/health_object.rs`: the server's health (load,
@@ -180,7 +182,7 @@ For screenshots and headless checks (for example under
 
 - `PERCH_PAGE` opens a page once connected: a section (`review[:detection]`,
   `explore`, `history`, `exports`, `system[:cameras|storage|logs]`,
-  `people[:first|unknown]`, `settings`, `about`), `similar` (objects like
+  `people[:first|unknown]`, `settings[:end]`, `about`), `similar` (objects like
   the latest one), `camera[:name]`, `zoom[:steps]` (the first camera,
   zoomed in), `popout[:name]` (a camera's own window), `livepopup[:name]` (the live
   pop-up), `detection` (the same, as something comes into view, which the
@@ -205,6 +207,9 @@ For screenshots and headless checks (for example under
 - `PERCH_SCREENSHOT=file.png` saves the window after
   `PERCH_SCREENSHOT_DELAY` milliseconds and quits; other open windows go
   beside it as `file-1.png` and so on.
+- `PERCH_UPDATE_URL` is asked for the latest release in place of GitHub,
+  even by a packaged copy. With `PERCH_INSTANCE` and without this, Perch
+  doesn't look for one.
 - `PERCH_POWER` pretends to be on `battery`, in `powersaver` mode or on a
   `metered` network (several with commas; anything else for none).
 - `PERCH_INPUT_ROOT` is a directory to look for gamepads in, in place of `/`

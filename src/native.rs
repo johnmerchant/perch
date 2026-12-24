@@ -283,6 +283,9 @@ pub fn run_app() -> i32 {
         .set_application_display_name(&QString::from("Perch"));
     app_ref
         .as_mut()
+        .set_application_version(&QString::from(env!("CARGO_PKG_VERSION")));
+    app_ref
+        .as_mut()
         .set_organization_name(&QString::from("perch"));
     QGuiApplication::set_desktop_file_name(&QString::from(APP_ID));
     // The installed icon, or the copy built into Perch when it runs from a

@@ -11,6 +11,14 @@ import dev.johnmerchant.perch
 FormCard.FormCardPage {
     id: page
     title: qsTr("Settings")
+    /// Test hook: scrolled to the end.
+    property bool atEnd: false
+    Binding {
+        target: page.flickable
+        property: "contentY"
+        value: page.flickable.contentHeight - page.flickable.height
+        when: page.atEnd
+    }
 
     FormCard.FormHeader { title: qsTr("Server") }
     FormCard.FormCard {
@@ -232,6 +240,9 @@ FormCard.FormCardPage {
 
     FormCard.FormHeader { title: qsTr("Task Manager") }
     TaskManagerSettings {}
+
+    FormCard.FormHeader { title: qsTr("Updates") }
+    UpdateSettings {}
 
     MotionPresets { id: presets; json: App.settings.motionPresets }
     FormCard.FormHeader { title: qsTr("Motion Search Regions") }

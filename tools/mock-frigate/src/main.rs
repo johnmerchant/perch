@@ -751,6 +751,8 @@ fn handle(state: &Mutex<State>, method: &str, url: &str, body: &str, range: Opti
         }
         ("GET", ["api", "version"]) => reply(200, "text/plain", b"0.18.4-mock".to_vec()),
         ("GET", ["api", "config"]) => json_reply(&config()),
+        // GitHub's answer about Perch itself, for PERCH_UPDATE_URL.
+        ("GET", ["releases", "latest"]) => json_reply(&json!({ "tag_name": "v99.0.0" })),
         ("POST", ["api", "login"]) => {
             let mut r = ok();
             r.add_header(tiny_http::Header::from_bytes("Set-Cookie", "frigate_token=mock; Path=/").unwrap());

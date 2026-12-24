@@ -221,6 +221,7 @@ Kirigami.ApplicationWindow {
         else if (kind === "motionsearch") { go("live"); pageStack.push(Qt.resolvedUrl("MotionSearchPage.qml"), { camera: App.cameras[0], demo: arg === "run" }) }
         else if (kind === "alertrule") { go("settings"); pageStack.push(Qt.resolvedUrl("AlertRulePage.qml"), { key: Number(arg || -1) }) }
         else if (kind === "preroll") { App.settings.preRollCameras = arg || App.cameras[0]; App.settings.preRoll = true; pageStack.push(Qt.resolvedUrl("PreRollPage.qml"), { camera: arg || App.cameras[0] }) }
+        else if (kind === "settings") { go(kind); (pageStack.currentItem as SettingsPage).atEnd = arg === "end" }
         else if (kind === "exports" && arg) go("exports", { initialFilter: arg === "unfiled" ? "unassigned" : arg })
         else go(kind)
     }
@@ -589,20 +590,53 @@ Kirigami.ApplicationWindow {
         ]
     }
 
-    // Lost connection: say so above every page.
-    header: Kirigami.InlineMessage {
-        position: Kirigami.InlineMessage.Position.Header
-        type: Kirigami.MessageType.Warning
-        visible: App.connected && !App.client.online && lostTimer.elapsed
-        text: qsTr("Lost the connection to Frigate. Reconnecting…")
-        icon.name: "network-disconnect"
+    // Above every page: a lost connection, and a newer Perch.
+    header: Item {
+        id: banners
+        implicitHeight: bannerColumn.implicitHeight
+        ColumnLayout {
+            id: bannerColumn
+            // Kirigami shifts the header by the sidebar's width, whether or
+            // not Qt has: from the window's edge, wherever that leaves it.
+            x: -banners.parent.mapToItem(null, banners.x, 0).x
+            width: root.width
+            spacing: 0
+            Kirigami.InlineMessage {
+                Layout.fillWidth: true
+                position: Kirigami.InlineMessage.Position.Header
+                type: Kirigami.MessageType.Warning
+                visible: App.connected && !App.client.online && lostTimer.elapsed
+                text: qsTr("Lost the connection to Frigate. Reconnecting…")
+                icon.name: "network-disconnect"
+            }
+            Kirigami.InlineMessage {
+                Layout.fillWidth: true
+                position: Kirigami.InlineMessage.Position.Header
+                visible: App.settings.updateCheck && App.updates.available !== "" && App.updates.available !== App.settings.updateSkipped
+                text: qsTr("Perch %1 is available. You have %2.").arg(App.updates.available).arg(Application.version)
+                icon.name: "update-none"
+                actions: [
+                    Kirigami.Action {
+                        icon.name: "internet-services"
+                        text: qsTr("What's New")
+                        onTriggered: Qt.openUrlExternally(App.updates.page())
+                    },
+                    Kirigami.Action {
+                        icon.name: "dialog-cancel"
+                        text: qsTr("Skip This Version")
+                        onTriggered: App.settings.updateSkipped = App.updates.available
+                    }
+                ]
+            }
+        }
     }
     Timer {
         id: lostTimer
         property bool elapsed: false
         interval: 5000
         running: App.connected && !App.client.online
-        onRunningChanged: if (!running) elapsed = false
+        // Not as it stops: it does that by itself after triggering.
+        onRunningChanged: if (running) elapsed = false
         onTriggered: elapsed = true
     }
 

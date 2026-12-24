@@ -63,6 +63,8 @@ mod taskbar;
 mod taskbar_object;
 mod timeline;
 mod tray;
+mod update;
+mod update_object;
 mod variant;
 mod view;
 mod watch;

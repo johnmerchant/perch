@@ -110,6 +110,9 @@ Settings {
     property bool gamepadInvertPan: false
     property bool gamepadInvertTilt: false
     property int gamepadDeadZone: 30
+    // A newer Perch: whether to look for one, and the version skipped
+    property bool updateCheck: true
+    property string updateSkipped: ""
     // Speaking through cameras that have a speaker
     property bool twoWayTalk: false
 }

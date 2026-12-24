@@ -210,6 +210,11 @@
 - **Servers**: several Frigate servers, switched from the sidebar; each
   with a home and an away address, chosen by which answers, and optional
   HTTP headers for a proxy in front of it.
+- **Updates**: a copy you built or put somewhere yourself asks GitHub once a
+  day for the latest release and says above the page when there is a newer
+  one; skip that version there, or turn it off in Settings. A copy from a
+  package (a distribution's, Flatpak, Snap or Nix) never asks: it is updated
+  with your other software.
 - **Main menu**: File, View, Go, Notifications, Settings and Help, as KDE
   apps have; Ctrl+M hides it behind a button in the sidebar. Live video in
   the camera grid is a lasting toggle (View, the Live page, or Settings).

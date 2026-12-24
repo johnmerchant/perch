@@ -23,7 +23,7 @@ pages=("$@")
     system:storage system:logs ask askabout share summary settings datepicker export notify
     collapsed:live
     servers addserver zoom popout livepopup detection group:outside columns:2 exports:deliveries01 motionsearch:run
-    event:car similar people people:first people:unknown alertrule talk preroll settings)
+    event:car similar people people:first people:unknown alertrule talk preroll update settings)
 shots=${SHOTS:-target/page-check}
 port=${PORT:-5055}
 delay=${DELAY_MS:-8000}
@@ -65,6 +65,12 @@ failed=0
 for page in "${pages[@]}"; do
     name=${page//:/-}
     log=$shots/$name.log
+    # "update": the mock answers for GitHub, with a newer Perch.
+    unset PERCH_UPDATE_URL
+    if [ "$page" = update ]; then
+        export PERCH_UPDATE_URL=http://127.0.0.1:$port/releases/latest
+        page=live
+    fi
     PERCH_PAGE=$page PERCH_SCREENSHOT=$shots/$name.png PERCH_SCREENSHOT_DELAY=$delay \
         timeout $(( delay / 1000 + 30 )) target/debug/perch > "$log" 2>&1 || true
     # QML's own messages name their file. Kirigami notes every page it
@@ -76,10 +82,10 @@ for page in "${pages[@]}"; do
     fi
     if [ -n "${problems//[$'\n']/}" ]; then
         failed=1
-        echo "✗ $page"
+        echo "✗ $name"
         echo "$problems" | sed '/^$/d; s/^/    /'
     else
-        echo "✓ $page"
+        echo "✓ $name"
     fi
 done
 exit $failed
