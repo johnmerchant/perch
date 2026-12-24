@@ -6,7 +6,7 @@
 %global debug_package %{nil}
 
 Name:           perch
-Version:        %{!?perch_version:0.3.2}%{?perch_version}
+Version:        %{!?perch_version:0.3.3}%{?perch_version}
 Release:        1%{?dist}
 Summary:        Desktop client for the Frigate NVR
 License:        GPL-3.0-or-later
@@ -109,6 +109,9 @@ appstreamcli validate --no-net %{buildroot}%{_datadir}/metainfo/dev.johnmerchant
 %{_datadir}/icons/hicolor/*/apps/dev.johnmerchant.Perch*
 
 %changelog
+* Thu Dec 24 2026 John Merchant <john@johnmerchant.dev> - 0.3.3-1
+- Say when the connection to Frigate is lost, and the right version in About
+
 * Tue Dec 22 2026 John Merchant <john@johnmerchant.dev> - 0.3.2-1
 - Watching live video no longer takes more memory the longer it goes on
 

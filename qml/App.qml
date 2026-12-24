@@ -95,6 +95,17 @@ QtObject {
         spareMetered: app.settings.copiesSpareMetered
     }
 
+    /// Whether there is a newer Perch: asked at the start, then daily (each
+    /// hour it sees whether a day has passed).
+    readonly property UpdateCheck updates: UpdateCheck {}
+    readonly property Timer updateTimer: Timer {
+        interval: 3600000
+        repeat: true
+        triggeredOnStart: true
+        running: app.settings.updateCheck
+        onTriggered: app.updates.check()
+    }
+
     /// The video codecs this system's FFmpeg decodes. Fedora's and
     /// openSUSE's own builds leave H.264 and H.265 out.
     property mediaFormat videoFormat

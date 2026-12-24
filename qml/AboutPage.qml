@@ -12,7 +12,7 @@ FormCard.AboutPage {
         shortDescription: qsTr("A desktop client for the Frigate NVR"),
         homepage: "https://github.com/johnmerchant/perch",
         bugAddress: "https://github.com/johnmerchant/perch/issues",
-        version: Qt.application.version || "0.1.0",
+        version: Application.version,
         otherText: App.client.version ? qsTr("Connected to Frigate %1").arg(App.client.version) : "",
         // From git (tools/contributors.sh), built in.
         authors: App.client.aboutPeople(qsTr("Author"), qsTr("Contributor")),

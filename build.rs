@@ -73,6 +73,7 @@ fn main() {
             "src/movement_object.rs",
             "src/taskbar_object.rs",
             "src/preroll_object.rs",
+            "src/update_object.rs",
             "src/native.rs",
         ])
         .qt_module("Widgets")

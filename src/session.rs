@@ -66,7 +66,7 @@ pub fn init_tls() {
     }
 }
 
-fn agent(connect: Duration, recv: Duration) -> ureq::Agent {
+pub fn agent(connect: Duration, recv: Duration) -> ureq::Agent {
     let tls = ureq::tls::TlsConfig::builder()
         .provider(ureq::tls::TlsProvider::NativeTls)
         .root_certs(ureq::tls::RootCerts::PlatformVerifier)
