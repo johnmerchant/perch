@@ -1,11 +1,15 @@
-// A build script reports failure by panicking.
-#![allow(clippy::expect_used)]
+#![allow(
+    clippy::expect_used,
+    reason = "a build script reports failure by panicking"
+)]
 
 use cxx_qt_build::{CxxQtBuilder, QmlFile, QmlModule};
 use std::path::{Path, PathBuf};
 
-/// Every .qml file under `dir`, sorted, so adding a page needs no edit here.
-fn qml_files(dir: &Path, out: &mut Vec<PathBuf>) {
+const HEADER_CC_DOES_NOT_TRACK: &str = "src/theme_icon.h";
+const LIST_MODEL_BASE_FOR_QMLLINT: &str = "QtQml.Models";
+
+fn add_sorted_qml_files(dir: &Path, out: &mut Vec<PathBuf>) {
     let mut entries: Vec<_> = std::fs::read_dir(dir)
         .expect("read the qml directory")
         .flatten()
@@ -14,7 +18,7 @@ fn qml_files(dir: &Path, out: &mut Vec<PathBuf>) {
     entries.sort();
     for path in entries {
         if path.is_dir() {
-            qml_files(&path, out);
+            add_sorted_qml_files(&path, out);
         } else if path.extension().is_some_and(|e| e == "qml") {
             out.push(path);
         }
@@ -23,16 +27,14 @@ fn qml_files(dir: &Path, out: &mut Vec<PathBuf>) {
 
 fn main() {
     println!("cargo::rerun-if-changed=qml");
-    // Included by src/native.rs's bridge; cc doesn't track headers.
-    println!("cargo::rerun-if-changed=src/theme_icon.h");
+    println!("cargo::rerun-if-changed={HEADER_CC_DOES_NOT_TRACK}");
     let mut files = Vec::new();
-    qml_files(Path::new("qml"), &mut files);
-    // QtQml.Models: the list models' base class, for qmllint.
+    add_sorted_qml_files(Path::new("qml"), &mut files);
     let module = QmlModule::new("dev.johnmerchant.perch")
-        .depend("QtQml.Models")
+        .depend(LIST_MODEL_BASE_FOR_QMLLINT)
         .qml_files(files.iter().map(|p| {
-            // App.qml holds the shared state: one instance, as a singleton.
-            QmlFile::from(p.clone()).singleton(p.file_name().is_some_and(|n| n == "App.qml"))
+            let holds_shared_state = p.file_name().is_some_and(|n| n == "App.qml");
+            QmlFile::from(p.clone()).singleton(holds_shared_state)
         }));
 
     CxxQtBuilder::new_qml_module(module)

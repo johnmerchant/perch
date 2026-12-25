@@ -1,8 +1,3 @@
-//! Property tests over random input, for everything that parses what comes
-//! from the network or from another process: no input may panic, and the
-//! encoders and decoders agree. Deterministic (a fixed seed, no
-//! dependencies), so a failure reproduces.
-
 #![allow(clippy::many_single_char_names)]
 use crate::{
     cases, chat_object, events, explore_object, faces_object, fmp4, frigate, health, instance,
@@ -13,10 +8,9 @@ use serde_json::{json, Map, Value};
 
 const ROUNDS: usize = 3000;
 
-/// xorshift64*: enough randomness for tests.
-struct Rng(u64);
+struct Xorshift64Star(u64);
 
-impl Rng {
+impl Xorshift64Star {
     fn next(&mut self) -> u64 {
         self.0 ^= self.0 >> 12;
         self.0 ^= self.0 << 25;
@@ -26,7 +20,6 @@ impl Rng {
     fn below(&mut self, n: usize) -> usize {
         usize::try_from(self.next() % (n as u64)).unwrap()
     }
-    /// From 0 to 1.
     fn unit(&mut self) -> f64 {
         f64::from(u32::try_from(self.next() % 1_000_000).unwrap()) / 1e6
     }
@@ -34,9 +27,8 @@ impl Rng {
         self.below(one_in) == 0
     }
 
-    /// Text that leans on the characters parsers care about.
     fn text(&mut self) -> String {
-        const PIECES: &[&str] = &[
+        const PIECES_PARSERS_CARE_ABOUT: &[&str] = &[
             "a",
             "Z",
             "0",
@@ -84,7 +76,9 @@ impl Rng {
             "-0",
         ];
         let n = self.below(12);
-        (0..n).map(|_| PIECES[self.below(PIECES.len())]).collect()
+        (0..n)
+            .map(|_| PIECES_PARSERS_CARE_ABOUT[self.below(PIECES_PARSERS_CARE_ABOUT.len())])
+            .collect()
     }
 
     fn number(&mut self) -> Value {
@@ -98,7 +92,6 @@ impl Rng {
         }
     }
 
-    /// Any JSON, nested a few levels.
     fn value(&mut self, depth: usize) -> Value {
         let pick = if depth == 0 {
             self.below(4)
@@ -121,9 +114,8 @@ impl Rng {
         }
     }
 
-    /// Keys Frigate uses, so random values land where the parsers look.
     fn key(&mut self) -> String {
-        const KEYS: &[&str] = &[
+        const FRIGATE_KEYS: &[&str] = &[
             "id",
             "camera",
             "cameras",
@@ -189,11 +181,10 @@ impl Rng {
         if self.chance(8) {
             self.text()
         } else {
-            KEYS[self.below(KEYS.len())].to_owned()
+            FRIGATE_KEYS[self.below(FRIGATE_KEYS.len())].to_owned()
         }
     }
 
-    /// `template` with random parts swapped in.
     fn mutate(&mut self, mut v: Value) -> Value {
         for _ in 0..self.below(8) {
             let mut path = String::new();
@@ -219,7 +210,6 @@ impl Rng {
         v
     }
 
-    /// A Frigate-shaped object with random parts swapped in.
     fn frigate_like(&mut self) -> Value {
         let mut v = json!({
             "cameras": {"front_door": {"friendly_name": "Front", "ui": {"order": 1},
@@ -233,7 +223,6 @@ impl Rng {
             "last24Hours": {"total_alert": 3, "reviewed_alert": 1},
         });
         for _ in 0..self.below(6) {
-            // A path to somewhere inside, then something else there.
             let mut path = String::new();
             let mut at = &v;
             for _ in 0..self.below(4) {
@@ -254,14 +243,13 @@ impl Rng {
     }
 }
 
-fn rng() -> Rng {
-    Rng(0x5EED_CAFE_F00D_0001)
+fn fixed_seed() -> Xorshift64Star {
+    Xorshift64Star(0x5EED_CAFE_F00D_0001)
 }
 
-/// What Perch wrote down of the cameras' usual views, damaged.
 #[test]
-fn usual_views_from_anything() {
-    let mut r = Rng(0x5EE5);
+fn damaged_usual_views_never_panic() {
+    let mut r = Xorshift64Star(0x5EE5);
     let look = view::Look {
         covered: true,
         moved: true,
@@ -295,7 +283,7 @@ fn usual_views_from_anything() {
 
 #[test]
 fn frigate_data_never_panics() {
-    let mut r = rng();
+    let mut r = fixed_seed();
     for _ in 0..ROUNDS {
         let v = if r.chance(2) {
             r.frigate_like()
@@ -349,7 +337,7 @@ fn frigate_data_never_panics() {
 
 #[test]
 fn chat_never_panics() {
-    let mut r = rng();
+    let mut r = fixed_seed();
     for _ in 0..ROUNDS {
         let chain: Vec<Value> = (0..r.below(6)).map(|_| r.value(3)).collect();
         let _ = chat_object::rows(&chain, r.chance(2), &r.text(), &r.text());
@@ -361,7 +349,7 @@ fn chat_never_panics() {
 
 #[test]
 fn socket_messages_never_panic() {
-    let mut r = rng();
+    let mut r = fixed_seed();
     for _ in 0..ROUNDS {
         let _ = events::parse(&r.text());
         let _ = events::parse(&r.value(3).to_string());
@@ -370,7 +358,7 @@ fn socket_messages_never_panic() {
 
 #[test]
 fn other_copies_only_get_safe_commands() {
-    let mut r = rng();
+    let mut r = fixed_seed();
     for _ in 0..ROUNDS {
         let line = r.text();
         if let Some(instance::Request::Command(name, arg)) = instance::parse(&line) {
@@ -381,14 +369,13 @@ fn other_copies_only_get_safe_commands() {
 }
 
 #[test]
-fn encodings_round_trip() {
-    let mut r = rng();
+fn encodings_and_query_strings_round_trip() {
+    let mut r = fixed_seed();
     for _ in 0..ROUNDS {
         let s = r.text();
         assert_eq!(proxy::percent_decode(&proxy::percent_encode(&s)), s);
         assert_eq!(proxy::percent_decode(&frigate::encode(&s)), s);
         let _ = proxy::percent_decode(&s);
-        // Every value in a query string comes back as it went in.
         let (k, v) = (r.key(), r.text());
         let q = frigate::query(&json!({ k.clone(): v.clone() }));
         if v.is_empty() || v == "all" {
@@ -405,7 +392,7 @@ fn encodings_round_trip() {
 
 #[test]
 fn muted_cameras_toggle() {
-    let mut r = rng();
+    let mut r = fixed_seed();
     for _ in 0..ROUNDS {
         let cams: Vec<String> = (0..r.below(4)).map(|i| format!("cam{i}")).collect();
         let list = cams.join(",");
@@ -415,8 +402,7 @@ fn muted_cameras_toggle() {
     }
 }
 
-/// A time somewhere around now, or something odd.
-fn time(r: &mut Rng) -> f64 {
+fn time_near_now_or_odd(r: &mut Xorshift64Star) -> f64 {
     match r.below(12) {
         0 => f64::NAN,
         1 => f64::INFINITY,
@@ -431,7 +417,7 @@ fn time(r: &mut Rng) -> f64 {
 #[allow(clippy::cast_precision_loss)]
 fn timeline_window_stays_in_bounds() {
     use timeline::{Bounds, Window, MAX_SPAN, MIN_SPAN};
-    let mut r = rng();
+    let mut r = fixed_seed();
     let bounds = Bounds {
         now: 1.7e9,
         day_end: 1.7e9 + 20_000.0,
@@ -444,7 +430,7 @@ fn timeline_window_stays_in_bounds() {
     };
     for _ in 0..ROUNDS {
         let mut w = Window {
-            start: time(&mut r),
+            start: time_near_now_or_odd(&mut r),
             span: (r.next() % 200_000) as f64,
         }
         .clamped(bounds);
@@ -456,24 +442,27 @@ fn timeline_window_stays_in_bounds() {
                 0 => {
                     let factor = (r.next() % 400) as f64 / 100.0;
                     let z = w.zoomed(factor, anchor, bounds);
-                    // The anchored moment stays put unless a limit moved it.
-                    let at = before.start + anchor * before.span;
+                    let anchored = before.start + anchor * before.span;
                     let span = (before.span * factor).clamp(MIN_SPAN, MAX_SPAN);
-                    if factor > 0.0
+                    let no_limit_moved_it = factor > 0.0
                         && (z.span - span).abs() < 1e-9
-                        && at - anchor * span <= bounds.limit(span) - span
-                        && at - anchor * span >= 0.0
-                    {
+                        && anchored - anchor * span <= bounds.limit(span) - span
+                        && anchored - anchor * span >= 0.0;
+                    if no_limit_moved_it {
                         assert!(
-                            (z.start + anchor * z.span - at).abs() < 1e-3,
+                            (z.start + anchor * z.span - anchored).abs() < 1e-3,
                             "{before:?} {z:?}"
                         );
                     }
                     z
                 }
-                1 => w.panned(time(&mut r) - 1.7e9, bounds),
-                2 => w.followed(time(&mut r), time(&mut r), bounds),
-                3 => w.revealing(time(&mut r), bounds),
+                1 => w.panned(time_near_now_or_odd(&mut r) - 1.7e9, bounds),
+                2 => w.followed(
+                    time_near_now_or_odd(&mut r),
+                    time_near_now_or_odd(&mut r),
+                    bounds,
+                ),
+                3 => w.revealing(time_near_now_or_odd(&mut r), bounds),
                 _ => w,
             };
             assert!(ok(w), "{before:?} -> {w:?}");
@@ -485,10 +474,10 @@ fn timeline_window_stays_in_bounds() {
 #[allow(clippy::cast_precision_loss)]
 fn timeline_ticks_and_cards_hold_together() {
     use timeline::{Item, Window, DAY};
-    let mut r = rng();
+    let mut r = fixed_seed();
     for _ in 0..ROUNDS {
         let w = Window {
-            start: time(&mut r),
+            start: time_near_now_or_odd(&mut r),
             span: (r.next() % 100_000) as f64 + 1.0,
         };
         let width = (r.next() % 4000) as f64;
@@ -500,7 +489,7 @@ fn timeline_ticks_and_cards_hold_together() {
 
         let items: Vec<Item> = (0..r.below(30))
             .map(|i| {
-                let start = time(&mut r);
+                let start = time_near_now_or_odd(&mut r);
                 Item {
                     id: i.to_string(),
                     camera: "a".into(),
@@ -524,19 +513,25 @@ fn timeline_ticks_and_cards_hold_together() {
             .cloned()
             .collect();
         let cards = timeline::cards(&shown, room);
-        // Every shown item is in exactly one card, and cards don't overlap.
         let finite = shown.iter().filter(|i| i.start.is_finite()).count();
-        assert_eq!(cards.iter().map(|c| c.count).sum::<usize>(), finite);
-        assert!(cards
+        let items_in_cards = cards.iter().map(|c| c.count).sum::<usize>();
+        assert_eq!(items_in_cards, finite);
+        let no_cards_overlap = cards
             .windows(2)
-            .all(|p| p[1].start >= p[0].end.max(p[0].start + room)));
+            .all(|p| p[1].start >= p[0].end.max(p[0].start + room));
+        assert!(no_cards_overlap);
         assert!(cards.iter().all(|c| c.end >= c.start));
         let (a, d) = timeline::counts(&items, w);
         assert!(a + d <= items.len());
 
         let activity: Vec<(f64, f64)> = items.iter().map(|i| (i.start, i.end)).collect();
-        let position = time(&mut r);
-        if let Some(t) = timeline::quiet_skip(position, &activity, time(&mut r), time(&mut r)) {
+        let position = time_near_now_or_odd(&mut r);
+        if let Some(t) = timeline::quiet_skip(
+            position,
+            &activity,
+            time_near_now_or_odd(&mut r),
+            time_near_now_or_odd(&mut r),
+        ) {
             assert!(t >= position + timeline::MIN_SKIP, "{position} -> {t}");
         }
     }
@@ -544,7 +539,7 @@ fn timeline_ticks_and_cards_hold_together() {
 
 #[test]
 fn timeline_parsing_never_panics() {
-    let mut r = rng();
+    let mut r = fixed_seed();
     for _ in 0..ROUNDS {
         let path = format!("/api/review/activity/motion?{}", r.text());
         if let Some((from, to, scale)) = timeline::query_range(&path) {
@@ -559,7 +554,7 @@ fn timeline_parsing_never_panics() {
 
 #[test]
 fn live_grid_never_panics() {
-    let mut r = rng();
+    let mut r = fixed_seed();
     for _ in 0..ROUNDS {
         let v = if r.chance(2) {
             r.frigate_like()
@@ -571,7 +566,6 @@ fn live_grid_never_panics() {
         let groups = live::groups(&v);
         let group = groups.first().map(|g| g.name.clone()).unwrap_or_default();
         let members = live::members(&cameras, &groups, &group);
-        // An arrangement from anything, and back the same.
         let arrangement = live::Arrangement::parse(&r.value(3).to_string());
         assert_eq!(
             live::Arrangement::parse(&arrangement.to_json()),
@@ -602,15 +596,13 @@ fn live_grid_never_panics() {
         };
         let cells = live::layout(&tiles, columns, room);
         assert_eq!(cells.len(), tiles.len());
-        // Every tile has a size, and stays inside a grid that has room for
-        // the margins.
-        let roomy = tiles
+        let has_room_for_margins = tiles
             .iter()
             .fold(room.width, |left, _| left - 2.0 * room.margin)
             > 1.0;
         for c in &cells {
             assert!(c.width > 0.0 && c.height > 0.0 && c.y.is_finite());
-            assert!(c.x >= 0.0 && (!roomy || c.x + c.width <= room.width + 0.01));
+            assert!(c.x >= 0.0 && (!has_room_for_margins || c.x + c.width <= room.width + 0.01));
         }
         if !order.is_empty() {
             let from = r.below(order.len());
@@ -632,7 +624,6 @@ fn live_grid_never_panics() {
         activity.see(&v["after"]);
         let _ = activity.text("front_door", r.unit() * 1e6, "Motion");
         let _ = live::status(&v, &v, "front_door");
-        // Zoom and pan stay inside the picture, whatever comes.
         let mut view = live::View::default();
         for _ in 0..5 {
             let (w, h) = (r.unit() * 2000.0, r.unit() * 1000.0);
@@ -649,9 +640,7 @@ fn live_grid_never_panics() {
     }
 }
 
-/// Something shaped like a list of exports, cases, recordings or motion
-/// search results, with random parts.
-fn listish(r: &mut Rng) -> Value {
+fn random_frigate_list(r: &mut Xorshift64Star) -> Value {
     const KEYS: &[&str] = &[
         "id",
         "name",
@@ -690,10 +679,10 @@ fn listish(r: &mut Rng) -> Value {
 
 #[test]
 fn exports_cases_and_motion_never_panic() {
-    let mut r = rng();
+    let mut r = fixed_seed();
     for _ in 0..ROUNDS {
-        let exports = cases::parse_list::<cases::Export>(&listish(&mut r));
-        let found = cases::parse_list::<cases::Case>(&listish(&mut r));
+        let exports = cases::parse_list::<cases::Export>(&random_frigate_list(&mut r));
+        let found = cases::parse_list::<cases::Case>(&random_frigate_list(&mut r));
         let filter = r.text();
         let rows = cases::rows(&exports, &found, &filter);
         assert!(rows.len() <= exports.len());
@@ -713,7 +702,7 @@ fn exports_cases_and_motion_never_panic() {
             r.number().as_f64().unwrap_or(0.0),
             r.number().as_f64().unwrap_or(0.0),
         );
-        let c = cases::coverage(&listish(&mut r), a, b);
+        let c = cases::coverage(&random_frigate_list(&mut r), a, b);
         assert!(
             c.covered >= 0.0 && c.covered <= c.length * (1.0 + 1e-9) + 1e-6,
             "{c:?}"
@@ -725,7 +714,7 @@ fn exports_cases_and_motion_never_panic() {
         let _ = motion::rows(&r.text(), status.results.as_deref().unwrap_or_default());
 
         let text = if r.chance(2) {
-            listish(&mut r).to_string()
+            random_frigate_list(&mut r).to_string()
         } else {
             r.text()
         };
@@ -744,7 +733,7 @@ fn exports_cases_and_motion_never_panic() {
 
 #[test]
 fn explore_and_faces_never_panic() {
-    let mut r = rng();
+    let mut r = fixed_seed();
     for _ in 0..ROUNDS {
         let v = r.value(3);
         let _ = frigate::plate(&v);
@@ -764,7 +753,6 @@ fn explore_and_faces_never_panic() {
         assert!(u["score"].as_f64().is_some_and(f64::is_finite));
         let _ = faces_object::at_least(&name, 0, 18);
         let _ = faces_object::failure(i32::try_from(r.below(600)).unwrap(), &name);
-        // Every filter comes back as it went in.
         let f = explore_object::Filters {
             camera: r.text(),
             plate: r.text(),
@@ -789,9 +777,13 @@ fn explore_and_faces_never_panic() {
     }
 }
 
+fn drawable(svg: &str) -> bool {
+    !svg.contains("NaN") && !svg.contains("inf")
+}
+
 #[test]
 fn server_stats_never_panic() {
-    let mut r = rng();
+    let mut r = fixed_seed();
     let template = json!({
         "cameras": {"front": {"camera_fps": 5.0, "process_fps": "5", "detection_fps": 1,
                               "skipped_fps": 0, "pid": 10, "capture_pid": "11", "ffmpeg_pid": 12,
@@ -849,25 +841,23 @@ fn server_stats_never_panic() {
         let _ = watch::summary(&problems);
         let _ = watch.notices(now * 15.0, r.chance(2), &cameras);
         let _ = monitor.storage(health::recordings_space(&stats).map(|s| s.0), 1.0);
-        // Charts of anything are drawable: never NaN or infinite.
         let series = health::series(&r.value(2));
         let svg = health::chart_svg(&series, 0.0, 100.0, 20.0, "#000000");
-        assert!(!svg.contains("NaN") && !svg.contains("inf"), "{svg}");
+        assert!(drawable(&svg), "{svg}");
     }
     let load = history.load_chart(100.0, 40.0, ["#000000"; 3]);
-    assert!(!load.contains("NaN") && !load.contains("inf"), "{load}");
+    assert!(drawable(&load), "{load}");
     let values = health::series(&history.to_value()["cpu"]);
     let svg = health::chart_svg(&values, 100.0, 100.0, 20.0, "#000000");
-    assert!(!svg.contains("NaN") && !svg.contains("inf"), "{svg}");
+    assert!(drawable(&svg), "{svg}");
 }
 
 #[test]
 fn movement_never_panics() {
-    let mut r = rng();
+    let mut r = fixed_seed();
     let sizes = [0.0, -1.0, 640.0, f64::NAN, f64::INFINITY, f64::MAX];
     for _ in 0..ROUNDS {
-        // Events with paths that are nearly right, and anything at all.
-        let mut event = json!({"id": "a", "label": "person", "start_time": 3600.0,
+        let mut nearly_right_event = json!({"id": "a", "label": "person", "start_time": 3600.0,
             "data": {"path_data": [[[0.1, 0.2], 3600.0], [[0.5, 0.5], 3601.0]]}});
         for _ in 0..r.below(4) {
             let slot = match r.below(4) {
@@ -877,11 +867,11 @@ fn movement_never_panics() {
                 _ => "/start_time",
             };
             let new = r.value(3);
-            if let Some(v) = event.pointer_mut(slot) {
+            if let Some(v) = nearly_right_event.pointer_mut(slot) {
                 *v = new;
             }
         }
-        let events = Value::Array(vec![event, r.value(3), r.frigate_like()]);
+        let events = Value::Array(vec![nearly_right_event, r.value(3), r.frigate_like()]);
         let tracks = movement::tracks(&events);
         let timeline = if r.chance(2) {
             json!([{"timestamp": r.number(), "class_type": r.text(),
@@ -927,14 +917,12 @@ fn movement_never_panics() {
     }
 }
 
-/// Live video with bytes changed, cut out, repeated and split anywhere:
-/// pre-roll's ring stays within its limits, and what it cuts still parses.
 #[test]
-fn damaged_live_video_never_panics() {
+fn damaged_live_video_keeps_the_ring_in_limits_and_cuts_whole() {
     use fmp4::{sample, Part, Reader};
     use std::io::Read;
     use std::time::Duration;
-    let mut r = Rng(0x4d50_3420_4d50_3420);
+    let mut r = Xorshift64Star(0x4d50_3420_4d50_3420);
     for _ in 0..ROUNDS / 3 {
         let mut stream = sample::init(0);
         for n in 0..30_u64 {
@@ -991,9 +979,13 @@ fn damaged_live_video_never_panics() {
             }
         }
     }
-    // Nothing like video at all.
+}
+
+#[test]
+fn junk_instead_of_live_video_never_panics() {
+    let mut r = fixed_seed();
     for _ in 0..ROUNDS {
-        let mut reader = Reader::default();
+        let mut reader = fmp4::Reader::default();
         let junk: Vec<u8> = (0..r.below(200))
             .map(|_| r.next().to_le_bytes()[0])
             .collect();

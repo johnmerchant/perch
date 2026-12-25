@@ -1,20 +1,19 @@
-//! Locks that survive a panic elsewhere. A thread that panics while holding
-//! a lock poisons it; the data behind Perch's locks (a token, a set of
-//! names, the tray's state) is whole at every point a panic could happen,
-//! so carrying on beats panicking every later caller too.
-
 use std::sync::{Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
+fn whole_even_after_a_panic<Guard>(poisoned: PoisonError<Guard>) -> Guard {
+    poisoned.into_inner()
+}
+
 pub fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(PoisonError::into_inner)
+    m.lock().unwrap_or_else(whole_even_after_a_panic)
 }
 
 pub fn read<T>(l: &RwLock<T>) -> RwLockReadGuard<'_, T> {
-    l.read().unwrap_or_else(PoisonError::into_inner)
+    l.read().unwrap_or_else(whole_even_after_a_panic)
 }
 
 pub fn write<T>(l: &RwLock<T>) -> RwLockWriteGuard<'_, T> {
-    l.write().unwrap_or_else(PoisonError::into_inner)
+    l.write().unwrap_or_else(whole_even_after_a_panic)
 }
 
 #[cfg(test)]
@@ -22,7 +21,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn poisoned_locks_still_open() {
+    fn a_panic_elsewhere_does_not_stop_later_callers() {
         let m = std::sync::Arc::new(Mutex::new(1));
         let m2 = m.clone();
         let _ = std::thread::spawn(move || {
