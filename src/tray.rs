@@ -1,9 +1,3 @@
-//! What the Plasma tray applet shows. The applet runs in plasmashell with
-//! no session, so it asks the app (`perch --tray-status`, through the
-//! instance socket) and gets JSON: the state QML publishes with
-//! `setTrayState`, plus each camera's latest snapshot as a file the app
-//! keeps fresh in the cache while the applet's popup is open.
-
 use crate::{client_object::cache_dir, instance, proxy, session};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -11,11 +5,13 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
 
-static STATE: Mutex<String> = Mutex::new(String::new());
-/// When each camera's snapshot was last fetched (or is being fetched).
-static FETCHED: Mutex<Option<HashMap<String, Instant>>> = Mutex::new(None);
+const START_THE_APP: Option<i32> = None;
+const SNAPSHOT_EVERY_WITH_POPUP_OPEN: Duration = Duration::from_secs(3);
+const SNAPSHOT_EVERY: Duration = Duration::from_secs(60);
 
-/// What is wrong now (`watch::Watch::problems`), for the popup.
+static STATE: Mutex<String> = Mutex::new(String::new());
+static SNAPSHOT_FETCH_STARTED: Mutex<Option<HashMap<String, Instant>>> = Mutex::new(None);
+
 static PROBLEMS: Mutex<Value> = Mutex::new(Value::Null);
 
 pub fn set_problems(problems: Value) {
@@ -30,16 +26,14 @@ pub fn snapshot_path(camera: &str) -> PathBuf {
     cache_dir().join("tray").join(format!("{camera}.jpg"))
 }
 
-/// The status JSON. While the popup is open snapshots are fetched every few
-/// seconds; otherwise once a minute, so they're there when it opens.
 pub fn status(expanded: bool) -> String {
     let mut state: Value = serde_json::from_str(&crate::sync::lock(&STATE)).unwrap_or(json!({}));
     state["running"] = json!(true);
     state["problems"] = crate::sync::lock(&PROBLEMS).clone();
     let every = if expanded {
-        Duration::from_secs(3)
+        SNAPSHOT_EVERY_WITH_POPUP_OPEN
     } else {
-        Duration::from_secs(60)
+        SNAPSHOT_EVERY
     };
     if let Some(cameras) = state["cameras"].as_array_mut() {
         for cam in cameras {
@@ -57,15 +51,12 @@ pub fn status(expanded: bool) -> String {
                 cam["snapshot"] = json!(format!("file://{}", path.display()));
                 cam["snapshotTime"] = json!(u64::try_from(secs.as_millis()).unwrap_or(u64::MAX));
             }
-            refresh(&name, every);
+            refresh_if_older_than(&name, every);
         }
     }
     state.to_string()
 }
 
-/// What the desktop widget and the wallpaper ask for: the cameras alone,
-/// each with the address of its latest picture, which they fetch from the
-/// app's proxy when they want one. The app does nothing in between.
 pub fn cameras() -> String {
     let state = serde_json::from_str(&crate::sync::lock(&STATE)).unwrap_or(json!({}));
     let battery = on_battery(Path::new("/sys/class/power_supply"));
@@ -94,8 +85,6 @@ fn camera_status(state: &Value, on_battery: bool) -> Value {
     })
 }
 
-/// Whether the computer runs on its battery: one is discharging, not
-/// counting those of mice, keyboards and the like (`scope` "Device").
 fn on_battery(supplies: &Path) -> bool {
     let Ok(entries) = std::fs::read_dir(supplies) else {
         return false;
@@ -108,11 +97,9 @@ fn on_battery(supplies: &Path) -> bool {
     })
 }
 
-/// Fetch `camera`'s latest picture in the background, unless that was done
-/// within `every`.
-fn refresh(camera: &str, every: Duration) {
+fn refresh_if_older_than(camera: &str, every: Duration) {
     {
-        let mut fetched = crate::sync::lock(&FETCHED);
+        let mut fetched = crate::sync::lock(&SNAPSHOT_FETCH_STARTED);
         let fetched = fetched.get_or_insert_with(HashMap::new);
         if fetched.get(camera).is_some_and(|t| t.elapsed() < every) {
             return;
@@ -132,24 +119,18 @@ fn refresh(camera: &str, every: Duration) {
     });
 }
 
-/// The saved picture of `camera` as a URL and when it was taken (Unix
-/// seconds), if there is one; a newer one is fetched for next time.
 pub fn last_picture(camera: &str) -> Option<(String, u64)> {
     if !instance::valid_argument(camera) {
         return None;
     }
-    refresh(camera, Duration::from_secs(60));
+    refresh_if_older_than(camera, SNAPSHOT_EVERY);
     let path = snapshot_path(camera);
     let taken = std::fs::metadata(&path).and_then(|m| m.modified()).ok()?;
     let secs = taken.duration_since(SystemTime::UNIX_EPOCH).ok()?.as_secs();
-    // The time makes each new picture a new URL.
-    Some((format!("file://{}#{secs}", path.display()), secs))
+    let url_new_with_each_picture = format!("file://{}#{secs}", path.display());
+    Some((url_new_with_each_picture, secs))
 }
 
-/// `perch --tray-status [expanded|cameras]` and `perch --tray <command> [arg]`:
-/// talk to the running app and print its answer. Returns the exit code, or
-/// None to start the app: with none running, most commands start it and are
-/// done then.
 pub fn cli(args: &[String]) -> Option<i32> {
     match args.first().map(String::as_str) {
         Some("--tray-status") => {
@@ -171,11 +152,13 @@ pub fn cli(args: &[String]) -> Option<i32> {
                 eprintln!("perch: unknown tray command");
                 return Some(2);
             }
-            // From a menu or launcher, with leave to bring a window forward.
-            let token = std::env::var("XDG_ACTIVATION_TOKEN").unwrap_or_default();
-            // (Brought forward first, "toggle" would hide it again.)
-            if !token.is_empty() && !instance::in_background(name) && name != "toggle" {
-                instance::ask(&format!("activate {token}"));
+            let activation_token = std::env::var("XDG_ACTIVATION_TOKEN").unwrap_or_default();
+            let would_hide_what_was_just_shown = name == "toggle";
+            if !activation_token.is_empty()
+                && !instance::in_background(name)
+                && !would_hide_what_was_just_shown
+            {
+                instance::ask(&format!("activate {activation_token}"));
             }
             if instance::ask(&format!("command {name} {arg}")).is_some() {
                 return Some(0);
@@ -184,7 +167,7 @@ pub fn cli(args: &[String]) -> Option<i32> {
                 return Some(1);
             }
             instance::start_for(name, arg);
-            None
+            START_THE_APP
         }
         _ => None,
     }
@@ -238,10 +221,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The applet carries a copy of the tray icon, for when the app's own
-    /// icons are not installed where plasmashell looks.
     #[test]
-    fn applet_icon_matches_the_app() {
+    fn the_applet_carries_a_copy_of_the_apps_icon() {
         let app = include_bytes!(
             "../data/icons/hicolor/scalable/apps/dev.johnmerchant.Perch-symbolic.svg"
         );

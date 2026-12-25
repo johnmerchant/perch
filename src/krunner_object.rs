@@ -1,13 +1,8 @@
-//! `KRunnerResults`: Perch's results in KRunner (see `krunner`), on while
-//! `enabled`. QML gives it what Perch knows and does what is chosen.
-
-// cxx-qt's bridge needs `unsafe extern "C++"` and generates unsafe FFI glue,
-// and it takes no attribute on the bridge module, so the crate's
-// `unsafe_code = "deny"` is lifted for this file only.
 #![allow(
     unsafe_code,
     clippy::multiple_unsafe_ops_per_block,
-    clippy::unnecessary_box_returns
+    clippy::unnecessary_box_returns,
+    reason = "cxx-qt's bridge needs unsafe extern C++ and takes no attribute itself"
 )]
 
 #[cxx_qt::bridge]
@@ -22,24 +17,17 @@ pub mod qobject {
     extern "RustQt" {
         #[qobject]
         #[qml_element]
-        /// Off, it has no thread and no place on the bus.
         #[qproperty(bool, enabled)]
-        /// The cameras, the names they are shown with, and the labels
-        /// Frigate tracks.
         #[qproperty(QStringList, cameras)]
         #[qproperty(QStringList, titles)]
         #[qproperty(QStringList, labels)]
-        /// The locale's short formats.
         #[qproperty(QString, time_format, cxx_name = "timeFormat")]
         #[qproperty(QString, date_format, cxx_name = "dateFormat")]
-        /// What was chosen: a command of the app's (`instance::COMMANDS`),
-        /// its argument, and the token that lets the window come forward.
         #[qproperty(QString, command, READ, NOTIFY = chosen)]
         #[qproperty(QString, argument, READ, NOTIFY = chosen)]
         #[qproperty(QString, token, READ, NOTIFY = chosen)]
         type KRunnerResults = super::KRunnerResultsRust;
 
-        /// A result was chosen in KRunner.
         #[qsignal]
         fn chosen(self: Pin<&mut Self>);
     }
@@ -48,7 +36,7 @@ pub mod qobject {
     impl cxx_qt::Initialize for KRunnerResults {}
 }
 
-use crate::krunner::Runner;
+use crate::krunner::{Chosen, Runner};
 use crate::krunner_query::Known;
 use core::pin::Pin;
 use cxx_qt::{CxxQtType, Threading};
@@ -87,23 +75,23 @@ impl qobject::KRunnerResults {
             self.as_mut().rust_mut().runner = None;
             return;
         }
-        // A Snap has no place on the session bus.
-        if self.rust().runner.is_some() || std::env::var_os("SNAP").is_some() {
+        let snap_without_a_bus_name = std::env::var_os("SNAP").is_some();
+        if self.rust().runner.is_some() || snap_without_a_bus_name {
             return;
         }
         let qt_thread = self.qt_thread();
-        let chosen = move |command: &'static str, argument: String, token: String| {
+        let on_chosen = move |chosen: Chosen| {
             let _ = qt_thread.queue(move |mut this| {
                 {
                     let mut r = this.as_mut().rust_mut();
-                    r.command = QString::from(command);
-                    r.argument = QString::from(argument.as_str());
-                    r.token = QString::from(token.as_str());
+                    r.command = QString::from(chosen.command);
+                    r.argument = QString::from(chosen.argument.as_str());
+                    r.token = QString::from(chosen.activation_token.as_str());
                 }
                 this.chosen();
             });
         };
-        match Runner::start(self.rust().known.clone(), Box::new(chosen)) {
+        match Runner::start(self.rust().known.clone(), Box::new(on_chosen)) {
             Ok(runner) => self.as_mut().rust_mut().runner = Some(runner),
             Err(e) => log::warn!("no results in KRunner: {e}"),
         }
@@ -113,13 +101,13 @@ impl qobject::KRunnerResults {
         let r = self.rust();
         let texts = |list: &QStringList| list.iter().map(ToString::to_string).collect::<Vec<_>>();
         *crate::sync::lock(&r.known) = Known {
-            cameras: texts(&r.cameras)
+            camera_names_and_titles: texts(&r.cameras)
                 .into_iter()
                 .zip(texts(&r.titles))
                 .collect(),
-            labels: texts(&r.labels),
-            time_format: r.time_format.to_string(),
-            date_format: r.date_format.to_string(),
+            tracked_labels: texts(&r.labels),
+            qt_time_format: r.time_format.to_string(),
+            qt_date_format: r.date_format.to_string(),
         };
     }
 }
