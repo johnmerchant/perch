@@ -1,21 +1,10 @@
-//! QML elements for the Live grid and the camera view (rules in `live`):
-//!
-//! - `LiveWall` (`App.live`): Frigate's camera groups and the one shown,
-//!   the user's arrangement of each (order, wide tiles, columns) and where
-//!   each tile goes, a drag in progress, each camera's latest activity and
-//!   status, and its picture adjustments.
-//! - `ZoomPan`: one view's digital zoom and pan.
-
-// cxx-qt's bridge needs `unsafe extern "C++"` and generates unsafe FFI glue,
-// and it takes no attribute on the bridge module, so the crate's
-// `unsafe_code = "deny"` is lifted for this file only. The generated code
-// also boxes the Rust struct and compares f64 properties for changes.
 #![allow(
     unsafe_code,
     clippy::multiple_unsafe_ops_per_block,
     clippy::unnecessary_box_returns,
     clippy::float_cmp,
-    clippy::too_many_arguments
+    clippy::too_many_arguments,
+    reason = "cxx-qt needs unsafe extern C++, generates unsafe glue and takes no attribute on its bridge"
 )]
 
 #[cxx_qt::bridge]
@@ -34,12 +23,6 @@ pub mod qobject {
     }
 
     unsafe extern "RustQt" {
-        /// Whether `window` is on screen. QML can see a window hidden but
-        /// not one minimized (Wayland tells an application only that it is
-        /// suspended, which Qt reports as not exposed): tiles ask this.
-        ///
-        /// # Safety
-        /// `window` is null or a live window, as QML passes it.
         #[qinvokable]
         #[cxx_name = "windowExposed"]
         unsafe fn window_exposed(self: &LiveWall, window: *mut QWindow) -> bool;
@@ -48,34 +31,17 @@ pub mod qobject {
     extern "RustQt" {
         #[qobject]
         #[qml_element]
-        /// Frigate's config (`FrigateClient.configJson`).
         #[qproperty(QString, config_json, cxx_name = "configJson", READ, WRITE = set_config_json, NOTIFY)]
-        /// Connected to Frigate: the latest activity is fetched then.
         #[qproperty(bool, connected, READ, WRITE = set_connected, NOTIFY)]
-        /// Frigate's stats (`FrigateClient.stats`), for each camera's status.
         #[qproperty(QVariant, stats, READ, WRITE = set_stats, NOTIFY)]
-        /// Every camera's live state (`FrigateClient.cameraState`).
         #[qproperty(QVariant, camera_state, cxx_name = "cameraState", READ, WRITE = set_camera_state, NOTIFY)]
-        /// Review items from the event socket (`FrigateClient.recentReviews`).
         #[qproperty(QVariant, recent_reviews, cxx_name = "recentReviews", READ, WRITE = set_recent_reviews, NOTIFY)]
-        /// What a review item with no objects is called.
         #[qproperty(QString, motion_text, cxx_name = "motionText")]
-        /// The arrangement, as JSON to keep in the settings; changes as the
-        /// user arranges.
         #[qproperty(QString, layout, READ, WRITE = set_layout, NOTIFY)]
-        /// The camera group shown; "" (or one Frigate no longer has) for
-        /// every camera.
         #[qproperty(QString, group, READ, WRITE = set_group, NOTIFY)]
-        /// Columns chosen: 0 for as many as fit, or 1 to 4.
         #[qproperty(i32, columns)]
-        /// Camera group names, in Frigate's order.
         #[qproperty(QStringList, groups)]
-        /// The group's cameras, in Frigate's order: one tile each. Where
-        /// each goes is `placement`, so arranging moves tiles without
-        /// making them again.
         #[qproperty(QStringList, members)]
-        /// Bumped when anything the invokables answer changes, and every
-        /// half minute for the times: pass it to them so bindings follow.
         #[qproperty(i32, revision)]
         type LiveWall = super::LiveWallRust;
 
@@ -94,17 +60,10 @@ pub mod qobject {
         #[cxx_name = "setGroup"]
         fn set_group(self: Pin<&mut Self>, value: QString);
 
-        /// A group's name as shown.
         #[qinvokable]
         #[cxx_name = "groupTitle"]
         fn group_title(&self, group: &QString) -> QString;
 
-        /// Where `camera`'s tile goes, in pixels, in a grid `width` wide of
-        /// which `height` shows at once: tiles have their cameras' shapes,
-        /// with `margin` around the picture. `columns` is the choice, passed
-        /// in so that a binding follows it (read inside, the grid kept its
-        /// old layout); a picture is about `min_width` wide or more. A tile
-        /// being dragged keeps its place (QML moves it).
         #[qinvokable]
         fn placement(
             &self,
@@ -114,10 +73,9 @@ pub mod qobject {
             height: f64,
             margin: f64,
             min_width: f64,
-            revision: i32,
+            rebinds_on_revision: i32,
         ) -> QRectF;
 
-        /// How tall that grid is.
         #[qinvokable]
         #[cxx_name = "wallHeight"]
         fn wall_height(
@@ -127,25 +85,21 @@ pub mod qobject {
             height: f64,
             margin: f64,
             min_width: f64,
-            revision: i32,
+            rebinds_on_revision: i32,
         ) -> f64;
 
-        /// `camera`'s tile has more room: it counts as two in its row.
         #[qinvokable]
         #[cxx_name = "isWide"]
-        fn is_wide(&self, camera: &QString, revision: i32) -> bool;
+        fn is_wide(&self, camera: &QString, rebinds_on_revision: i32) -> bool;
 
         #[qinvokable]
         #[cxx_name = "setWide"]
         fn set_wide(self: Pin<&mut Self>, camera: &QString, on: bool);
 
-        /// Start dragging `camera`'s tile.
         #[qinvokable]
         #[cxx_name = "beginDrag"]
         fn begin_drag(self: Pin<&mut Self>, camera: &QString);
 
-        /// The dragged tile is `dx`, `dy` pixels from its place in the grid
-        /// (as for `placement`): the others make room where it would land.
         #[qinvokable]
         #[cxx_name = "dragTo"]
         fn drag_to(
@@ -159,51 +113,39 @@ pub mod qobject {
             min_width: f64,
         );
 
-        /// Drop it there, and keep the group's new order.
         #[qinvokable]
         #[cxx_name = "endDrag"]
         fn end_drag(self: Pin<&mut Self>);
 
-        /// Back to Frigate's order for this group.
         #[qinvokable]
         #[cxx_name = "resetOrder"]
         fn reset_order(self: Pin<&mut Self>);
 
-        /// The camera's latest activity, "Person · 2 min ago", or "".
         #[qinvokable]
-        fn activity(&self, camera: &QString, revision: i32) -> QString;
+        fn activity(&self, camera: &QString, rebinds_on_revision: i32) -> QString;
 
-        /// What goes on at the camera now, "Person", or "".
         #[qinvokable]
-        fn happening(&self, camera: &QString, revision: i32) -> QString;
+        fn happening(&self, camera: &QString, rebinds_on_revision: i32) -> QString;
 
-        /// The next (1) or previous (-1) camera, as the grid has them,
-        /// without those turned off.
         #[qinvokable]
         fn neighbour(&self, camera: &QString, by: i32) -> QString;
 
-        /// 0 not known, 1 online, 2 offline (no frames), 3 turned off.
         #[qinvokable]
-        fn status(&self, camera: &QString, revision: i32) -> i32;
+        fn status(&self, camera: &QString, rebinds_on_revision: i32) -> i32;
 
-        /// Give the memory freed by unloaded players back to the system:
-        /// glibc keeps it in each decoder thread's arena otherwise.
         #[qinvokable]
         #[cxx_name = "releaseMemory"]
-        fn release_memory(&self);
+        fn release_memory_glibc_would_keep(&self);
 
-        /// A picture adjustment ("brightness", "contrast", "saturation"),
-        /// -1 to 1, 0 for none.
         #[qinvokable]
-        fn adjustment(&self, camera: &QString, kind: &QString, revision: i32) -> f64;
+        fn adjustment(&self, camera: &QString, kind: &QString, rebinds_on_revision: i32) -> f64;
 
         #[qinvokable]
         #[cxx_name = "setAdjustment"]
         fn set_adjustment(self: Pin<&mut Self>, camera: &QString, kind: &QString, value: f64);
 
-        /// The camera has any adjustment.
         #[qinvokable]
-        fn adjusted(&self, camera: &QString, revision: i32) -> bool;
+        fn adjusted(&self, camera: &QString, rebinds_on_revision: i32) -> bool;
 
         #[qinvokable]
         #[cxx_name = "resetAdjustments"]
@@ -213,16 +155,11 @@ pub mod qobject {
     extern "RustQt" {
         #[qobject]
         #[qml_element]
-        /// The view's size, in pixels.
         #[qproperty(f64, width, READ, WRITE = set_width, NOTIFY)]
         #[qproperty(f64, height, READ, WRITE = set_height, NOTIFY)]
-        /// 1 to 8.
         #[qproperty(f64, zoom)]
-        /// Where the picture's top left goes, in pixels: shown as
-        /// `point * zoom + pan`.
         #[qproperty(f64, pan_x, cxx_name = "panX")]
         #[qproperty(f64, pan_y, cxx_name = "panY")]
-        /// Zoomed in at all.
         #[qproperty(bool, zoomed)]
         type ZoomPan = super::ZoomPanRust;
 
@@ -231,38 +168,30 @@ pub mod qobject {
         #[cxx_name = "setHeight"]
         fn set_height(self: Pin<&mut Self>, value: f64);
 
-        /// Zoom by `steps` (each 1.25×; negative out) about the centre.
         #[qinvokable]
         #[cxx_name = "zoomBy"]
         fn zoom_by(self: Pin<&mut Self>, steps: f64);
 
-        /// A wheel's total rotation is now `degrees` (WheelHandler's
-        /// `rotation`), the pointer at `x`, `y`: zoom by the change there.
         #[qinvokable]
         #[cxx_name = "wheelTo"]
         fn wheel_to(self: Pin<&mut Self>, degrees: f64, x: f64, y: f64);
 
-        /// A pinch starts.
         #[qinvokable]
         #[cxx_name = "pinchBegin"]
         fn pinch_begin(self: Pin<&mut Self>);
 
-        /// The pinch is at `scale` of its start, centred at `x`, `y`.
         #[qinvokable]
         #[cxx_name = "pinchTo"]
         fn pinch_to(self: Pin<&mut Self>, scale: f64, x: f64, y: f64);
 
-        /// A drag starts.
         #[qinvokable]
         #[cxx_name = "dragBegin"]
         fn drag_begin(self: Pin<&mut Self>);
 
-        /// The drag has moved `dx`, `dy` pixels from its start.
         #[qinvokable]
         #[cxx_name = "dragTo"]
         fn drag_to(self: Pin<&mut Self>, dx: f64, dy: f64);
 
-        /// The whole picture again.
         #[qinvokable]
         fn reset(self: Pin<&mut Self>);
     }
@@ -280,6 +209,12 @@ use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{QRectF, QString, QStringList, QVariant};
 use serde_json::Value;
 
+#[derive(Clone)]
+struct Drag {
+    camera: String,
+    order_before: Vec<String>,
+}
+
 #[derive(Default)]
 pub struct LiveWallRust {
     config_json: QString,
@@ -294,22 +229,22 @@ pub struct LiveWallRust {
     groups: QStringList,
     members: QStringList,
     revision: i32,
-    /// Every camera on the dashboard, in Frigate's order.
-    cameras: Vec<String>,
+    all_cameras: Vec<String>,
     group_list: Vec<Group>,
-    /// Each camera's picture shape, where Frigate says.
     aspects: std::collections::BTreeMap<String, f64>,
     arrangement: Arrangement,
-    /// The shown group's cameras as arranged; while dragging, as they
-    /// would be if dropped now.
-    order: Vec<String>,
-    /// The camera being dragged and the order before the drag.
-    drag: Option<(String, Vec<String>)>,
+    order_if_dropped_now: Vec<String>,
+    drag: Option<Drag>,
     activity: Activity,
     stats_value: Value,
     state_value: Value,
-    /// Bumped by each fetch of the latest activity: only the newest lands.
-    fetch: u64,
+    newest_fetch: u64,
+}
+
+const RELATIVE_TIMES_MOVE_ON_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
+
+fn stats_have_come(stats: &Value) -> bool {
+    stats.get("cameras").is_some()
 }
 
 fn now() -> f64 {
@@ -318,12 +253,11 @@ fn now() -> f64 {
 
 impl cxx_qt::Initialize for qobject::LiveWall {
     fn initialize(self: Pin<&mut Self>) {
-        // The relative times move on: a new revision every half minute,
-        // until the object is gone.
         let qt_thread = self.qt_thread();
         std::thread::spawn(move || loop {
-            std::thread::sleep(std::time::Duration::from_secs(30));
-            if qt_thread.queue(qobject::LiveWall::bump).is_err() {
+            std::thread::sleep(RELATIVE_TIMES_MOVE_ON_EVERY);
+            let object_is_gone = qt_thread.queue(qobject::LiveWall::bump).is_err();
+            if object_is_gone {
                 return;
             }
         });
@@ -336,15 +270,13 @@ impl qobject::LiveWall {
         self.as_mut().set_revision(r);
     }
 
-    /// Work out the shown group's cameras and order again.
     fn rearrange(mut self: Pin<&mut Self>) {
-        // An unknown group shows all, arranged as all.
-        let key = self.group_key();
-        let members = live::members(&self.rust().cameras, &self.rust().group_list, &key);
+        let key = self.known_group_or_all();
+        let members = live::members(&self.rust().all_cameras, &self.rust().group_list, &key);
         let order = self.rust().arrangement.arranged(&key, &members);
         {
             let mut r = self.as_mut().rust_mut();
-            r.order = order;
+            r.order_if_dropped_now = order;
             r.drag = None;
         }
         let members = string_list(members);
@@ -354,7 +286,7 @@ impl qobject::LiveWall {
         self.bump();
     }
 
-    fn group_key(&self) -> String {
+    fn known_group_or_all(&self) -> String {
         let group = self.rust().group.to_string();
         if self.rust().group_list.iter().any(|g| g.name == group) {
             group
@@ -363,7 +295,6 @@ impl qobject::LiveWall {
         }
     }
 
-    /// Keep the arrangement in `layout`, for the settings.
     fn save(mut self: Pin<&mut Self>) {
         let json = QString::from(self.rust().arrangement.to_json().as_str());
         if self.layout() != &json {
@@ -385,7 +316,7 @@ impl qobject::LiveWall {
         {
             let mut r = self.as_mut().rust_mut();
             r.config_json = value;
-            r.cameras = cameras;
+            r.all_cameras = cameras;
             r.aspects = aspects;
             r.group_list = groups;
         }
@@ -410,8 +341,7 @@ impl qobject::LiveWall {
         {
             let mut r = self.as_mut().rust_mut();
             r.stats = value;
-            // An empty object (before any stats come) keeps what was fetched.
-            if v.get("cameras").is_some() {
+            if stats_have_come(&v) {
                 r.stats_value = v;
             }
         }
@@ -469,14 +399,13 @@ impl qobject::LiveWall {
         self.rearrange();
     }
 
-    /// Each camera's latest review item, and the stats, from Frigate.
     fn fetch_activity(mut self: Pin<&mut Self>) {
-        if !self.rust().connected || self.rust().cameras.is_empty() {
+        if !self.rust().connected || self.rust().all_cameras.is_empty() {
             return;
         }
-        self.as_mut().rust_mut().fetch += 1;
-        let fetch = self.rust().fetch;
-        let cameras = self.rust().cameras.clone();
+        self.as_mut().rust_mut().newest_fetch += 1;
+        let fetch = self.rust().newest_fetch;
+        let cameras = self.rust().all_cameras.clone();
         let qt_thread = self.qt_thread();
         std::thread::spawn(move || {
             let get = |path: &str| -> Option<Value> {
@@ -494,7 +423,7 @@ impl qobject::LiveWall {
                 .collect();
             let stats = get("/api/stats");
             let _ = qt_thread.queue(move |mut this| {
-                if this.rust().fetch != fetch {
+                if this.rust().newest_fetch != fetch {
                     return;
                 }
                 {
@@ -502,9 +431,9 @@ impl qobject::LiveWall {
                     for item in &items {
                         r.activity.see(item);
                     }
-                    if let Some(s) = stats.filter(|s| s.get("cameras").is_some()) {
-                        // The socket's stats, when they come, are newer.
-                        if r.stats_value.get("cameras").is_none() {
+                    if let Some(s) = stats.filter(stats_have_come) {
+                        let newer_came_from_the_socket = stats_have_come(&r.stats_value);
+                        if !newer_came_from_the_socket {
                             r.stats_value = s;
                         }
                     }
@@ -538,13 +467,12 @@ impl qobject::LiveWall {
         height: f64,
         margin: f64,
         min_width: f64,
-        _revision: i32,
+        _rebinds_on_revision: i32,
     ) -> QRectF {
         let camera = camera.to_string();
-        // The dragged tile keeps the place it had; the rest make room.
         let order = match &self.rust().drag {
-            Some((dragged, before)) if *dragged == camera => before,
-            _ => &self.rust().order,
+            Some(drag) if drag.camera == camera => &drag.order_before,
+            _ => &self.rust().order_if_dropped_now,
         };
         let room = live::Room {
             width,
@@ -570,7 +498,7 @@ impl qobject::LiveWall {
         height: f64,
         margin: f64,
         min_width: f64,
-        _revision: i32,
+        _rebinds_on_revision: i32,
     ) -> f64 {
         let room = live::Room {
             width,
@@ -578,10 +506,10 @@ impl qobject::LiveWall {
             margin,
             min_width,
         };
-        live::height(&self.cells(&self.rust().order, columns, room))
+        live::height(&self.cells(&self.rust().order_if_dropped_now, columns, room))
     }
 
-    pub fn is_wide(&self, camera: &QString, _revision: i32) -> bool {
+    pub fn is_wide(&self, camera: &QString, _rebinds_on_revision: i32) -> bool {
         self.rust().arrangement.wide.contains(&camera.to_string())
     }
 
@@ -600,9 +528,12 @@ impl qobject::LiveWall {
 
     pub fn begin_drag(mut self: Pin<&mut Self>, camera: &QString) {
         let camera = camera.to_string();
-        let before = self.rust().order.clone();
-        if before.contains(&camera) {
-            self.as_mut().rust_mut().drag = Some((camera, before));
+        let order_before = self.rust().order_if_dropped_now.clone();
+        if order_before.contains(&camera) {
+            self.as_mut().rust_mut().drag = Some(Drag {
+                camera,
+                order_before,
+            });
             self.bump();
         }
     }
@@ -617,7 +548,11 @@ impl qobject::LiveWall {
         margin: f64,
         min_width: f64,
     ) {
-        let Some((camera, before)) = self.rust().drag.clone() else {
+        let Some(Drag {
+            camera,
+            order_before,
+        }) = self.rust().drag.clone()
+        else {
             return;
         };
         let room = live::Room {
@@ -626,27 +561,27 @@ impl qobject::LiveWall {
             margin,
             min_width,
         };
-        let cells = self.cells(&before, columns, room);
-        let Some(from) = before.iter().position(|c| *c == camera) else {
+        let cells = self.cells(&order_before, columns, room);
+        let Some(from) = order_before.iter().position(|c| *c == camera) else {
             return;
         };
         let Some(to) = live::drop_index(&cells, from, dx, dy) else {
             return;
         };
-        let order = live::moved(&before, from, to);
-        if order != self.rust().order {
-            self.as_mut().rust_mut().order = order;
+        let order = live::moved(&order_before, from, to);
+        if order != self.rust().order_if_dropped_now {
+            self.as_mut().rust_mut().order_if_dropped_now = order;
             self.bump();
         }
     }
 
     pub fn end_drag(mut self: Pin<&mut Self>) {
-        let Some((_, before)) = self.as_mut().rust_mut().drag.take() else {
+        let Some(drag) = self.as_mut().rust_mut().drag.take() else {
             return;
         };
-        let key = self.group_key();
-        let order = self.rust().order.clone();
-        if order == before {
+        let key = self.known_group_or_all();
+        let order = self.rust().order_if_dropped_now.clone();
+        if order == drag.order_before {
             self.bump();
             return;
         }
@@ -659,7 +594,7 @@ impl qobject::LiveWall {
     }
 
     pub fn reset_order(mut self: Pin<&mut Self>) {
-        let key = self.group_key();
+        let key = self.known_group_or_all();
         if self
             .as_mut()
             .rust_mut()
@@ -673,7 +608,7 @@ impl qobject::LiveWall {
         }
     }
 
-    pub fn activity(&self, camera: &QString, _revision: i32) -> QString {
+    pub fn activity(&self, camera: &QString, _rebinds_on_revision: i32) -> QString {
         let text =
             self.rust()
                 .activity
@@ -681,7 +616,7 @@ impl qobject::LiveWall {
         QString::from(text.as_str())
     }
 
-    pub fn happening(&self, camera: &QString, _revision: i32) -> QString {
+    pub fn happening(&self, camera: &QString, _rebinds_on_revision: i32) -> QString {
         let motion = self.motion_text().to_string();
         let text = self.rust().activity.happening(&camera.to_string(), &motion);
         QString::from(text.as_str())
@@ -690,33 +625,32 @@ impl qobject::LiveWall {
     pub fn neighbour(&self, camera: &QString, by: i32) -> QString {
         let r = self.rust();
         let here = camera.to_string();
-        let all = if r.order.contains(&here) {
-            &r.order
+        let all = if r.order_if_dropped_now.contains(&here) {
+            &r.order_if_dropped_now
         } else {
-            &r.cameras
+            &r.all_cameras
         };
         let on: Vec<&str> = all
             .iter()
             .map(String::as_str)
             .filter(|c| {
-                *c == here || live::status(&r.stats_value, &r.state_value, c) != live::Status::Off
+                *c == here
+                    || live::status(&r.stats_value, &r.state_value, c) != live::Status::TurnedOff
             })
             .collect();
         QString::from(live::neighbour(&on, &here, by).unwrap_or(&here))
     }
 
-    pub fn release_memory(&self) {
+    pub fn release_memory_glibc_would_keep(&self) {
         crate::memory::give_back();
     }
 
-    /// # Safety
-    /// `window` is null or points to a live `QWindow`.
     pub unsafe fn window_exposed(&self, window: *mut qobject::QWindow) -> bool {
         // SAFETY: QML passes its own window, alive while it asks.
         unsafe { window.as_ref() }.is_none_or(crate::native::ffi::QWindow::is_exposed)
     }
 
-    pub fn status(&self, camera: &QString, _revision: i32) -> i32 {
+    pub fn status(&self, camera: &QString, _rebinds_on_revision: i32) -> i32 {
         live::status(
             &self.rust().stats_value,
             &self.rust().state_value,
@@ -724,7 +658,7 @@ impl qobject::LiveWall {
         ) as i32
     }
 
-    pub fn adjustment(&self, camera: &QString, kind: &QString, _revision: i32) -> f64 {
+    pub fn adjustment(&self, camera: &QString, kind: &QString, _rebinds_on_revision: i32) -> f64 {
         self.rust()
             .arrangement
             .adjustment(&camera.to_string(), &kind.to_string())
@@ -741,7 +675,7 @@ impl qobject::LiveWall {
         }
     }
 
-    pub fn adjusted(&self, camera: &QString, _revision: i32) -> bool {
+    pub fn adjusted(&self, camera: &QString, _rebinds_on_revision: i32) -> bool {
         self.rust()
             .arrangement
             .picture
@@ -762,7 +696,8 @@ impl qobject::LiveWall {
     }
 }
 
-// ---- ZoomPan ----------------------------------------------------------------
+const ZOOM_PER_STEP: f64 = 1.25;
+const WHEEL_NOTCH_DEGREES: f64 = 15.0;
 
 pub struct ZoomPanRust {
     width: f64,
@@ -772,10 +707,8 @@ pub struct ZoomPanRust {
     pan_y: f64,
     zoomed: bool,
     view: View,
-    /// The view when a pinch or drag started.
-    start: View,
-    /// The wheel's rotation last seen.
-    wheel: f64,
+    view_when_gesture_began: View,
+    wheel_degrees: f64,
 }
 
 impl Default for ZoomPanRust {
@@ -788,8 +721,8 @@ impl Default for ZoomPanRust {
             pan_y: 0.0,
             zoomed: false,
             view: View::default(),
-            start: View::default(),
-            wheel: 0.0,
+            view_when_gesture_began: View::default(),
+            wheel_degrees: 0.0,
         }
     }
 }
@@ -833,40 +766,38 @@ impl qobject::ZoomPan {
     pub fn zoom_by(self: Pin<&mut Self>, steps: f64) {
         let (x, y) = (*self.width() / 2.0, *self.height() / 2.0);
         let from = self.rust().view;
-        self.zoom_at(from, 1.25_f64.powf(steps), x, y);
+        self.zoom_at(from, ZOOM_PER_STEP.powf(steps), x, y);
     }
 
     pub fn wheel_to(mut self: Pin<&mut Self>, degrees: f64, x: f64, y: f64) {
-        let delta = degrees - self.rust().wheel;
-        self.as_mut().rust_mut().wheel = degrees;
-        // A notch is 15°: 1.25× each.
+        let delta = degrees - self.rust().wheel_degrees;
+        self.as_mut().rust_mut().wheel_degrees = degrees;
         let from = self.rust().view;
-        self.zoom_at(from, 1.25_f64.powf(delta / 15.0), x, y);
+        self.zoom_at(from, ZOOM_PER_STEP.powf(delta / WHEEL_NOTCH_DEGREES), x, y);
     }
 
     pub fn pinch_begin(mut self: Pin<&mut Self>) {
         let view = self.rust().view;
-        self.as_mut().rust_mut().start = view;
+        self.as_mut().rust_mut().view_when_gesture_began = view;
     }
 
     pub fn pinch_to(self: Pin<&mut Self>, scale: f64, x: f64, y: f64) {
-        // From the pinch's start, so rounding doesn't add up.
-        let start = self.rust().start;
+        let start = self.rust().view_when_gesture_began;
         let current = self.rust().view;
-        let target = start.zoom * scale;
-        self.zoom_at(current, target / current.zoom, x, y);
+        let target_zoom = start.zoom * scale;
+        self.zoom_at(current, target_zoom / current.zoom, x, y);
     }
 
     pub fn drag_begin(mut self: Pin<&mut Self>) {
         let view = self.rust().view;
-        self.as_mut().rust_mut().start = view;
+        self.as_mut().rust_mut().view_when_gesture_began = view;
     }
 
     pub fn drag_to(self: Pin<&mut Self>, dx: f64, dy: f64) {
-        let view = self
-            .rust()
-            .start
-            .dragged(dx, dy, *self.width(), *self.height());
+        let view =
+            self.rust()
+                .view_when_gesture_began
+                .dragged(dx, dy, *self.width(), *self.height());
         self.show(view);
     }
 
