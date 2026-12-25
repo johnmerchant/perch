@@ -1,17 +1,8 @@
-//! Frigate's data, typed: the parts Perch makes decisions on. Fields vary
-//! between Frigate versions, so every field is lenient on its own: missing,
-//! null or the wrong shape gives its default instead of failing the whole
-//! object, and one odd camera or review item cannot spoil the rest.
-//!
-//! QML still receives Frigate's objects as they came (so fields Perch does
-//! not type stay available to show); Rust decides on these.
-
 use serde::de::{DeserializeOwned, Deserializer};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
-/// A field's value if it has the right shape, else its default.
 pub fn lenient<'de, D, T>(d: D) -> Result<T, D::Error>
 where
     D: Deserializer<'de>,
@@ -21,7 +12,6 @@ where
     Ok(serde_json::from_value(v).unwrap_or_default())
 }
 
-/// A map whose values are each lenient: an odd entry is its default.
 fn lenient_map<'de, D, T>(d: D) -> Result<BTreeMap<String, T>, D::Error>
 where
     D: Deserializer<'de>,
@@ -35,7 +25,6 @@ where
         .collect())
 }
 
-/// A list whose items are each lenient.
 fn lenient_list<'de, D, T>(d: D) -> Result<Vec<T>, D::Error>
 where
     D: Deserializer<'de>,
@@ -49,13 +38,9 @@ where
         .collect())
 }
 
-/// Parse leniently from JSON already parsed: anything unusable is the
-/// default.
 pub fn from_value<T: DeserializeOwned + Default>(v: &Value) -> T {
     T::deserialize(v).unwrap_or_default()
 }
-
-// ---- /api/config ----------------------------------------------------------
 
 #[derive(Deserialize, Default, Debug)]
 pub struct Config {
@@ -63,10 +48,8 @@ pub struct Config {
     pub cameras: BTreeMap<String, Camera>,
     #[serde(default, deserialize_with = "lenient")]
     pub objects: Objects,
-    /// One provider (older configs) or named providers: see
-    /// `Config::genai_providers`.
-    #[serde(default)]
-    pub genai: Value,
+    #[serde(default, rename = "genai")]
+    pub genai_one_or_named: Value,
     #[serde(default, deserialize_with = "lenient")]
     pub semantic_search: Enabled,
     #[serde(default, deserialize_with = "lenient")]
@@ -85,7 +68,6 @@ pub struct Camera {
     pub ui: CameraUi,
     #[serde(default, deserialize_with = "lenient")]
     pub objects: Objects,
-    /// Zone names; what is in them Perch does not need.
     #[serde(default, deserialize_with = "lenient")]
     pub zones: BTreeMap<String, Value>,
     #[serde(default, deserialize_with = "lenient")]
@@ -112,13 +94,10 @@ pub struct Objects {
 
 #[derive(Deserialize, Default, Debug)]
 pub struct Live {
-    /// Display name to go2rtc stream, in the config's order (main first):
-    /// `serde_json` keeps it with `preserve_order`.
     #[serde(default, deserialize_with = "lenient")]
     pub streams: Map<String, Value>,
 }
 
-/// The size Frigate detects at (the picture's true shape), and how often.
 #[derive(Deserialize, Default, Debug)]
 pub struct Detect {
     #[serde(default, deserialize_with = "lenient")]
@@ -143,22 +122,19 @@ pub struct Enabled {
 
 #[derive(Deserialize, Default, Debug)]
 pub struct GenAiProvider {
-    /// What the config calls it, where it has several.
     #[serde(skip)]
     pub name: String,
     #[serde(default, deserialize_with = "lenient")]
     pub model: String,
     #[serde(default, deserialize_with = "lenient")]
     pub provider: String,
-    /// None: every role.
     #[serde(default, deserialize_with = "lenient")]
     pub roles: Option<Vec<String>>,
 }
 
 impl Config {
-    /// The generative AI providers, whether the config has one or several.
     pub fn genai_providers(&self) -> Vec<GenAiProvider> {
-        match &self.genai {
+        match &self.genai_one_or_named {
             g if g.get("provider").is_some() => vec![from_value(g)],
             Value::Object(m) => m
                 .iter()
@@ -172,8 +148,6 @@ impl Config {
     }
 }
 
-// ---- Review items -----------------------------------------------------------
-
 #[derive(Deserialize, Default, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Severity {
@@ -184,7 +158,6 @@ pub enum Severity {
     Other,
 }
 
-/// A review item (`/api/review`, and `before`/`after` on the event socket).
 #[derive(Deserialize, Default, Debug, Clone)]
 pub struct Review {
     #[serde(default, deserialize_with = "lenient")]
@@ -193,7 +166,6 @@ pub struct Review {
     pub camera: String,
     #[serde(default, deserialize_with = "lenient")]
     pub start_time: f64,
-    /// None while the item is still going.
     #[serde(default, deserialize_with = "lenient")]
     pub end_time: Option<f64>,
     #[serde(default, deserialize_with = "lenient")]
@@ -212,7 +184,6 @@ pub struct ReviewData {
     pub audio: Vec<String>,
     #[serde(default, deserialize_with = "lenient")]
     pub zones: Vec<String>,
-    /// Frigate's generative AI review summary, once written.
     #[serde(default, deserialize_with = "lenient")]
     pub metadata: Option<ReviewMetadata>,
 }
@@ -239,7 +210,6 @@ pub enum UpdateKind {
     Other,
 }
 
-/// A review item changing, on the event socket's `reviews` topic.
 #[derive(Deserialize, Default, Debug, Clone)]
 pub struct ReviewUpdate {
     #[serde(default, rename = "type", deserialize_with = "lenient")]
@@ -250,12 +220,10 @@ pub struct ReviewUpdate {
     pub after: Review,
 }
 
-/// A list of review items, each lenient.
 pub fn reviews(v: &Value) -> Vec<Review> {
     list(v)
 }
 
-/// `/api/review/summary`: what was seen, and reviewed, in the last day.
 #[derive(Deserialize, Default, Debug)]
 pub struct ReviewSummary {
     #[serde(default, rename = "last24Hours", deserialize_with = "lenient")]
@@ -274,8 +242,6 @@ pub struct DayCounts {
     pub reviewed_detection: i64,
 }
 
-// ---- Ask: Frigate's chat ---------------------------------------------------
-
 #[derive(Deserialize, Default, Debug, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum Role {
@@ -288,12 +254,10 @@ pub enum Role {
     Other,
 }
 
-/// A message in the conversation Frigate returns.
 #[derive(Deserialize, Default, Debug, Clone)]
 pub struct ChatMessage {
     #[serde(default, deserialize_with = "lenient")]
     pub role: Role,
-    /// Text, or for a tool, its answer as text or JSON.
     #[serde(default)]
     pub content: Value,
     #[serde(default, deserialize_with = "lenient_list")]
@@ -314,9 +278,8 @@ pub struct ToolCall {
     pub id: String,
     #[serde(default, deserialize_with = "lenient")]
     pub function: ToolFunction,
-    /// Older answers name the tool here rather than in `function`.
-    #[serde(default, deserialize_with = "lenient")]
-    pub name: String,
+    #[serde(default, rename = "name", deserialize_with = "lenient")]
+    pub name_in_older_answers: String,
 }
 
 #[derive(Deserialize, Default, Debug, Clone)]
@@ -328,28 +291,25 @@ pub struct ToolFunction {
 impl ToolCall {
     pub fn tool(&self) -> &str {
         if self.function.name.is_empty() {
-            &self.name
+            &self.name_in_older_answers
         } else {
             &self.function.name
         }
     }
 }
 
-/// A tracked object a tool found: all Perch needs is its id.
 #[derive(Deserialize, Default, Debug, Clone)]
-pub struct Found {
+pub struct FoundObject {
     #[serde(default, deserialize_with = "lenient")]
     pub id: String,
 }
 
-/// `find_similar_objects` answers with {anchor, results}.
 #[derive(Deserialize, Default, Debug)]
-pub struct Similar {
+pub struct SimilarObjects {
     #[serde(default, deserialize_with = "lenient_list")]
-    pub results: Vec<Found>,
+    pub results: Vec<FoundObject>,
 }
 
-/// A list of anything, each item lenient.
 pub fn list<T: DeserializeOwned + Default>(v: &Value) -> Vec<T> {
     lenient_list(v.clone()).unwrap_or_default()
 }
@@ -379,7 +339,7 @@ mod tests {
     }
 
     #[test]
-    fn stream_order_is_kept() {
+    fn streams_keep_the_configs_order_main_first() {
         let c: Config = from_value(&json!({"cameras": {"a": {"live": {"streams":
             {"Zulu main": "a_main", "Alpha sub": "a_sub"}}}}}));
         let order: Vec<&str> = c.cameras["a"]
@@ -389,6 +349,14 @@ mod tests {
             .map(String::as_str)
             .collect();
         assert_eq!(order, ["Zulu main", "Alpha sub"]);
+    }
+
+    #[test]
+    fn a_review_still_going_has_no_end_time() {
+        let going: Review = from_value(&json!({"id": "a", "end_time": null}));
+        assert_eq!(going.end_time, None);
+        let over: Review = from_value(&json!({"id": "a", "end_time": 12.5}));
+        assert_eq!(over.end_time, Some(12.5));
     }
 
     #[test]
