@@ -141,6 +141,11 @@ pub struct Enabled {
 
 #[derive(Deserialize, Default, Debug)]
 pub struct GenAiProvider {
+    /// What the config calls it, where it has several.
+    #[serde(skip)]
+    pub name: String,
+    #[serde(default, deserialize_with = "lenient")]
+    pub model: String,
     #[serde(default, deserialize_with = "lenient")]
     pub provider: String,
     /// None: every role.
@@ -153,7 +158,13 @@ impl Config {
     pub fn genai_providers(&self) -> Vec<GenAiProvider> {
         match &self.genai {
             g if g.get("provider").is_some() => vec![from_value(g)],
-            Value::Object(m) => m.values().map(from_value).collect(),
+            Value::Object(m) => m
+                .iter()
+                .map(|(name, p)| GenAiProvider {
+                    name: name.clone(),
+                    ..from_value(p)
+                })
+                .collect(),
             _ => Vec::new(),
         }
     }

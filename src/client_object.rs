@@ -59,6 +59,10 @@ pub mod qobject {
         #[qproperty(QStringList, labels)]
         /// Frigate has a GenAI provider for chat (Ask, VLM watches).
         #[qproperty(bool, chat_available, cxx_name = "chatAvailable")]
+        /// The provider and model that answer in Ask, or "".
+        #[qproperty(QString, chat_model, cxx_name = "chatModel")]
+        /// What to ask about first: {label, camera (its shown name)}.
+        #[qproperty(QVariant, chat_questions, cxx_name = "chatQuestions")]
         /// ... for object descriptions and review summaries.
         #[qproperty(bool, descriptions_available, cxx_name = "descriptionsAvailable")]
         #[qproperty(bool, semantic_search, cxx_name = "semanticSearch")]
@@ -636,7 +640,7 @@ use crate::{
 use core::pin::Pin;
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{QColor, QString, QStringList, QUrl, QVariant};
-use serde_json::Value;
+use serde_json::{json, Value};
 use session::Session;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -672,6 +676,8 @@ pub struct FrigateClientRust {
     cameras: QStringList,
     labels: QStringList,
     chat_available: bool,
+    chat_model: QString,
+    chat_questions: QVariant,
     descriptions_available: bool,
     semantic_search: bool,
     face_recognition: bool,
@@ -923,6 +929,7 @@ impl cxx_qt::Initialize for qobject::FrigateClient {
             .set_recent_reviews(to_variant(&serde_json::json!([])));
         self.as_mut()
             .set_tray_recent(to_variant(&serde_json::json!([])));
+        self.as_mut().set_chat_questions(to_variant(&json!([])));
         proxy::start();
         std::thread::spawn(prune_cache);
         let (list, saved) = servers::load();
@@ -1137,6 +1144,7 @@ impl qobject::FrigateClient {
             .set_recent_reviews(to_variant(&serde_json::json!([])));
         self.as_mut()
             .set_tray_recent(to_variant(&serde_json::json!([])));
+        self.as_mut().set_chat_questions(to_variant(&json!([])));
         self.as_mut().rust_mut().config = frigate::Config::default();
         self.as_mut().rust_mut().state = frigate::CameraState::default();
         self.as_mut().rust_mut().recent.clear();
@@ -1592,6 +1600,15 @@ impl qobject::FrigateClient {
         self.as_mut().set_cameras(string_list(config.cameras()));
         self.as_mut().set_labels(string_list(config.labels()));
         self.as_mut().set_chat_available(roles.contains("chat"));
+        self.as_mut()
+            .set_chat_model(QString::from(config.chat_model().as_str()));
+        let questions = config.chat_questions();
+        let questions = questions
+            .iter()
+            .map(|(label, camera)| json!({"label": label, "camera": config.camera_name(camera)}))
+            .collect();
+        self.as_mut()
+            .set_chat_questions(to_variant(&Value::Array(questions)));
         self.as_mut()
             .set_descriptions_available(roles.contains("descriptions"));
         self.as_mut().set_semantic_search(config.semantic_search());
