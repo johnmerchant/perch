@@ -1144,7 +1144,6 @@ impl qobject::FrigateClient {
             .set_recent_reviews(to_variant(&serde_json::json!([])));
         self.as_mut()
             .set_tray_recent(to_variant(&serde_json::json!([])));
-        self.as_mut().set_chat_questions(to_variant(&json!([])));
         self.as_mut().rust_mut().config = frigate::Config::default();
         self.as_mut().rust_mut().state = frigate::CameraState::default();
         self.as_mut().rust_mut().recent.clear();
