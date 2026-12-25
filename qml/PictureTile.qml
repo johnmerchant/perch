@@ -3,7 +3,8 @@ import QtQuick.Controls as Controls
 import org.kde.kirigami as Kirigami
 
 // A picture in a grid, with only its objects' icons and the time on it. What
-// else there is to know shows when it is hovered or focused.
+// else there is to know shows when it is hovered or focused, or, if
+// `captionHeight` leaves room, in two lines under it.
 Controls.ItemDelegate {
     id: tile
     property url picture
@@ -18,6 +19,10 @@ Controls.ItemDelegate {
     property string mark
     property color markColor: "white"
     property bool reviewed: false
+    /// The lines under the picture, and the height they have (0: none).
+    property string caption
+    property string captionDetail
+    property real captionHeight: 0
 
     /// Focused by the keyboard, so its tooltip shows.
     property bool keyed: false
@@ -27,11 +32,34 @@ Controls.ItemDelegate {
     Keys.onEnterPressed: clicked()
 
     padding: Kirigami.Units.smallSpacing
+    bottomPadding: Kirigami.Units.smallSpacing + captionHeight
     hoverEnabled: true
     Accessible.name: about
     Controls.ToolTip.text: about
     Controls.ToolTip.visible: hovered || visualFocus || keyed
     Controls.ToolTip.delay: Kirigami.Units.toolTipDelay
+
+    Column {
+        visible: tile.captionHeight > 0
+        anchors { left: parent.left; right: parent.right; bottom: parent.bottom; margins: Kirigami.Units.smallSpacing * 1.5 }
+        height: tile.captionHeight - Kirigami.Units.smallSpacing
+        opacity: tile.reviewed ? 0.6 : 1
+        Controls.Label {
+            width: parent.width
+            text: tile.caption
+            textFormat: Text.PlainText
+            elide: Text.ElideRight
+            font.bold: true
+        }
+        Controls.Label {
+            width: parent.width
+            text: tile.captionDetail
+            textFormat: Text.PlainText
+            elide: Text.ElideRight
+            font: Kirigami.Theme.smallFont
+            opacity: 0.8
+        }
+    }
 
     background: null
     contentItem: Rectangle {

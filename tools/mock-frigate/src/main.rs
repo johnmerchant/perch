@@ -857,6 +857,13 @@ fn handle(state: &Mutex<State>, method: &str, url: &str, body: &str, range: Opti
             if q.get("has_snapshot").is_some_and(|v| v == "1") {
                 items.retain(|e| e["has_snapshot"] == true);
             }
+            let score = |e: &Value| e["data"]["score"].as_f64().unwrap_or(0.0);
+            match q.get("sort").map(String::as_str) {
+                Some("date_asc") => items.reverse(),
+                Some("score_desc") => items.sort_by(|a, b| score(b).total_cmp(&score(a))),
+                Some("score_asc") => items.sort_by(|a, b| score(a).total_cmp(&score(b))),
+                _ => {}
+            }
             json_reply(&page(items, &q))
         }
         // The latest of each label, the most seen label first.

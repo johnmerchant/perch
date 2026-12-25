@@ -23,7 +23,7 @@ pages=("$@")
     system:storage system:logs ask askabout share summary settings datepicker export notify
     collapsed:live
     servers addserver zoom popout livepopup detection group:outside columns:2 exports:deliveries01 motionsearch:run
-    event:car similar people people:first people:unknown alertrule talk preroll update settings)
+    event:car similar people people:first people:unknown alertrule talk preroll update captions captions:review settings)
 shots=${SHOTS:-target/page-check}
 port=${PORT:-5055}
 delay=${DELAY_MS:-8000}
