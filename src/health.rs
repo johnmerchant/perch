@@ -144,6 +144,144 @@ fn detector_summary(stats: &Value) -> (Option<f64>, Option<f64>) {
     )
 }
 
+/// Frigate's enrichments, in the order shown: their keys in the stats'
+/// `embeddings`, and names.
+const ENRICHMENTS: [(&str, &str); 7] = [
+    ("review_description", "Review summaries"),
+    ("object_description", "Object descriptions"),
+    ("image_embedding", "Semantic search: images"),
+    ("text_embedding", "Semantic search: text"),
+    ("face_recognition", "Face recognition"),
+    ("plate_recognition", "License plates"),
+    ("yolov9_plate_detection", "License plate detection"),
+];
+
+/// How long each enrichment takes (ms), by its key; those that have not
+/// run yet are left out.
+fn enrichment_speeds(stats: &Value) -> impl Iterator<Item = (&str, f64)> {
+    object(&stats["embeddings"])
+        .into_iter()
+        .flatten()
+        .filter_map(|(key, v)| Some((key.strip_suffix("_speed")?, number(v)?)))
+        .filter(|(_, speed)| *speed > 0.0)
+}
+
+/// Milliseconds, or seconds from one up.
+fn took(ms: Option<f64>) -> String {
+    match ms {
+        None => "—".to_owned(),
+        Some(ms) if ms < 999.5 => format!("{ms:.0} ms"),
+        Some(ms) => format!("{:.1} s", ms / 1000.0),
+    }
+}
+
+/// The enrichments that are on: what each takes now, on average and at most
+/// over `history`, and how many it does a second.
+pub fn enrichments(stats: &Value, history: &History) -> Vec<Value> {
+    let Some(all) = object(&stats["embeddings"]) else {
+        return Vec::new();
+    };
+    let place = |key: &str| ENRICHMENTS.iter().position(|(k, _)| *k == key);
+    let mut keys: Vec<&str> = all
+        .keys()
+        .filter_map(|k| k.strip_suffix("_speed"))
+        .collect();
+    keys.sort_by_key(|k| (place(k).unwrap_or(ENRICHMENTS.len()), *k));
+    keys.into_iter()
+        .map(|key| {
+            let name = match (place(key), key.strip_suffix("_classification")) {
+                (Some(i), _) => ENRICHMENTS[i].1.to_owned(),
+                (None, Some(model)) => {
+                    format!("Classification: {}", crate::frigate::title_words(model))
+                }
+                (None, None) => crate::frigate::label_name(key),
+            };
+            let series = format!("enrichment:{key}");
+            let speeds: Vec<f64> = history.known(&series).collect();
+            let rate = all
+                .get(&format!("{key}_events_per_second"))
+                .or_else(|| all.get(key))
+                .and_then(number);
+            json!({
+                "name": name,
+                "series": series,
+                "speed": took(number(&all[&format!("{key}_speed")]).filter(|s| *s > 0.0)),
+                "average": took(mean(speeds.iter().copied())),
+                "peak": took(speeds.iter().copied().reduce(f64::max)),
+                "rate": shown(rate),
+            })
+        })
+        .collect()
+}
+
+/// Frigate's processes, the busiest first: name, kind ("detector",
+/// "camera" or "service"), pid, CPU and memory (percent).
+pub fn processes(stats: &Value, cameras: &Cameras) -> Vec<Value> {
+    let mut found: BTreeMap<String, (String, &str)> = BTreeMap::new();
+    let mut add = |pid: &Value, name: String, kind| {
+        let pid = match pid {
+            Value::Number(n) => n.to_string(),
+            Value::String(s) if !s.is_empty() => s.clone(),
+            _ => return,
+        };
+        found.entry(pid).or_insert((name, kind));
+    };
+    for (name, d) in object(&stats["detectors"]).into_iter().flatten() {
+        add(&d["pid"], format!("Detector · {name}"), "detector");
+    }
+    for (id, c) in object(&stats["cameras"]).into_iter().flatten() {
+        let camera = cameras.name(id);
+        for (key, what) in [
+            ("ffmpeg_pid", "FFmpeg"),
+            ("capture_pid", "Frame capture"),
+            ("pid", "Camera processing"),
+        ] {
+            add(&c[key], format!("{what} · {camera}"), "camera");
+        }
+    }
+    for (name, p) in object(&stats["processes"]).into_iter().flatten() {
+        let name = match name.as_str() {
+            "go2rtc" => name.clone(),
+            "embeddings" => "Enrichments".to_owned(),
+            "output" => "Live output".to_owned(),
+            "recording" => "Recording".to_owned(),
+            _ => crate::frigate::label_name(name),
+        };
+        add(&p["pid"], name, "service");
+    }
+    // Those Frigate measures without saying what they are.
+    for (pid, u) in object(&stats["cpu_usages"]).into_iter().flatten() {
+        if pid.parse::<u32>().is_err() {
+            continue;
+        }
+        let command = u["cmdline"].as_str().unwrap_or("");
+        let program = command
+            .split_whitespace()
+            .next()
+            .and_then(|c| c.rsplit('/').next())
+            .unwrap_or("");
+        let name = if program.is_empty() || command.contains("frigate") {
+            "Frigate"
+        } else if program == "ffmpeg" {
+            "FFmpeg"
+        } else {
+            program
+        };
+        add(&json!(pid), name.to_owned(), "service");
+    }
+    let mut rows: Vec<(f64, Value)> = found
+        .into_iter()
+        .filter_map(|(pid, (name, kind))| {
+            // One that has ended is not measured.
+            let (cpu, mem) = usage_of(stats, &json!(pid));
+            let row = json!({"name": name, "kind": kind, "pid": pid, "cpu": shown(cpu), "mem": shown(mem)});
+            Some((cpu?, row))
+        })
+        .collect();
+    rows.sort_by(|a, b| b.0.total_cmp(&a.0));
+    rows.into_iter().map(|(_, row)| row).collect()
+}
+
 /// The disks Frigate reports (MiB): path, total, used, free. Entries
 /// Frigate could not read (`{}`) are left out.
 pub fn disks(stats: &Value) -> Vec<Value> {
@@ -260,6 +398,17 @@ pub fn connection<'a>(cameras: &Cameras, id: &str, stats: &'a Value) -> &'a str 
     }
 }
 
+/// Frigate's word for a camera's connection, as shown.
+fn quality_name(quality: &str) -> &str {
+    match quality {
+        "excellent" => "Excellent",
+        "fair" => "Fair",
+        "poor" => "Poor",
+        "unusable" => "Unusable",
+        other => other,
+    }
+}
+
 /// Each camera in the stats, in name order: its state, rates, process use
 /// and connection quality, and since when it has been offline.
 pub fn camera_rows(
@@ -282,11 +431,23 @@ pub fn camera_rows(
             let (ffmpeg_cpu, ffmpeg_mem) = cpu("ffmpeg_pid", "ffmpeg_cpu");
             let (detection_cpu, detection_mem) = cpu("pid", "detect_cpu");
             let condition = camera_state(cameras, id, c);
+            let quality = c["connection_quality"].as_str().unwrap_or("");
+            let all_cpu: Vec<f64> = [&capture_cpu, &ffmpeg_cpu, &detection_cpu]
+                .into_iter()
+                .filter_map(Value::as_f64)
+                .filter(|v| *v >= 0.0)
+                .collect();
             let audio = number(&c["audio_dBFS"]).filter(|d| *d != 0.0);
             json!({
                 "camera": id,
                 "name": cameras.name(id),
                 "state": condition,
+                // The same, but "unstable" where frames come and go.
+                "condition": if condition == "online" && !matches!(quality, "" | "excellent") {
+                    "unstable"
+                } else {
+                    condition
+                },
                 "offlineFor": offline_since.get(id).map_or(0.0, |t| (now - t).max(0.0).round()),
                 "cameraFps": shown(number(&c["camera_fps"])),
                 "processFps": shown(number(&c["process_fps"])),
@@ -294,8 +455,11 @@ pub fn camera_rows(
                 "skippedFps": shown(number(&c["skipped_fps"])),
                 "expectedFps": shown(number(&c["expected_fps"])),
                 "detectionEnabled": c["detection_enabled"].as_bool().unwrap_or(true),
-                "quality": c["connection_quality"].as_str().unwrap_or(""),
+                "quality": quality,
+                "qualityName": quality_name(quality),
                 "reconnects": shown(number(&c["reconnects_last_hour"])),
+                "stalls": shown(number(&c["stalls_last_hour"])),
+                "cpu": shown((!all_cpu.is_empty()).then(|| all_cpu.iter().sum())),
                 "captureCpu": capture_cpu, "captureMem": capture_mem,
                 "ffmpegCpu": ffmpeg_cpu, "ffmpegMem": ffmpeg_mem,
                 "detectCpu": detection_cpu, "detectMem": detection_mem,
@@ -353,6 +517,7 @@ pub fn overview(stats: &Value, rows: &[Value]) -> Value {
         }),
         "camerasOnline": online,
         "camerasOffline": offline,
+        "camerasUnstable": rows.iter().filter(|r| r["condition"] == "unstable").count(),
         "camerasOff": off,
         "camerasTotal": rows.len(),
         "offlineNames": offline_names.join(", "),
@@ -361,6 +526,8 @@ pub fn overview(stats: &Value, rows: &[Value]) -> Value {
         "updateAvailable": !latest.is_empty() && latest != "disabled" && latest != "unknown"
             && !version.is_empty() && !version.starts_with(latest),
         "uptime": shown(number(&service["uptime"])),
+        "cameraFps": shown(number(&stats["camera_fps"])),
+        "detectionFps": shown(number(&stats["detection_fps"])),
         "detectors": detectors(stats),
         "processors": processors,
         "disks": disks(stats),
@@ -421,21 +588,43 @@ pub fn storage(answer: &Value, stats: &Value, cameras: &Cameras) -> Value {
 // ---- History ----------------------------------------------------------------
 
 /// One point of history: Frigate's time for it, and the charted figures.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Sample {
     pub time: f64,
     pub cpu: Option<f64>,
+    pub mem: Option<f64>,
     pub detector: Option<f64>,
     pub gpu: Option<f64>,
+    /// Each one's own: "detector:coral", "gpu:intel-vaapi" and
+    /// `"enrichment:face_recognition"`; and "frames", all cameras' a second.
+    pub each: BTreeMap<String, f64>,
 }
 
 /// A sample from a stats snapshot (from `/api/stats` or one entry of
 /// `/api/stats/history`); None without `service.last_updated`.
 pub fn sample(stats: &Value) -> Option<Sample> {
     let time = taken(stats)?;
+    let (cpu, mem) = system_usage(stats);
+    let rows = [
+        ("detector", "speed", detectors(stats)),
+        ("gpu", "usage", processors(stats)),
+    ];
+    let each = rows
+        .iter()
+        .flat_map(|(kind, key, rows)| {
+            rows.iter().filter_map(move |r| {
+                let value = r[key].as_f64().filter(|v| *v >= 0.0)?;
+                Some((format!("{kind}:{}", r["name"].as_str()?), value))
+            })
+        })
+        .chain(number(&stats["camera_fps"]).map(|fps| ("frames".to_owned(), fps)))
+        .chain(enrichment_speeds(stats).map(|(key, ms)| (format!("enrichment:{key}"), ms)))
+        .collect();
     Some(Sample {
         time,
-        cpu: system_usage(stats).0,
+        cpu,
+        mem,
+        each,
         detector: detector_summary(stats).0,
         gpu: processor_summary(stats).0,
     })
@@ -490,8 +679,9 @@ impl History {
             return false;
         }
         let at = self.samples.partition_point(|o| o.time < s.time);
+        let time = s.time;
         self.samples.insert(at, s);
-        let newest = self.samples.back().map_or(s.time, |n| n.time);
+        let newest = self.samples.back().map_or(time, |n| n.time);
         while self
             .samples
             .front()
@@ -511,8 +701,78 @@ impl History {
         self.samples.len()
     }
 
-    /// For QML: each series as a list (null where a sample had none), and
-    /// the minutes covered.
+    /// The values there are in one of `Sample::each`.
+    fn known<'a>(&'a self, series: &'a str) -> impl Iterator<Item = f64> + 'a {
+        self.samples
+            .iter()
+            .filter_map(move |s| s.each.get(series).copied())
+    }
+
+    /// Round times to mark under a chart, and where from 0 to 1.
+    fn ticks(&self) -> Vec<Value> {
+        let (Some(first), Some(last)) = (self.samples.front(), self.samples.back()) else {
+            return Vec::new();
+        };
+        let span = last.time - first.time;
+        if !(60.0..=HISTORY_SPAN).contains(&span) {
+            return Vec::new();
+        }
+        let step = [60.0, 300.0, 600.0, 900.0, 1800.0]
+            .into_iter()
+            .find(|s| span / s <= 4.0)
+            .unwrap_or(3600.0);
+        let mut ticks = Vec::new();
+        let mut time = (first.time / step).ceil() * step;
+        while time <= last.time {
+            ticks.push(json!({"time": time, "at": (time - first.time) / span}));
+            time += step;
+        }
+        ticks
+    }
+
+    /// CPU (a line) and memory (dashed) in percent, over lines at 0, 50 and
+    /// 100, as a `data:` URL; "" with too little to draw.
+    pub fn load_chart(&self, width: f64, height: f64, colors: [&str; 3]) -> String {
+        let (Some(first), Some(last)) = (self.samples.front(), self.samples.back()) else {
+            return String::new();
+        };
+        let span = last.time - first.time;
+        if span <= 0.0 || !span.is_finite() || width < 2.0 || height < 2.0 {
+            return String::new();
+        }
+        let y = |v: f64| 1.0 + (1.0 - (v / 100.0).clamp(0.0, 1.0)) * (height - 2.0);
+        let x = |i: usize| {
+            self.samples
+                .get(i)
+                .map_or(0.0, |s| (s.time - first.time) / span * width)
+        };
+        let [cpu, mem, grid] = colors;
+        let mut body = String::new();
+        for level in [0.0, 50.0, 100.0] {
+            let _ = write!(
+                body,
+                "<path d=\"M0 {0:.1}H{width:.1}\" stroke=\"{grid}\" stroke-opacity=\"0.25\"/>",
+                y(level)
+            );
+        }
+        let series: [(Vec<Option<f64>>, &str, &str); 2] = [
+            (
+                self.samples.iter().map(|s| s.mem).collect(),
+                mem,
+                " stroke-dasharray=\"5 3\"",
+            ),
+            (self.samples.iter().map(|s| s.cpu).collect(), cpu, ""),
+        ];
+        for (values, color, dashes) in &series {
+            for run in runs(values, x, y) {
+                body += &line(&outline(&run), color, dashes);
+            }
+        }
+        svg_url(&svg(&body, width, height))
+    }
+
+    /// For QML: each series as a list (null where a sample had none), the
+    /// minutes covered and the times to mark.
     pub fn to_value(&self) -> Value {
         let series =
             |f: fn(&Sample) -> Option<f64>| -> Value { self.samples.iter().map(f).collect() };
@@ -520,17 +780,69 @@ impl History {
             (Some(a), Some(b)) => ((b.time - a.time) / 60.0).round(),
             _ => 0.0,
         };
-        json!({
+        let mut all = json!({
             "cpu": series(|s| s.cpu),
+            "mem": series(|s| s.mem),
             "detector": series(|s| s.detector),
             "gpu": series(|s| s.gpu),
             "minutes": minutes,
             "count": self.samples.len(),
-        })
+            "ticks": self.ticks(),
+        });
+        let names: BTreeSet<&String> = self.samples.iter().flat_map(|s| s.each.keys()).collect();
+        for name in names {
+            all[name] = self
+                .samples
+                .iter()
+                .map(|s| s.each.get(name).copied())
+                .collect();
+        }
+        all
     }
 }
 
 // ---- Charts ---------------------------------------------------------------
+
+/// Runs of two or more values in a row, placed: a gap breaks the line.
+fn runs(
+    values: &[Option<f64>],
+    x: impl Fn(usize) -> f64,
+    y: impl Fn(f64) -> f64,
+) -> Vec<Vec<(f64, f64)>> {
+    let placed: Vec<Option<(f64, f64)>> = values
+        .iter()
+        .enumerate()
+        .map(|(i, v)| v.map(|v| (x(i), y(v))))
+        .collect();
+    placed
+        .split(Option::is_none)
+        .filter(|run| run.len() > 1)
+        .map(|run| run.iter().copied().flatten().collect())
+        .collect()
+}
+
+fn outline(run: &[(f64, f64)]) -> String {
+    let all: Vec<String> = run.iter().map(|(x, y)| format!("{x:.1},{y:.1}")).collect();
+    all.join(" ")
+}
+
+const STROKE: f64 = 1.5;
+
+fn line(points: &str, color: &str, more: &str) -> String {
+    format!(
+        "<polyline points=\"{points}\" fill=\"none\" stroke=\"{color}\" stroke-width=\"{STROKE}\" stroke-linejoin=\"round\" stroke-linecap=\"round\"{more}/>"
+    )
+}
+
+fn svg(body: &str, width: f64, height: f64) -> String {
+    format!(
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{width:.0}\" height=\"{height:.0}\" viewBox=\"0 0 {width:.1} {height:.1}\">{body}</svg>"
+    )
+}
+
+fn svg_url(svg: &str) -> String {
+    format!("data:image/svg+xml,{}", crate::proxy::percent_encode(svg))
+}
 
 /// A small line chart of `values` (None for gaps) as SVG, `width` by
 /// `height`: a line in `color` (`#rrggbb`) over a faint fill. The y axis
@@ -551,45 +863,28 @@ pub fn chart_svg(values: &[Option<f64>], max: f64, width: f64, height: f64, colo
             .max(1.0)
             * 1.25
     };
-    let stroke = 1.5;
     // Charts hold hours of samples, never anywhere near u32::MAX.
     let index = |i: usize| f64::from(u32::try_from(i).unwrap_or(u32::MAX));
     let span = index(values.len() - 1);
     let x = |i: usize| (index(i) / span) * width;
     let y = |v: f64| {
         let f = (v / top).clamp(0.0, 1.0);
-        stroke / 2.0 + (1.0 - f) * (height - stroke)
+        STROKE / 2.0 + (1.0 - f) * (height - STROKE)
     };
-    // Runs of consecutive values: a gap breaks the line.
-    let mut runs: Vec<Vec<(f64, f64)>> = Vec::new();
-    let mut current = Vec::new();
-    for (i, v) in values.iter().enumerate() {
-        match v {
-            Some(v) => current.push((x(i), y(*v))),
-            None if !current.is_empty() => runs.push(std::mem::take(&mut current)),
-            None => {}
-        }
-    }
-    if !current.is_empty() {
-        runs.push(current);
-    }
     let mut body = String::new();
-    for run in runs.iter().filter(|r| r.len() > 1) {
-        let line: Vec<String> = run.iter().map(|(x, y)| format!("{x:.1},{y:.1}")).collect();
-        let line = line.join(" ");
+    for run in runs(values, x, y) {
+        let edge = outline(&run);
         let (first, last) = (run[0].0, run[run.len() - 1].0);
         let _ = write!(
             body,
-            "<polygon points=\"{first:.1},{height:.1} {line} {last:.1},{height:.1}\" fill=\"{color}\" fill-opacity=\"0.18\" stroke=\"none\"/>\
-             <polyline points=\"{line}\" fill=\"none\" stroke=\"{color}\" stroke-width=\"{stroke}\" stroke-linejoin=\"round\" stroke-linecap=\"round\"/>"
+            "<polygon points=\"{first:.1},{height:.1} {edge} {last:.1},{height:.1}\" fill=\"{color}\" fill-opacity=\"0.18\" stroke=\"none\"/>"
         );
+        body += &line(&edge, color, "");
     }
     if body.is_empty() {
         return String::new();
     }
-    format!(
-        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{width:.0}\" height=\"{height:.0}\" viewBox=\"0 0 {width:.1} {height:.1}\">{body}</svg>"
-    )
+    svg(&body, width, height)
 }
 
 /// The chart as a `data:` URL for an `Image`.
@@ -598,7 +893,7 @@ pub fn chart_url(values: &[Option<f64>], max: f64, width: f64, height: f64, colo
     if svg.is_empty() {
         return String::new();
     }
-    format!("data:image/svg+xml,{}", crate::proxy::percent_encode(&svg))
+    svg_url(&svg)
 }
 
 /// A series from QML's list (numbers, or null for a gap).
@@ -791,6 +1086,9 @@ mod tests {
         assert_eq!(by("front")["captureCpu"], 1.5);
         assert_eq!(by("front")["hasAudio"], false);
         assert_eq!(by("front")["quality"], "excellent");
+        assert_eq!(by("front")["condition"], "online");
+        assert_eq!(by("front")["cpu"], 1.5);
+        assert_eq!(by("front")["stalls"], -1.0);
         assert_eq!(by("back")["state"], "offline");
         assert_eq!(by("back")["offlineFor"], 90.0);
         assert_eq!(by("back")["captureCpu"], -1.0);
@@ -815,6 +1113,27 @@ mod tests {
         let off = json!({"front": {"config": {"enabled": false}}});
         let off = Cameras::new(&Value::Null, &off);
         assert_eq!(connection(&off, "front", &s), "", "off");
+    }
+
+    #[test]
+    fn a_camera_whose_frames_come_and_go_is_unstable() {
+        let mut s = stats();
+        s["cameras"]["front"]["connection_quality"] = json!("fair");
+        s["cameras"]["front"]["stalls_last_hour"] = json!(5);
+        let rows = camera_rows(
+            &s,
+            &Cameras::new(&config(), &json!({})),
+            &BTreeMap::new(),
+            0.0,
+        );
+        let front = rows.iter().find(|r| r["camera"] == "front").unwrap();
+        assert_eq!(front["state"], "online");
+        assert_eq!(front["condition"], "unstable");
+        assert_eq!(front["qualityName"], "Fair");
+        assert_eq!(front["stalls"], 5.0);
+        // Offline is worse, and stays that.
+        assert_eq!(rows[0]["condition"], "offline");
+        assert_eq!(overview(&s, &rows)["camerasUnstable"], 1);
     }
 
     #[test]
@@ -875,6 +1194,95 @@ mod tests {
         assert_eq!(s.time, 1000.0);
         assert_eq!(s.cpu, Some(23.4));
         assert_eq!(s.detector, Some(10.0));
+    }
+
+    #[test]
+    fn enrichments_that_are_on() {
+        let at = |t: f64, faces: f64, summary: f64| {
+            json!({"service": {"last_updated": t}, "embeddings": {
+                "face_recognition_speed": faces, "face_recognition": 0.5,
+                "review_description_speed": summary, "review_description_events_per_second": 0.0,
+                "text_embedding_speed": 0.0, "text_embedding": 0.0,
+                "bird_feeder_classification_speed": 12.0,
+                "devices": {"face": "GPU"},
+            }})
+        };
+        let mut h = History::default();
+        for s in [
+            at(0.0, 0.0, 4000.0),
+            at(15.0, 10.0, 5000.0),
+            at(30.0, 20.0, 4900.0),
+        ] {
+            h.push(sample(&s).unwrap());
+        }
+        let rows = enrichments(&at(30.0, 20.0, 4900.0), &h);
+        let names: Vec<_> = rows.iter().filter_map(|r| r["name"].as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "Review summaries",
+                "Semantic search: text",
+                "Face recognition",
+                "Classification: Bird Feeder"
+            ]
+        );
+        assert_eq!(rows[0]["speed"], "4.9 s");
+        assert_eq!(rows[0]["peak"], "5.0 s");
+        assert_eq!(rows[0]["rate"], 0.0);
+        assert_eq!(rows[1]["speed"], "—", "not run yet");
+        assert_eq!(rows[2]["average"], "15 ms");
+        assert_eq!(rows[2]["rate"], 0.5);
+        assert_eq!(rows[3]["rate"], -1.0);
+        assert_eq!(
+            h.to_value()["enrichment:face_recognition"],
+            json!([null, 10.0, 20.0])
+        );
+        assert_eq!(enrichments(&json!({}), &h), Vec::<Value>::new());
+    }
+
+    #[test]
+    fn processes_by_what_they_do() {
+        let mut s = stats();
+        s["processes"] = json!({"embeddings": {"pid": 40}, "go2rtc": {"pid": 41}});
+        s["cpu_usages"]["40"] = json!({"cpu": "9.5", "mem": "1.0"});
+        s["cpu_usages"]["50"] = json!({"cpu": "0.1", "cmdline": "python3 -u -m frigate"});
+        let rows = processes(&s, &Cameras::new(&config(), &json!({})));
+        let got: Vec<_> = rows
+            .iter()
+            .map(|r| (r["name"].as_str().unwrap(), r["kind"].as_str().unwrap()))
+            .collect();
+        // go2rtc and others with no figures are left out.
+        assert_eq!(
+            got,
+            [
+                ("Enrichments", "service"),
+                ("Detector · coral", "detector"),
+                ("Frame capture · Front Door", "camera"),
+                ("Frigate", "service"),
+            ]
+        );
+        assert_eq!(rows[1]["pid"], "30");
+    }
+
+    #[test]
+    fn the_load_chart_marks_round_times() {
+        let mut h = History::default();
+        assert_eq!(h.load_chart(100.0, 50.0, ["#1", "#2", "#3"]), "");
+        for i in 0..=80_u32 {
+            h.push(Sample {
+                time: 1000.0 + f64::from(i) * 15.0,
+                cpu: Some(20.0),
+                mem: Some(50.0),
+                ..Sample::default()
+            });
+        }
+        let ticks = h.ticks();
+        assert_eq!(ticks.len(), 4);
+        assert_eq!(ticks[0], json!({"time": 1200.0, "at": 200.0 / 1200.0}));
+        let chart = crate::proxy::percent_decode(&h.load_chart(100.0, 52.0, ["#1", "#2", "#3"]));
+        assert_eq!(chart.matches("<polyline").count(), 2);
+        assert!(chart.contains("0.0,26.0"), "{chart}");
+        assert!(!chart.contains("NaN"));
     }
 
     #[test]

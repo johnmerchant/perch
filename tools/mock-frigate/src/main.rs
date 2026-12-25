@@ -130,6 +130,8 @@ struct State {
     /// When Frigate started, and when its stats got stuck.
     up_since: f64,
     stuck_at: f64,
+    /// The profile in use, or "".
+    profile: String,
     /// Pictures served: each is another frame.
     frames: usize,
 }
@@ -327,6 +329,7 @@ fn build(started: f64, media: PathBuf, viewer: bool) -> State {
         media,
         faults: BTreeMap::new(),
         up_since: started - 3.0 * 86_400.0,
+        profile: String::new(),
         stuck_at: 0.0,
         frames: 0,
     }
@@ -511,6 +514,18 @@ fn stats_at(state: &State, t: f64) -> Value {
         cpu.insert((pid + 2).to_string(), json!({"cpu": "4.8", "mem": "0.9"}));
     }
     cpu.insert("200".into(), json!({"cpu": "6.1", "mem": "1.7"}));
+    for (pid, use_of_cpu) in [
+        ("300", "2.0"),
+        ("301", "0.9"),
+        ("302", "1.1"),
+        ("303", "0.3"),
+    ] {
+        cpu.insert(pid.into(), json!({"cpu": use_of_cpu, "mem": "0.5"}));
+    }
+    cpu.insert(
+        "100".into(),
+        json!({"cpu": "2.7", "mem": "2.1", "cmdline": "python3 -u -m frigate"}),
+    );
     let gpu = 22.0 + 10.0 * wave(240.0, 2.0);
     let recordings_used = 1_812_345.0 + (t - state.started) / 60.0;
     let total = 1_907_729.0;
@@ -524,7 +539,13 @@ fn stats_at(state: &State, t: f64) -> Value {
             "dec": format!("{:.2}%", gpu * 0.8), "temp": format!("{:.1}", 54.0 + 4.0 * wave(240.0, 2.4)),
         }},
         "cpu_usages": cpu,
-        "processes": {"go2rtc": {"pid": 300, "cpu": "2.0", "mem": "0.5"}},
+        "processes": {"go2rtc": {"pid": 300}, "recording": {"pid": 301}, "output": {"pid": 302}, "embeddings": {"pid": 303}},
+        "embeddings": {
+            "image_embedding_speed": 31.0 + 6.0 * wave(120.0, 1.0), "image_embedding": 0.2,
+            "text_embedding_speed": 0.0, "text_embedding": 0.0,
+            "face_recognition_speed": 18.0 + 3.0 * wave(150.0, 0.5), "face_recognition": 0.0,
+            "review_description_speed": 4900.0 + 800.0 * wave(400.0, 0.0), "review_description_events_per_second": 0.01,
+        },
         "camera_fps": 15.0, "process_fps": 15.0, "skipped_fps": 0.0, "detection_fps": 0.7,
         "service": {
             "uptime": (t - state.up_since).max(0.0) as i64,
@@ -558,6 +579,19 @@ fn stats_history(state: &State) -> Value {
         t += 15.0;
     }
     Value::Array(out)
+}
+
+/// A day since 1970 as "2026-12-25".
+fn date_of(day: i64) -> String {
+    let z = day + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{:02}", doy - (153 * mp + 2) / 5 + 1)
 }
 
 // ---- Requests ---------------------------------------------------------------
@@ -759,8 +793,49 @@ fn handle(state: &Mutex<State>, method: &str, url: &str, body: &str, range: Opti
             r
         }
         ("GET" | "POST", ["api", "logout" | "restart"]) => ok(),
+        ("GET", ["api", "profiles"]) => json_reply(&json!({
+            "profiles": [{"name": "away", "friendly_name": "Away"}, {"name": "night", "friendly_name": "Night"}],
+            "active_profile": if s.profile.is_empty() { Value::Null } else { json!(s.profile) },
+            "last_activated": {},
+        })),
+        ("PUT", ["api", "camera", "*", "set", "profile"]) => {
+            let body: Value = serde_json::from_str(body).unwrap_or_default();
+            let to = body["value"].as_str().unwrap_or("none");
+            // As Frigate does: yes, whether there is one or not.
+            if matches!(to, "none" | "away" | "night") {
+                s.profile = to.replace("none", "");
+            }
+            ok()
+        }
         ("GET", ["api", "stats"]) => json_reply(&stats(&s)),
         ("GET", ["api", "stats", "history"]) => json_reply(&stats_history(&s)),
+        // The last two weeks but a day, whatever zone is asked for.
+        ("GET", ["api", "recordings", "summary"]) => {
+            let today = (now() / 86_400.0) as i64;
+            json_reply(&Value::Object(
+                (0..14).filter(|d| *d != 5).map(|d| (date_of(today - d), json!(true))).collect(),
+            ))
+        }
+        ("GET", ["api", _, "recordings", "summary"]) => {
+            let today = (now() / 86_400.0) as i64;
+            let hour_now = (now() / 3600.0) as i64 % 24;
+            let days: Vec<Value> = (0..14)
+                .filter(|d| *d != 5)
+                .map(|d| {
+                    let last = if d == 0 { hour_now } else { 23 };
+                    let hours: Vec<Value> = (0..=last)
+                        .rev()
+                        .map(|h| {
+                            let seen = if (7..21).contains(&h) { (h * 7 + d) % 5 } else { 0 };
+                            json!({"hour": format!("{h:02}"), "events": seen, "objects": seen * 14,
+                                   "motion": 900 + seen * 4000, "duration": if d == 0 && h == last { 1300 } else { 3600 }})
+                        })
+                        .collect();
+                    json!({"day": date_of(today - d), "events": 20, "hours": hours})
+                })
+                .collect();
+            json_reply(&json!(days))
+        }
         // Keyed by friendly name, as Frigate does; the share is of the
         // recordings disk's total, and absent where there are none.
         ("GET", ["api", "recordings", "storage"]) => json_reply(&Value::Object(

@@ -68,7 +68,9 @@ pub mod qobject {
         /// The latest `/api/stats`, as Frigate sent it.
         #[qproperty(QVariant, stats)]
         /// The overview: system load, detectors, GPUs, disks, cameras
-        /// online (see `health::overview`); -1 for figures Frigate lacks.
+        /// online (see `health::overview`), who is signed in, when Frigate
+        /// last answered, enrichments and processes; -1 for figures Frigate
+        /// lacks.
         #[qproperty(QVariant, overview)]
         /// Each camera's health (see `health::camera_rows`).
         #[qproperty(QVariant, cameras)]
@@ -76,7 +78,8 @@ pub mod qobject {
         #[qproperty(QVariant, storage)]
         /// `/api/recordings/storage` answered (it is for admins only).
         #[qproperty(bool, storage_known, cxx_name = "storageKnown")]
-        /// The charts' series: {cpu, detector, gpu: [...], minutes}.
+        /// The charts' series: {cpu, mem, detector, gpu: [...], minutes,
+        /// ticks}, and `health::Sample::each`'s by name.
         #[qproperty(QVariant, history)]
         /// What is wrong now: a list of {camera, title, text, icon, since,
         /// moved}, the server first.
@@ -124,6 +127,21 @@ pub mod qobject {
             width: f64,
             height: f64,
             color: &QColor,
+        ) -> QUrl;
+
+        /// The server's CPU and memory over `history`, for an `Image`: `cpu`,
+        /// `mem` and `grid` are their colours. Empty until there are two
+        /// points.
+        #[qinvokable]
+        #[cxx_name = "loadChart"]
+        fn load_chart(
+            &self,
+            history: &QVariant,
+            width: f64,
+            height: f64,
+            cpu: &QColor,
+            mem: &QColor,
+            grid: &QColor,
         ) -> QUrl;
 
         /// Something to tell the user: see `noticeKind`.
@@ -188,6 +206,10 @@ pub struct FrigateHealthRust {
     notice_moved: QString,
     notice_free: f64,
     latest: Value,
+    /// When it came (Unix seconds).
+    latest_at: f64,
+    /// Who is signed in, `/api/profile`: {username, role}.
+    profile: Value,
     storage_answer: Value,
     known: Cameras,
     config: Value,
@@ -248,6 +270,7 @@ enum Reading {
     Disconnected,
     /// What the cameras' pictures show.
     Pictures(Vec<(String, Seen)>),
+    Profile(Value),
     History(Value),
     Stats(Value),
     Storage(Option<Value>),
@@ -285,9 +308,13 @@ impl cxx_qt::Initialize for qobject::FrigateHealth {
                             // What Frigate kept (its last 20 minutes), for
                             // the charts. Admins only; fine without.
                             let keys = "service.last_updated,cpu_usages.cpu,cpu_usages.mem,\
-                                        detectors.inference_speed,gpu_usages.gpu,npu_usages.npu";
+                                        detectors.inference_speed,gpu_usages.gpu,npu_usages.npu,\
+                                        embeddings,camera_fps";
                             if let Some(h) = fetch(&format!("/api/stats/history?keys={keys}")) {
                                 readings.push(Reading::History(h));
+                            }
+                            if let Some(p) = fetch("/api/profile") {
+                                readings.push(Reading::Profile(p));
                             }
                         }
                         let (answer, stats) = ask("/api/stats");
@@ -340,6 +367,15 @@ impl cxx_qt::Initialize for qobject::FrigateHealth {
             log::error!("no server health: could not start its thread: {e}");
         }
     }
+}
+
+fn hex(color: &QColor) -> String {
+    format!(
+        "#{:02x}{:02x}{:02x}",
+        color.red().clamp(0, 255),
+        color.green().clamp(0, 255),
+        color.blue().clamp(0, 255)
+    )
 }
 
 /// The server a session is with, whichever of its addresses is in use.
@@ -436,15 +472,26 @@ impl qobject::FrigateHealth {
         height: f64,
         color: &QColor,
     ) -> QUrl {
-        let color = format!(
-            "#{:02x}{:02x}{:02x}",
-            color.red().clamp(0, 255),
-            color.green().clamp(0, 255),
-            color.blue().clamp(0, 255)
-        );
+        let color = hex(color);
         let series = health::series(&from_variant(values));
         QUrl::from(&QString::from(
             health::chart_url(&series, max, width, height, &color).as_str(),
+        ))
+    }
+
+    pub fn load_chart(
+        &self,
+        _history: &QVariant,
+        width: f64,
+        height: f64,
+        cpu: &QColor,
+        mem: &QColor,
+        grid: &QColor,
+    ) -> QUrl {
+        let colors = [hex(cpu), hex(mem), hex(grid)];
+        let colors = [colors[0].as_str(), &colors[1], &colors[2]];
+        QUrl::from(&QString::from(
+            &self.rust().series.load_chart(width, height, colors),
         ))
     }
 
@@ -461,8 +508,10 @@ impl qobject::FrigateHealth {
                 r.monitor.reset();
                 r.watch.reset();
                 r.latest = Value::Null;
+                r.profile = Value::Null;
                 r.storage_answer = Value::Null;
             }
+            Reading::Profile(profile) => self.as_mut().rust_mut().profile = profile,
             Reading::History(list) => {
                 for s in list.as_array().into_iter().flatten() {
                     if let Some(s) = health::sample(s) {
@@ -479,6 +528,7 @@ impl qobject::FrigateHealth {
                     self.as_mut().rust_mut().series.push(s);
                 }
                 self.as_mut().rust_mut().latest = stats;
+                self.as_mut().rust_mut().latest_at = now();
                 self.as_mut().check();
             }
             Reading::Answer(status, taken) => {
@@ -674,7 +724,12 @@ impl qobject::FrigateHealth {
     fn publish(mut self: Pin<&mut Self>) {
         let r = self.rust();
         let rows = health::camera_rows(&r.latest, &r.known, &r.monitor.offline_since, now());
-        let overview = health::overview(&r.latest, &rows);
+        let mut overview = health::overview(&r.latest, &rows);
+        overview["updated"] = r.latest_at.into();
+        overview["user"] = r.profile["username"].as_str().unwrap_or("").into();
+        overview["role"] = r.profile["role"].as_str().unwrap_or("").into();
+        overview["enrichments"] = health::enrichments(&r.latest, &r.series).into();
+        overview["processes"] = health::processes(&r.latest, &r.known).into();
         let storage = health::storage(&r.storage_answer, &r.latest, &r.known);
         let history = r.series.to_value();
         let stats = if r.latest.is_null() {

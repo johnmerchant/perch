@@ -116,6 +116,8 @@ functions (33 untyped), 32 arrow functions, 52 `property var`s, 5 loops and
   one is in use. Its commands do not pass through QML.
 - `StreamInfo`: what the live video at a player's `source` is, and its frame
   and bit rate, each time it is asked to `refresh`.
+- `RecordedTime`: which days Frigate has recordings of, and a `camera`'s
+  `day` by the hour.
 - `CameraTalk`: speaks through a camera while `held`, and says whether it
   can (`available`), is `onAir`, or what went wrong.
 - `GridPlayback`: History's grid of cameras; each tile reports to it, and

@@ -75,6 +75,7 @@ fn main() {
             "src/preroll_object.rs",
             "src/update_object.rs",
             "src/stream_info_object.rs",
+            "src/recorded_object.rs",
             "src/native.rs",
         ])
         .qt_module("Widgets")

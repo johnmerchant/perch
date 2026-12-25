@@ -44,7 +44,7 @@ fn days_in(year: i32, month: u32) -> u32 {
     }
 }
 
-fn next_day((y, m, d): (i32, u32, u32)) -> (i32, u32, u32) {
+pub fn next_day((y, m, d): (i32, u32, u32)) -> (i32, u32, u32) {
     if d < days_in(y, m) {
         (y, m, d + 1)
     } else if m < 12 {

@@ -111,11 +111,17 @@
   start pulling: keep the button down until it is in, or let go and pull it
   again. Its name says the camera, object and time. Copies are cleared out
   after a day.
-- **System**: an overview of the server at a glance (CPU and memory,
-  detector inference speed, GPU use and temperature, free space, how many
+- **System**: an overview of the server at a glance (CPU and memory
+  together, each detector's inference speed, GPU use and temperature, free space, how many
   cameras are online) with charts of the last hours, which Perch records
-  while it runs; each camera's health (online or offline, camera,
-  detection and skipped frame rates, process CPU); recordings by camera;
+  while it runs; how long each enrichment takes (descriptions, semantic
+  search, faces, license plates, classification), now, on average and at
+  most; Frigate's processes, the busiest first; who is signed in; each camera's health (online or offline, camera,
+  detection and skipped frame rates, process CPU, and its connection, with
+  reconnects and stalls); Frigate's profile, which an admin can change here
+  (Frigate 0.18 or later); recordings by camera,
+  which days have any, and a camera's day by the hour (how much is recorded,
+  tracked objects, motion);
   disks; version and updates, service logs, and restarting Frigate.
   Every figure follows Frigate's stats as it takes them (every 15 s),
   updated in place.

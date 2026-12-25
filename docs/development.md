@@ -76,6 +76,8 @@ isn't first on `PATH`.
 - `src/health.rs`, `src/health_object.rs`: the server's health (load,
   cameras online, storage), its history for the System page's charts, and
   the thread that reads it.
+- `src/recorded.rs`, `src/recorded_object.rs`: which days Frigate has
+  recordings of, and a camera's day by the hour, for the System page.
 - `src/watch.rs`: the health watch's rules: what is a fault, and when to
   tell of it. `src/view.rs` says what a camera's picture shows (frozen,
   black, covered, moved), with the thresholds and why; `cargo test scores --

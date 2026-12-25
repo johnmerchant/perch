@@ -799,7 +799,9 @@ fn server_stats_never_panic() {
         "detectors": {"coral": {"inference_speed": 8.0, "pid": 30, "temperature": 50}},
         "gpu_usages": {"gpu": {"gpu": "40%", "mem": "-%", "temp": "None"}},
         "npu_usages": {"npu": {"npu": 3.0, "mem": "-%"}},
-        "cpu_usages": {"frigate.full_system": {"cpu": "20", "mem": "40"}, "11": {"cpu": "1"}},
+        "cpu_usages": {"frigate.full_system": {"cpu": "20", "mem": "40"}, "11": {"cpu": "1", "cmdline": "/usr/bin/x y"}},
+        "embeddings": {"face_recognition_speed": 9.5, "face_recognition": 1, "x_classification_speed": 3},
+        "processes": {"output": {"pid": 11}, "go2rtc": {"pid": "12"}},
         "service": {"uptime": 5, "version": "0.18.4", "latest_version": "0.18.4", "last_updated": 100,
                     "storage": {health::RECORD_DIR: {"total": 100.0, "used": 50.0, "free": 50.0}}},
     });
@@ -826,6 +828,11 @@ fn server_stats_never_panic() {
         let since = std::collections::BTreeMap::new();
         let rows = health::camera_rows(&stats, &cameras, &since, 0.0);
         let _ = health::overview(&stats, &rows);
+        let _ = health::enrichments(&stats, &history);
+        let _ = health::processes(&stats, &cameras);
+        let summary = r.mutate(json!([{"day": "2026-12-25", "events": 1, "hours": [{"hour": "03", "duration": 9, "motion": 2}]}]));
+        let _ = crate::recorded::hours(&summary, "2026-12-25");
+        let _ = crate::recorded::days(&r.mutate(json!({"2026-12-20": true, "2026-12-25": true})));
         let answer =
             r.mutate(json!({"Front": {"usage": 10.0, "bandwidth": 2.0}, "back": {"usage": null}}));
         let _ = health::storage(&answer, &stats, &cameras);
@@ -847,6 +854,8 @@ fn server_stats_never_panic() {
         let svg = health::chart_svg(&series, 0.0, 100.0, 20.0, "#000000");
         assert!(!svg.contains("NaN") && !svg.contains("inf"), "{svg}");
     }
+    let load = history.load_chart(100.0, 40.0, ["#000000"; 3]);
+    assert!(!load.contains("NaN") && !load.contains("inf"), "{load}");
     let values = health::series(&history.to_value()["cpu"]);
     let svg = health::chart_svg(&values, 100.0, 100.0, 20.0, "#000000");
     assert!(!svg.contains("NaN") && !svg.contains("inf"), "{svg}");
