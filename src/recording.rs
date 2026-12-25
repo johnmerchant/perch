@@ -1,13 +1,3 @@
-//! The recording open in Perch (or, if the user wants, the live camera), as
-//! a media player other programs can see and control (MPRIS): Plasma puts its
-//! play, pause, next and previous buttons in the task manager's window
-//! preview, and the media keys work.
-//!
-//! The name is on the bus only while one is open, and with it one thread
-//! that sleeps until something is asked or changes. A live camera has no
-//! length, and skipping goes to another camera. With several open (one full
-//! screen over its page), the one opened last is the player.
-
 use crate::bus::{self, Bus, PROPERTIES};
 use dbus::arg::{Append, PropMap, RefArg, Variant};
 use dbus::strings::Path;
@@ -17,75 +7,71 @@ use std::os::unix::net::UnixStream;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-const PREFIX: &str = "org.mpris.MediaPlayer2.";
+const MPRIS_PREFIX: &str = "org.mpris.MediaPlayer2.";
 const PATH: &str = "/org/mpris/MediaPlayer2";
 const ROOT: &str = "org.mpris.MediaPlayer2";
 const PLAYER: &str = "org.mpris.MediaPlayer2.Player";
-/// A position this far from where playing on would have led is a seek.
-const SEEK: f64 = 2.0;
+const LEAST_JUMP_THAT_IS_A_SEEK_SECONDS: f64 = 2.0;
 
-/// What a recording is and how it stands. Times are in seconds.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Recording {
-    /// What happened, and where and when.
     pub title: String,
     pub subtitle: String,
     pub playing: bool,
     pub rate: f64,
-    pub length: f64,
-    /// Where it was `at` that moment.
-    pub position: f64,
-    pub at: Instant,
-    /// There are alerts and detections before and after to go to.
+    pub length_seconds: f64,
+    pub position_seconds: f64,
+    pub position_taken_at: Instant,
     pub can_skip: bool,
 }
 
 impl Recording {
     fn position_at(&self, now: Instant) -> f64 {
         let on = if self.playing {
-            now.saturating_duration_since(self.at).as_secs_f64() * self.rate
+            now.saturating_duration_since(self.position_taken_at)
+                .as_secs_f64()
+                * self.rate
         } else {
             0.0
         };
-        let end = if self.length > 0.0 {
-            self.length
+        let end = if self.length_seconds > 0.0 {
+            self.length_seconds
         } else {
             f64::INFINITY
         };
-        (self.position + on).clamp(0.0, end.max(self.position))
+        (self.position_seconds + on).clamp(0.0, end.max(self.position_seconds))
     }
 
-    /// `next` is the same recording, played on: nothing to tell anyone.
-    fn leads_to(&self, next: &Self) -> bool {
+    fn plays_on_to(&self, next: &Self) -> bool {
         self.same_but_position(next) && !self.jumps_to(next)
     }
 
     fn same_but_position(&self, next: &Self) -> bool {
         let moved = Self {
-            position: self.position,
-            at: self.at,
+            position_seconds: self.position_seconds,
+            position_taken_at: self.position_taken_at,
             ..next.clone()
         };
         *self == moved
     }
 
     fn jumps_to(&self, next: &Self) -> bool {
-        (self.position_at(next.at) - next.position).abs() > SEEK
+        (self.position_at(next.position_taken_at) - next.position_seconds).abs()
+            > LEAST_JUMP_THAT_IS_A_SEEK_SECONDS
     }
 }
 
-/// What somebody asks of the recording.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Ask {
     Play,
     Pause,
-    /// To the next alert or detection (1) or the one before (-1).
     Skip(i32),
-    /// To this many seconds in.
-    Seek(f64),
-    /// Show the window.
+    SeekToSeconds(f64),
     Raise,
 }
+
+pub const TO_NEXT: i32 = 1;
+pub const TO_PREVIOUS: i32 = -1;
 
 struct Open {
     key: u64,
@@ -96,18 +82,15 @@ struct Open {
 struct Recordings {
     open: Vec<Open>,
     next: u64,
-    /// Written to wake the thread; closed to end it.
-    wake: Option<UnixStream>,
+    waker_ending_thread_when_closed: Option<UnixStream>,
 }
 
 static RECORDINGS: Mutex<Recordings> = Mutex::new(Recordings {
     open: Vec::new(),
     next: 1,
-    wake: None,
+    waker_ending_thread_when_closed: None,
 });
 
-/// A recording is open; `ask` is called, on another thread, with what is
-/// asked of it. The key is for `update` and `close`.
 pub fn open(recording: Recording, ask: Box<dyn Fn(Ask) + Send>) -> u64 {
     let mut all = crate::sync::lock(&RECORDINGS);
     let key = all.next;
@@ -117,11 +100,11 @@ pub fn open(recording: Recording, ask: Box<dyn Fn(Ask) + Send>) -> u64 {
         recording,
         ask,
     });
-    if all.wake.is_some() {
+    if all.waker_ending_thread_when_closed.is_some() {
         all.wake();
     } else {
         match start() {
-            Ok(wake) => all.wake = Some(wake),
+            Ok(wake) => all.waker_ending_thread_when_closed = Some(wake),
             Err(e) => log::warn!("no playback controls for other programs: {e}"),
         }
     }
@@ -133,7 +116,7 @@ pub fn update(key: u64, recording: Recording) {
     let Some(open) = all.open.iter_mut().find(|o| o.key == key) else {
         return;
     };
-    let quiet = open.recording.leads_to(&recording);
+    let quiet = open.recording.plays_on_to(&recording);
     open.recording = recording;
     if !quiet {
         all.wake();
@@ -144,7 +127,7 @@ pub fn close(key: u64) {
     let mut all = crate::sync::lock(&RECORDINGS);
     all.open.retain(|o| o.key != key);
     if all.open.is_empty() {
-        all.wake = None;
+        all.waker_ending_thread_when_closed = None;
     } else {
         all.wake();
     }
@@ -152,15 +135,13 @@ pub fn close(key: u64) {
 
 impl Recordings {
     fn wake(&self) {
-        if let Some(mut wake) = self.wake.as_ref() {
-            // Full means it has yet to look: it will.
-            let _ = wake.write(&[1]);
+        if let Some(mut wake) = self.waker_ending_thread_when_closed.as_ref() {
+            let _when_full_it_already_wakes = wake.write(&[1]);
         }
     }
 }
 
-/// The recording opened last, and its key.
-fn current() -> Option<(u64, Recording)> {
+fn opened_last() -> Option<(u64, Recording)> {
     let all = crate::sync::lock(&RECORDINGS);
     all.open.last().map(|o| (o.key, o.recording.clone()))
 }
@@ -172,13 +153,10 @@ fn ask(key: u64, what: Ask) {
     }
 }
 
-/// Perch's name on the bus as a player. A Flatpak may have one that ends in
-/// the app's id without asking, a Snap one that ends in the snap's name.
-/// Whatever looks for other players skips this one.
 pub fn bus_name() -> String {
     match std::env::var("SNAP_INSTANCE_NAME") {
-        Ok(snap) if !snap.is_empty() => format!("{PREFIX}{snap}"),
-        _ => format!("{PREFIX}{}", crate::taskbar::desktop_id()),
+        Ok(snap) if !snap.is_empty() => format!("{MPRIS_PREFIX}{snap}"),
+        _ => format!("{MPRIS_PREFIX}{}", crate::taskbar::desktop_id()),
     }
 }
 
@@ -189,20 +167,19 @@ fn start() -> std::io::Result<UnixStream> {
     std::thread::Builder::new()
         .name("recording".into())
         .spawn(move || {
-            if let Err(e) = serve(&theirs) {
+            if let Err(e) = serve_until_closed(&theirs) {
                 log::warn!("no playback controls for other programs: {e}");
             }
         })?;
     Ok(ours)
 }
 
-/// Be the player until told to stop. Leaving the bus gives up the name.
-fn serve(wake: &UnixStream) -> Result<(), String> {
+fn serve_until_closed(wake: &UnixStream) -> Result<(), String> {
     let bus = Bus::session().map_err(|e| e.to_string())?;
-    // The thread before this one may still have it, for a moment.
-    bus.take_name(&bus_name()).map_err(|e| e.to_string())?;
+    let name_or_place_in_line = bus.take_name(&bus_name());
+    name_or_place_in_line.map_err(|e| e.to_string())?;
 
-    let Some((mut key, mut told)) = current() else {
+    let Some((mut key, mut told)) = opened_last() else {
         return Ok(());
     };
     loop {
@@ -210,7 +187,7 @@ fn serve(wake: &UnixStream) -> Result<(), String> {
             if call.msg_type() != dbus::MessageType::MethodCall {
                 continue;
             }
-            let Some((key, now)) = current() else {
+            let Some((key, now)) = opened_last() else {
                 return Ok(());
             };
             let (reply, asked) = answer(&call, key, &now);
@@ -221,10 +198,10 @@ fn serve(wake: &UnixStream) -> Result<(), String> {
                 let _ = bus.send(reply);
             }
         }
-        let Some((new_key, now)) = current() else {
+        let Some((new_key, now)) = opened_last() else {
             return Ok(());
         };
-        for signal in news(key, &told, new_key, &now) {
+        for signal in signals_for_change(key, &told, new_key, &now) {
             let _ = bus.send(signal);
         }
         (key, told) = (new_key, now);
@@ -239,7 +216,6 @@ fn serve(wake: &UnixStream) -> Result<(), String> {
     }
 }
 
-/// Answer a call: the reply, and what it asks of the recording.
 fn answer(call: &Message, key: u64, now: &Recording) -> (Option<Message>, Option<Ask>) {
     let interface = call.interface().map(|i| i.to_string()).unwrap_or_default();
     let member = call.member().map(|m| m.to_string()).unwrap_or_default();
@@ -270,41 +246,42 @@ fn answer(call: &Message, key: u64, now: &Recording) -> (Option<Message>, Option
             (Some(reply), None)
         }
         (ROOT, "Raise") => (done(), Some(Ask::Raise)),
-        // CanQuit is false.
         (ROOT, "Quit") => (done(), None),
         (PLAYER, "Play") => (done(), Some(Ask::Play)),
-        // Stopped, it would no longer be a player to start again.
         (PLAYER, "Pause" | "Stop") => (done(), Some(Ask::Pause)),
         (PLAYER, "PlayPause") => {
             let what = if now.playing { Ask::Pause } else { Ask::Play };
             (done(), Some(what))
         }
-        (PLAYER, "Next") => (done(), now.can_skip.then_some(Ask::Skip(1))),
-        (PLAYER, "Previous") => (done(), now.can_skip.then_some(Ask::Skip(-1))),
+        (PLAYER, "Next") => (done(), now.can_skip.then_some(Ask::Skip(TO_NEXT))),
+        (PLAYER, "Previous") => (done(), now.can_skip.then_some(Ask::Skip(TO_PREVIOUS))),
         (PLAYER, "Seek") => {
             let to = call
                 .get1::<i64>()
                 .map(|by| now.position_at(Instant::now()) + seconds(by));
-            (done(), to.map(|t| Ask::Seek(within(t, now))))
+            (done(), to.map(|t| Ask::SeekToSeconds(within(t, now))))
         }
         (PLAYER, "SetPosition") => {
             let (track, to) = call.get2::<Path, i64>();
-            // For a recording no longer open, or out of it: ignored.
+            let is_open = track == Some(track_id(key));
             let to = to
                 .map(seconds)
-                .filter(|t| track == Some(track_id(key)) && within(*t, now).total_cmp(t).is_eq());
-            (done(), to.map(Ask::Seek))
+                .filter(|t| is_open && within(*t, now).total_cmp(t).is_eq());
+            (done(), to.map(Ask::SeekToSeconds))
         }
         _ => (dbus::channel::default_reply(call), None),
     }
 }
 
-/// What to tell listeners when `old` becomes `new`.
-fn news(old_key: u64, old: &Recording, new_key: u64, new: &Recording) -> Vec<Message> {
+fn signals_for_change(
+    old_key: u64,
+    old: &Recording,
+    new_key: u64,
+    new: &Recording,
+) -> Vec<Message> {
     let mut signals = Vec::new();
     let same = old_key == new_key;
     if !same || !old.same_but_position(new) {
-        // The spec leaves Position out of these.
         let mut changed = properties(PLAYER, new_key, new);
         changed.remove("Position");
         if let Ok(signal) = Message::new_signal(PATH, PROPERTIES, "PropertiesChanged") {
@@ -313,7 +290,7 @@ fn news(old_key: u64, old: &Recording, new_key: u64, new: &Recording) -> Vec<Mes
     }
     if !same || old.jumps_to(new) {
         if let Ok(signal) = Message::new_signal(PATH, PLAYER, "Seeked") {
-            signals.push(signal.append1(micros(new.position)));
+            signals.push(signal.append1(micros(new.position_seconds)));
         }
     }
     signals
@@ -347,7 +324,7 @@ fn properties(interface: &str, key: u64, now: &Recording) -> PropMap {
             put(&mut map, "CanControl", true);
             put(&mut map, "CanPlay", true);
             put(&mut map, "CanPause", true);
-            put(&mut map, "CanSeek", now.length > 0.0);
+            put(&mut map, "CanSeek", now.length_seconds > 0.0);
             put(&mut map, "CanGoNext", now.can_skip);
             put(&mut map, "CanGoPrevious", now.can_skip);
         }
@@ -356,15 +333,13 @@ fn properties(interface: &str, key: u64, now: &Recording) -> PropMap {
     map
 }
 
-/// No picture (`mpris:artUrl`): Plasma's task manager shows one in place of
-/// the window's own preview, which already is the video.
 fn metadata(key: u64, now: &Recording) -> PropMap {
     let mut map = PropMap::new();
     put(&mut map, "mpris:trackid", track_id(key));
     put(&mut map, "xesam:title", now.title.clone());
     put(&mut map, "xesam:artist", vec![now.subtitle.clone()]);
-    if now.length > 0.0 {
-        put(&mut map, "mpris:length", micros(now.length));
+    if now.length_seconds > 0.0 {
+        put(&mut map, "mpris:length", micros(now.length_seconds));
     }
     map
 }
@@ -378,11 +353,14 @@ fn track_id(key: u64) -> Path<'static> {
 }
 
 fn within(t: f64, now: &Recording) -> f64 {
-    let end = if now.length > 0.0 { now.length } else { t };
+    let end = if now.length_seconds > 0.0 {
+        now.length_seconds
+    } else {
+        t
+    };
     t.min(end).max(0.0)
 }
 
-/// MPRIS counts in microseconds.
 fn micros(seconds: f64) -> i64 {
     i64::try_from(Duration::try_from_secs_f64(seconds).map_or(0, |d| d.as_micros())).unwrap_or(0)
 }
@@ -402,17 +380,17 @@ mod tests {
             subtitle: "Front Door · 14:05".into(),
             playing: true,
             rate: 1.0,
-            length: 20.0,
-            position: 5.0,
-            at: Instant::now(),
+            length_seconds: 20.0,
+            position_seconds: 5.0,
+            position_taken_at: Instant::now(),
             can_skip: false,
         }
     }
 
     fn later(r: &Recording, seconds: u64, position: f64) -> Recording {
         Recording {
-            at: r.at + Duration::from_secs(seconds),
-            position,
+            position_taken_at: r.position_taken_at + Duration::from_secs(seconds),
+            position_seconds: position,
             ..r.clone()
         }
     }
@@ -433,34 +411,41 @@ mod tests {
     #[test]
     fn playing_on_is_no_news() {
         let r = clip();
-        assert!(r.leads_to(&later(&r, 3, 8.1)));
-        assert!(!r.leads_to(&later(&r, 3, 15.0)));
-        assert!(news(1, &r, 1, &later(&r, 3, 8.1)).is_empty());
-        assert_eq!(members(&news(1, &r, 1, &later(&r, 3, 1.0))), ["Seeked"]);
+        assert!(r.plays_on_to(&later(&r, 3, 8.1)));
+        assert!(!r.plays_on_to(&later(&r, 3, 15.0)));
+        assert!(signals_for_change(1, &r, 1, &later(&r, 3, 8.1)).is_empty());
+        assert_eq!(
+            members(&signals_for_change(1, &r, 1, &later(&r, 3, 1.0))),
+            ["Seeked"]
+        );
         let fast = Recording {
             rate: 4.0,
             ..clip()
         };
-        assert!(fast.leads_to(&later(&fast, 3, 17.0)));
+        assert!(fast.plays_on_to(&later(&fast, 3, 17.0)));
     }
 
     #[test]
-    fn changes_are_told() {
+    fn changes_are_told_without_the_position() {
         let r = clip();
         let paused = Recording {
             playing: false,
             ..r.clone()
         };
-        let signals = news(1, &r, 1, &paused);
+        let signals = signals_for_change(1, &r, 1, &paused);
         assert_eq!(members(&signals), ["PropertiesChanged"]);
         let (interface, changed) = signals[0].get2::<String, PropMap>();
         let changed = changed.unwrap();
         assert_eq!(interface.as_deref(), Some(PLAYER));
         assert_eq!(changed["PlaybackStatus"].0.as_str(), Some("Paused"));
         assert!(!changed.contains_key("Position"));
-        // Another recording: everything is new.
+    }
+
+    #[test]
+    fn everything_about_another_recording_is_new() {
+        let r = clip();
         assert_eq!(
-            members(&news(1, &r, 2, &r)),
+            members(&signals_for_change(1, &r, 2, &r)),
             ["PropertiesChanged", "Seeked"]
         );
     }
@@ -468,27 +453,33 @@ mod tests {
     #[test]
     fn the_position_stays_inside() {
         let r = clip();
-        let at = |s| r.position_at(r.at + Duration::from_secs(s));
+        let at = |s| r.position_at(r.position_taken_at + Duration::from_secs(s));
         assert!((at(10) - 15.0).abs() < 1e-9);
         assert!((at(60) - 20.0).abs() < 1e-9);
         let paused = Recording {
             playing: false,
             ..r.clone()
         };
-        assert!((paused.position_at(r.at + Duration::from_secs(60)) - 5.0).abs() < 1e-9);
+        assert!(
+            (paused.position_at(r.position_taken_at + Duration::from_secs(60)) - 5.0).abs() < 1e-9
+        );
     }
 
     #[test]
-    fn describes_the_recording_without_a_picture() {
+    fn has_no_picture_so_plasma_previews_the_window() {
         let m = metadata(7, &clip());
         assert_eq!(m["xesam:title"].0.as_str(), Some("Person detected"));
         assert_eq!(m["mpris:length"].0.as_i64(), Some(20_000_000));
         assert!(!m.contains_key("mpris:artUrl"));
-        let unknown = Recording {
-            length: 0.0,
+    }
+
+    #[test]
+    fn a_live_camera_has_no_length() {
+        let live = Recording {
+            length_seconds: 0.0,
             ..clip()
         };
-        assert!(!metadata(7, &unknown).contains_key("mpris:length"));
+        assert!(!metadata(7, &live).contains_key("mpris:length"));
     }
 
     #[test]
@@ -497,17 +488,30 @@ mod tests {
         let asked = |member: &str, r: &Recording| answer(&call(PLAYER, member), 1, r).1;
         assert_eq!(asked("PlayPause", &r), Some(Ask::Pause));
         assert_eq!(asked("Play", &r), Some(Ask::Play));
-        assert_eq!(asked("Stop", &r), Some(Ask::Pause));
-        // Nowhere to go from a single clip.
-        assert_eq!(asked("Next", &r), None);
         let history = Recording {
             can_skip: true,
             ..clip()
         };
-        assert_eq!(asked("Next", &history), Some(Ask::Skip(1)));
-        assert_eq!(asked("Previous", &history), Some(Ask::Skip(-1)));
+        assert_eq!(asked("Next", &history), Some(Ask::Skip(TO_NEXT)));
+        assert_eq!(asked("Previous", &history), Some(Ask::Skip(TO_PREVIOUS)));
         assert_eq!(answer(&call(ROOT, "Raise"), 1, &r).1, Some(Ask::Raise));
-        assert_eq!(answer(&call(ROOT, "Quit"), 1, &r).1, None);
+    }
+
+    #[test]
+    fn stopping_only_pauses_so_it_can_play_again() {
+        let asked = answer(&call(PLAYER, "Stop"), 1, &clip()).1;
+        assert_eq!(asked, Some(Ask::Pause));
+    }
+
+    #[test]
+    fn a_single_clip_has_nothing_to_skip_to() {
+        assert_eq!(answer(&call(PLAYER, "Next"), 1, &clip()).1, None);
+    }
+
+    #[test]
+    fn other_programs_cannot_quit_perch() {
+        assert_eq!(answer(&call(ROOT, "Quit"), 1, &clip()).1, None);
+        assert_eq!(properties(ROOT, 1, &clip())["CanQuit"].0.as_i64(), Some(0));
     }
 
     #[test]
@@ -517,9 +521,14 @@ mod tests {
             ..clip()
         };
         let seek = |by: i64| answer(&call(PLAYER, "Seek").append1(by), 1, &r).1;
-        assert_eq!(seek(5_000_000), Some(Ask::Seek(10.0)));
-        assert_eq!(seek(-9_000_000), Some(Ask::Seek(0.0)));
-        assert_eq!(seek(90_000_000), Some(Ask::Seek(20.0)));
+        assert_eq!(seek(5_000_000), Some(Ask::SeekToSeconds(10.0)));
+        assert_eq!(seek(-9_000_000), Some(Ask::SeekToSeconds(0.0)));
+        assert_eq!(seek(90_000_000), Some(Ask::SeekToSeconds(20.0)));
+    }
+
+    #[test]
+    fn a_position_outside_or_of_a_closed_recording_is_ignored() {
+        let r = clip();
         let to = |key: u64, t: i64| {
             answer(
                 &call(PLAYER, "SetPosition").append2(track_id(key), t),
@@ -528,7 +537,7 @@ mod tests {
             )
             .1
         };
-        assert_eq!(to(1, 3_000_000), Some(Ask::Seek(3.0)));
+        assert_eq!(to(1, 3_000_000), Some(Ask::SeekToSeconds(3.0)));
         assert_eq!(to(2, 3_000_000), None);
         assert_eq!(to(1, 30_000_000), None);
     }

@@ -1,15 +1,9 @@
-//! What Perch gives the desktop's task manager, for QML: `TaskBadge`, the
-//! number on its icon (see `taskbar`), and `RecordingPlayer`, the recording
-//! open in Perch as a media player (see `recording`).
-
-// cxx-qt's bridge needs `unsafe extern "C++"` and generates unsafe FFI glue,
-// and it takes no attribute on the bridge module, so the crate's
-// `unsafe_code = "deny"` is lifted for this file only.
 #![allow(
     unsafe_code,
     clippy::float_cmp,
     clippy::multiple_unsafe_ops_per_block,
-    clippy::unnecessary_box_returns
+    clippy::unnecessary_box_returns,
+    reason = "cxx-qt's bridge needs unsafe extern C++ and takes no attribute itself"
 )]
 
 #[cxx_qt::bridge]
@@ -22,10 +16,7 @@ pub mod qobject {
     extern "RustQt" {
         #[qobject]
         #[qml_element]
-        /// The number on the icon; 0 for none.
         #[qproperty(i32, count)]
-        /// The window is shown: its place in the task manager may be new,
-        /// so it is told again.
         #[qproperty(bool, window_shown, cxx_name = "windowShown")]
         type TaskBadge = super::TaskBadgeRust;
     }
@@ -33,37 +24,26 @@ pub mod qobject {
     extern "RustQt" {
         #[qobject]
         #[qml_element]
-        /// It is a media player to other programs; otherwise it costs
-        /// nothing.
         #[qproperty(bool, open)]
         #[qproperty(bool, playing)]
-        /// What happened, and where and when.
         #[qproperty(QString, title)]
         #[qproperty(QString, subtitle)]
-        /// Seconds.
         #[qproperty(f64, position)]
         #[qproperty(f64, length)]
         #[qproperty(f64, rate)]
-        /// `skip` goes to the next and previous alert or detection.
         #[qproperty(bool, can_skip, cxx_name = "canSkip")]
-        /// What `skip` was asked: the next (1) or previous (-1).
         #[qproperty(i32, direction, READ, NOTIFY = skip)]
-        /// What `seek` was asked, in seconds.
         #[qproperty(f64, target, READ, NOTIFY = seek)]
         type RecordingPlayer = super::RecordingPlayerRust;
 
-        /// Asked to play or pause.
         #[qsignal]
         fn play(self: Pin<&mut Self>);
         #[qsignal]
         fn pause(self: Pin<&mut Self>);
-        /// Asked for the next or the previous: `direction` says which.
         #[qsignal]
         fn skip(self: Pin<&mut Self>);
-        /// Asked for `target` seconds in.
         #[qsignal]
         fn seek(self: Pin<&mut Self>);
-        /// Asked to show the window.
         #[qsignal]
         fn raise(self: Pin<&mut Self>);
     }
@@ -93,7 +73,7 @@ impl cxx_qt::Initialize for qobject::TaskBadge {
             .release();
         self.on_window_shown_changed(|this| {
             if *this.window_shown() {
-                taskbar::repeat();
+                taskbar::repeat_for_new_task_manager();
             }
         })
         .release();
@@ -112,13 +92,12 @@ pub struct RecordingPlayerRust {
     can_skip: bool,
     direction: i32,
     target: f64,
-    /// Its place among the open recordings, while it has one.
-    place: Option<Place>,
+    closed_on_drop: Option<OpenRecording>,
 }
 
-struct Place(u64);
+struct OpenRecording(u64);
 
-impl Drop for Place {
+impl Drop for OpenRecording {
     fn drop(&mut self) {
         recording::close(self.0);
     }
@@ -140,7 +119,7 @@ impl cxx_qt::Initialize for qobject::RecordingPlayer {
 impl qobject::RecordingPlayer {
     fn tell(mut self: Pin<&mut Self>) {
         if !self.open {
-            self.as_mut().rust_mut().place = None;
+            self.as_mut().rust_mut().closed_on_drop = None;
             return;
         }
         let now = Recording {
@@ -148,12 +127,12 @@ impl qobject::RecordingPlayer {
             subtitle: self.subtitle.to_string(),
             playing: self.playing,
             rate: self.rate,
-            length: self.length,
-            position: self.position,
-            at: Instant::now(),
+            length_seconds: self.length,
+            position_seconds: self.position,
+            position_taken_at: Instant::now(),
             can_skip: self.can_skip,
         };
-        if let Some(Place(key)) = self.place {
+        if let Some(OpenRecording(key)) = self.closed_on_drop {
             recording::update(key, now);
             return;
         }
@@ -166,13 +145,14 @@ impl qobject::RecordingPlayer {
                     this.as_mut().rust_mut().direction = direction;
                     this.skip();
                 }
-                Ask::Seek(target) => {
+                Ask::SeekToSeconds(target) => {
                     this.as_mut().rust_mut().target = target;
                     this.seek();
                 }
                 Ask::Raise => this.raise(),
             });
         };
-        self.as_mut().rust_mut().place = Some(Place(recording::open(now, Box::new(ask))));
+        self.as_mut().rust_mut().closed_on_drop =
+            Some(OpenRecording(recording::open(now, Box::new(ask))));
     }
 }
