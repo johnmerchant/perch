@@ -28,6 +28,8 @@ Kirigami.Page {
     property alias range: query.range
     property alias favorites: query.favorites
     property alias search: query.search
+    /// Index into `sorts`.
+    property alias sort: query.sort
     /// A tracked object to find others like, by Frigate's semantic search.
     property alias similarTo: query.similarTo
     readonly property list<string> zones: Array.from(App.client.zonesFor(camera))
@@ -43,6 +45,20 @@ Kirigami.Page {
     readonly property list<string> ranges: [
         qsTr("Last hour"), qsTr("Last 24 hours"), qsTr("Last 7 days"), qsTr("Last 30 days"), qsTr("All time")
     ]
+
+    // In the order ExploreQuery's sorts are. A search has the best first
+    // unless asked otherwise.
+    readonly property list<string> sorts: [
+        search !== "" || similarTo !== "" ? qsTr("Best Match First") : qsTr("Newest First"),
+        qsTr("Oldest First"), qsTr("Highest Score First"), qsTr("Lowest Score First")
+    ]
+    component SortChoice: Kirigami.Action {
+        property int choice
+        text: page.sorts[choice]
+        checkable: true
+        checked: page.sort === choice
+        onTriggered: page.sort = choice
+    }
 
     ExploreQuery { id: query; range: 4 }
     ListModel { id: events }
@@ -89,8 +105,17 @@ Kirigami.Page {
     onFavoritesChanged: reload()
     onSearchChanged: reload()
     onSimilarToChanged: reload()
+    onSortChanged: reload()
 
     actions: [
+        Kirigami.Action {
+            icon.name: "view-sort"
+            text: page.sort > 0 ? page.sorts[page.sort] : qsTr("Sort")
+            SortChoice { choice: 0 }
+            SortChoice { choice: 1 }
+            SortChoice { choice: 2 }
+            SortChoice { choice: 3 }
+        },
         Kirigami.Action { icon.name: "view-refresh"; text: qsTr("Refresh"); onTriggered: page.reload() }
     ]
 
@@ -245,18 +270,17 @@ Kirigami.Page {
                 checked: page.favorites
                 onToggled: page.favorites = keptBox.checked
             }
-            Kirigami.Separator { Layout.fillWidth: true; visible: !page.overview }
-            Controls.Label { text: qsTr("Thumbnail size"); visible: !page.overview }
-            Controls.Slider {
-                id: sizeSlider
-                Layout.fillWidth: true
-                visible: !page.overview
-                Accessible.name: qsTr("Thumbnail size")
-                from: 6; to: 20; stepSize: 1
-                value: App.settings.exploreTileSize
-                onMoved: App.settings.exploreTileSize = sizeSlider.value
-            }
         }
+    }
+
+    footer: ThumbnailSizeBar {
+        id: sizeBar
+        visible: !page.overview
+        from: 6; to: 20
+        count: events.count
+        all: page.exhausted
+        value: App.settings.exploreTileSize
+        onMoved: App.settings.exploreTileSize = sizeBar.value
     }
 
     /// Open the menu for a tracked object; `index` is its place in the list.
@@ -382,7 +406,8 @@ Kirigami.Page {
                 id: grid
                 readonly property int columns: Math.max(1, Math.floor(width / (Kirigami.Units.gridUnit * App.settings.exploreTileSize)))
                 cellWidth: Math.floor(width / columns)
-                cellHeight: cellWidth
+                readonly property real captionHeight: App.settings.tileCaptions ? Math.round(Kirigami.Units.gridUnit * 2.25) : 0
+                cellHeight: cellWidth + captionHeight
                 model: events
                 reuseItems: true
                 focus: true
@@ -405,6 +430,11 @@ Kirigami.Page {
                     icons: App.client.labelIcon(event.label)
                     note: App.ago(event.start_time)
                     detail: name || plate
+                    captionHeight: grid.captionHeight
+                    caption: App.client.labelName(event.label) + (detail ? " · " + detail : "")
+                    captionDetail: App.client.cameraName(event.camera) + " · " + App.time(event.start_time)
+                        + (score > 0 ? " · " + qsTr("%1%").arg(Math.round(score * 100)) : "")
+                        + " · " + App.duration(App.client.eventDuration(event))
                     mark: starred ? "starred-symbolic" : ""
                     markColor: "gold"
                     about: App.client.labelName(event.label) + (name ? " · " + name : "") + (plate ? " · " + plate : "")

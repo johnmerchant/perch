@@ -28,8 +28,11 @@ Settings {
     property string liveGroup: ""
     property int liveColumns: 0
     property string liveLayout: ""
-    // Explore's thumbnail size, in grid units
+    // Explore's and Review's thumbnail sizes, in grid units
     property int exploreTileSize: 11
+    property int reviewTileSize: 14
+    // What, where and when under each thumbnail, not only when hovered
+    property bool tileCaptions: false
     // Notifications
     property bool notifyAlerts: true
     property bool notifyDetections: false

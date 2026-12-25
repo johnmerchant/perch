@@ -41,6 +41,9 @@ pub mod qobject {
         #[qproperty(QString, search)]
         /// A tracked object to find others like (semantic search), or "".
         #[qproperty(QString, similar_to, cxx_name = "similarTo")]
+        /// Index into the orders: newest first (or a search's best match),
+        /// oldest, highest score, lowest score.
+        #[qproperty(i32, sort)]
         type ExploreQuery = super::ExploreQueryRust;
 
         /// Nothing is filtered or searched for, so the first page is the
@@ -76,6 +79,8 @@ use serde_json::{json, Value};
 /// The time ranges' lengths in seconds, as `range` indexes them; 0 is all
 /// time.
 const RANGES: [f64; 5] = [3600.0, 86_400.0, 7.0 * 86_400.0, 30.0 * 86_400.0, 0.0];
+/// What Frigate calls the orders, as `sort` indexes them; "" is its own.
+const SORTS: [&str; 4] = ["", "date_asc", "score_desc", "score_asc"];
 /// Tracked objects per page of the list.
 pub const PAGE: usize = 60;
 /// Tracked objects per label in the overview.
@@ -95,6 +100,7 @@ pub struct ExploreQueryRust {
     favorites: bool,
     search: QString,
     similar_to: QString,
+    sort: i32,
     /// The time span of the pages since `first_page`: after, before.
     span: (Option<f64>, Option<f64>),
 }
@@ -110,6 +116,8 @@ pub struct Filters {
     pub favorites: bool,
     pub search: String,
     pub similar_to: String,
+    /// One of `SORTS`.
+    pub sort: &'static str,
 }
 
 impl Filters {
@@ -119,11 +127,12 @@ impl Filters {
     }
 }
 
-/// Nothing narrows Explore down: no filter, and all time.
+/// Nothing narrows Explore down: no filter, all time, and Frigate's order.
 pub fn is_overview(f: &Filters, span: (Option<f64>, Option<f64>)) -> bool {
     span == (None, None)
         && !f.favorites
         && !f.is_search()
+        && f.sort.is_empty()
         && [&f.camera, &f.label, &f.zone, &f.sub_label, &f.plate]
             .iter()
             .all(|s| s.is_empty())
@@ -153,7 +162,7 @@ pub fn path(f: &Filters, (after, before): (Option<f64>, Option<f64>), offset: us
     let mut q = json!({
         "cameras": f.camera, "labels": f.label, "zones": f.zone,
         "sub_labels": f.sub_label, "recognized_license_plate": f.plate,
-        "after": num(after), "before": num(before),
+        "after": num(after), "before": num(before), "sort": f.sort,
     });
     if !f.similar_to.is_empty() {
         q["search_type"] = json!("similarity");
@@ -199,6 +208,11 @@ impl qobject::ExploreQuery {
             favorites: r.favorites,
             search: r.search.to_string(),
             similar_to: r.similar_to.to_string(),
+            sort: usize::try_from(r.sort)
+                .ok()
+                .and_then(|i| SORTS.get(i))
+                .copied()
+                .unwrap_or_default(),
         }
     }
 
@@ -272,6 +286,10 @@ mod tests {
                 favorites: true,
                 ..Filters::default()
             },
+            Filters {
+                sort: "date_asc",
+                ..Filters::default()
+            },
         ] {
             assert!(!is_overview(&f, all));
         }
@@ -295,6 +313,20 @@ mod tests {
         assert!(!is_last(&f, true, 60));
         assert!(is_last(&f, true, 59));
         assert!(is_last(&f, false, 60));
+    }
+
+    #[test]
+    fn sorted_lists_and_searches() {
+        let mut f = Filters {
+            sort: "score_desc",
+            ..Filters::default()
+        };
+        assert_eq!(
+            path(&f, (None, None), 60),
+            "/api/events?sort=score_desc&limit=60&include_thumbnails=0&offset=60"
+        );
+        f.search = "red coat".into();
+        assert!(path(&f, (None, None), 0).contains("sort=score_desc"));
     }
 
     #[test]

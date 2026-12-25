@@ -32,13 +32,15 @@
   why, and plays video for now when clicked. A camera opened on its own
   still plays live.
 - **Review**: a grid of alerts and detections, filtered by camera, day,
-  object and zone, with unreviewed counts; hover one for what happened; play an item, mark it reviewed (or not), save its clip,
+  object and zone, with unreviewed counts, at a thumbnail size you choose
+  below it, with captions if you like; hover one for what happened; play an item, mark it reviewed (or not), save its clip,
   export it, or delete it.
 - **Explore**: the latest tracked objects of each kind, then by camera, object, zone, recognised name,
   license plate and time, or only those kept forever; by description, or
   like another object ("Find Similar"), when Frigate has semantic search.
   Tiles show the time and any name or plate, and the score and how long it
-  was followed when hovered, at a thumbnail size you choose. Snapshot, clip, details and AI descriptions;
+  was followed when hovered, at a thumbnail size you choose, or with
+  captions under each. Newest, oldest, or highest or lowest score first. Snapshot, clip, details and AI descriptions;
   its path over the snapshot and its lifecycle (seen, entered a zone,
   stopped, left, with score and size), each step playing the clip from
   that moment; show it in History, copy its ID, keep it forever (or
