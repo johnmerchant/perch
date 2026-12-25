@@ -503,8 +503,8 @@ fn stats_at(state: &State, t: f64) -> Value {
                    "skipped_fps": fps(skipped), "detection_enabled": true,
                    "pid": pid, "capture_pid": if down { Value::Null } else { json!(pid + 1) },
                    "ffmpeg_pid": pid + 2, "audio_rms": 0.0, "audio_dBFS": 0,
-                   "connection_quality": if down { "unusable" } else { "excellent" },
-                   "expected_fps": 5, "reconnects_last_hour": i64::from(down), "stalls_last_hour": 0}),
+                   "connection_quality": if down { "unusable" } else if i == 1 { "fair" } else { "excellent" },
+                   "expected_fps": 5, "reconnects_last_hour": i64::from(down) + if i == 1 { 2 } else { 0 }, "stalls_last_hour": if i == 1 { 5 } else { 0 }}),
         );
         cpu.insert(pid.to_string(), json!({"cpu": "3.5", "mem": "1.1"}));
         cpu.insert((pid + 1).to_string(), json!({"cpu": "1.2", "mem": "0.4"}));

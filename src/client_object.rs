@@ -196,6 +196,13 @@ pub mod qobject {
         #[cxx_name = "cameraRate"]
         fn camera_rate(&self, stats: &QVariant, camera: &QString, rate: &QString) -> f64;
 
+        /// Frigate's word for a camera's connection in `stats` ("excellent",
+        /// "fair", "poor" or "unusable"), or "" when it gives none or the
+        /// camera is offline or off.
+        #[qinvokable]
+        #[cxx_name = "cameraConnection"]
+        fn camera_connection(&self, stats: &QVariant, camera: &QString) -> QString;
+
         /// Which video codecs this system's media player decodes; live
         /// streams are asked for only those.
         #[qinvokable]
@@ -647,7 +654,8 @@ pub mod qobject {
 
 use crate::variant::{from_variant, string_list, to_variant};
 use crate::{
-    events, frigate, instance, lock, model, movement, preroll, proxy, servers, session, tray,
+    events, frigate, health, instance, lock, model, movement, preroll, proxy, servers, session,
+    tray,
 };
 use core::pin::Pin;
 use cxx_qt::{CxxQtType, Threading};
@@ -1856,6 +1864,13 @@ impl qobject::FrigateClient {
         from_variant(stats)["cameras"][camera.to_string()][rate.to_string()]
             .as_f64()
             .map_or(-1.0, |r| (r * 10.0).round() / 10.0)
+    }
+
+    pub fn camera_connection(&self, stats: &QVariant, camera: &QString) -> QString {
+        let state = Value::Object(self.rust().state.0.clone());
+        let cameras = health::Cameras::new(&Value::Null, &state);
+        let stats = from_variant(stats);
+        QString::from(health::connection(&cameras, &camera.to_string(), &stats))
     }
 
     pub fn camera_live_urls(

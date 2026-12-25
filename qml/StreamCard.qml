@@ -19,6 +19,14 @@ FormCard.FormCard {
     readonly property real _detecting: App.client.cameraRate(App.client.stats, camera, "process_fps")
     readonly property real _detections: App.client.cameraRate(App.client.stats, camera, "detection_fps")
     readonly property real _skipped: App.client.cameraRate(App.client.stats, camera, "skipped_fps")
+    readonly property real _reconnects: App.client.cameraRate(App.client.stats, camera, "reconnects_last_hour")
+    readonly property real _stalls: App.client.cameraRate(App.client.stats, camera, "stalls_last_hour")
+    readonly property bool _online: App.live.status(camera, App.live.revision) === 1
+
+    CameraConnection {
+        id: connection
+        camera: card.camera
+    }
 
     StreamInfo {
         id: info
@@ -37,6 +45,7 @@ FormCard.FormCard {
         id: detail
         property string name
         property string value
+        property color valueColor: Kirigami.Theme.disabledTextColor
         visible: value !== ""
         spacing: Kirigami.Units.largeSpacing
         Controls.Label { text: detail.name }
@@ -45,7 +54,7 @@ FormCard.FormCard {
             text: detail.value
             horizontalAlignment: Text.AlignRight
             wrapMode: Text.Wrap
-            color: Kirigami.Theme.disabledTextColor
+            color: detail.valueColor
             font.features: { "tnum": 1 }
         }
     }
@@ -78,6 +87,29 @@ FormCard.FormCard {
             Detail { name: qsTr("Detection frame rate"); value: card._detecting < 0 ? "" : qsTr("%1 of %2 fps").arg(card._detecting).arg(App.client.detectFps(card.camera)) }
             Detail { name: qsTr("Detections"); value: card._detections < 0 ? "" : qsTr("%1 a second").arg(card._detections) }
             Detail { name: qsTr("Skipped frames"); value: card._skipped < 0 ? "" : qsTr("%1 a second").arg(card._skipped) }
+        }
+    }
+    FormCard.FormDelegateSeparator { visible: connectionRow.visible }
+    FormCard.AbstractFormDelegate {
+        id: connectionRow
+        visible: card._online && connection.quality !== ""
+        background: null
+        contentItem: ColumnLayout {
+            spacing: Kirigami.Units.smallSpacing
+            Detail {
+                name: qsTr("Connection")
+                value: connection.name
+                valueColor: !connection.unstable ? Kirigami.Theme.positiveTextColor
+                    : connection.quality === "fair" ? Kirigami.Theme.neutralTextColor : Kirigami.Theme.negativeTextColor
+            }
+            Controls.Label {
+                Layout.fillWidth: true
+                visible: card._reconnects >= 0 && card._stalls >= 0
+                text: qsTr("%1 reconnects and %2 stalls in the last hour").arg(card._reconnects).arg(card._stalls)
+                color: Kirigami.Theme.disabledTextColor
+                font: Kirigami.Theme.smallFont
+                wrapMode: Text.Wrap
+            }
         }
     }
 }

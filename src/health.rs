@@ -249,6 +249,17 @@ pub fn camera_state(cameras: &Cameras, id: &str, c: &Value) -> &'static str {
     }
 }
 
+/// Frigate's word for a camera's connection ("excellent", "fair", "poor" or
+/// "unusable"), or "" when it gives none or the camera is offline or off.
+pub fn connection<'a>(cameras: &Cameras, id: &str, stats: &'a Value) -> &'a str {
+    let c = &stats["cameras"][id];
+    if camera_state(cameras, id, c) == "online" {
+        c["connection_quality"].as_str().unwrap_or("")
+    } else {
+        ""
+    }
+}
+
 /// Each camera in the stats, in name order: its state, rates, process use
 /// and connection quality, and since when it has been offline.
 pub fn camera_rows(
@@ -786,6 +797,24 @@ mod tests {
         assert_eq!(by("side")["state"], "off");
         // Sorted by name.
         assert_eq!(rows[0]["name"], "Back");
+    }
+
+    #[test]
+    fn connections_are_of_cameras_that_are_online() {
+        let mut s = stats();
+        s["cameras"]["back"]["connection_quality"] = json!("unusable");
+        s["cameras"]["side"] = json!({"camera_fps": 5.0});
+        let on = Cameras::default();
+        assert_eq!(connection(&on, "front", &s), "excellent");
+        s["cameras"]["front"]["connection_quality"] = json!("fair");
+        assert_eq!(connection(&on, "front", &s), "fair");
+        assert_eq!(connection(&on, "back", &s), "", "offline");
+        assert_eq!(connection(&on, "side", &s), "", "an older Frigate");
+        assert_eq!(connection(&on, "gone", &s), "");
+        assert_eq!(connection(&on, "front", &json!({})), "");
+        let off = json!({"front": {"config": {"enabled": false}}});
+        let off = Cameras::new(&Value::Null, &off);
+        assert_eq!(connection(&off, "front", &s), "", "off");
     }
 
     #[test]

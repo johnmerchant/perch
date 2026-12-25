@@ -20,6 +20,10 @@ Controls.ItemDelegate {
     /// 0 not known, 1 online, 2 offline, 3 off: see LiveWall.status.
     readonly property int status: App.live.status(camera, App.live.revision)
     readonly property string activity: App.live.activity(camera, App.live.revision)
+    CameraConnection {
+        id: connection
+        camera: tile.camera
+    }
     /// The name and latest activity show when asked for, or when the camera
     /// has no picture to know it by.
     readonly property bool detailed: hovered || visualFocus || status > 1 || !enabled_
@@ -144,10 +148,15 @@ Controls.ItemDelegate {
                 }
                 // Only when something is wrong: online is the usual state.
                 Rectangle {
-                    visible: tile.status > 1
+                    readonly property string problem: tile.status === 2 ? qsTr("Offline: Frigate gets no video")
+                        : tile.status === 3 ? qsTr("Off")
+                        : connection.unstable ? qsTr("Connection unstable: %1").arg(connection.name) : ""
+                    visible: problem !== ""
                     implicitWidth: Kirigami.Units.smallSpacing * 2; implicitHeight: implicitWidth; radius: width / 2
-                    color: tile.status === 2 ? Kirigami.Theme.negativeTextColor : Kirigami.Theme.disabledTextColor
-                    Controls.ToolTip.text: tile.status === 2 ? qsTr("Offline: Frigate gets no video") : qsTr("Off")
+                    color: tile.status === 2 ? Kirigami.Theme.negativeTextColor
+                        : tile.status === 3 ? Kirigami.Theme.disabledTextColor : Kirigami.Theme.neutralTextColor
+                    Accessible.name: problem
+                    Controls.ToolTip.text: problem
                     Controls.ToolTip.visible: statusHover.hovered
                     HoverHandler { id: statusHover }
                 }
