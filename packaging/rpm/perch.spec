@@ -6,7 +6,7 @@
 %global debug_package %{nil}
 
 Name:           perch
-Version:        %{!?perch_version:0.3.4}%{?perch_version}
+Version:        %{!?perch_version:0.4.0}%{?perch_version}
 Release:        1%{?dist}
 Summary:        Desktop client for the Frigate NVR
 License:        GPL-3.0-or-later
@@ -109,6 +109,12 @@ appstreamcli validate --no-net %{buildroot}%{_datadir}/metainfo/dev.johnmerchant
 %{_datadir}/icons/hicolor/*/apps/dev.johnmerchant.Perch*
 
 %changelog
+* Fri Dec 25 2026 John Merchant <john@johnmerchant.dev> - 0.4.0-1
+- What a camera's live stream is, and how steady its connection
+- Thumbnail sizes, captions and counts in Review and Explore, and sorting
+- System: load, enrichments, processes, a table of cameras, days recorded
+- Ask starts with questions about your own cameras
+
 * Fri Dec 25 2026 John Merchant <john@johnmerchant.dev> - 0.3.4-1
 - Newer libraries, among them the one that sends sound in two-way talk
 
