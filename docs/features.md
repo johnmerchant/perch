@@ -90,8 +90,9 @@
 - **Ask**: when Frigate has a generative AI provider for chat, ask it about
   your cameras in plain language ("who came to the door this morning?"):
   answers stream in, with the tracked objects it found, and it can watch a
-  camera for something and notify you when it sees it. Ask about any
-  tracked object from its page.
+  camera for something and notify you when it sees it. It starts with
+  questions about your own cameras, and says which model answers. Ask about
+  any tracked object from its page.
 - **Generative AI**: Frigate's AI titles, summaries and threat assessments
   on review items, in notifications and in the tray; summarize a day;
   regenerate or edit a tracked object's description.

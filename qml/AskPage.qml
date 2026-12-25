@@ -100,10 +100,18 @@ Kirigami.Page {
             }
         }
 
+        AskStart {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            visible: page.chat.empty
+            input: question
+        }
+
         ListView {
             id: list
             Layout.fillWidth: true
             Layout.fillHeight: true
+            visible: !page.chat.empty
             clip: true
             spacing: Kirigami.Units.largeSpacing
             topMargin: Kirigami.Units.largeSpacing
@@ -124,48 +132,6 @@ Kirigami.Page {
                                : modelData.kind === "waiting" ? waitingRow
                                : answerRow
                 row: modelData
-            }
-
-            Kirigami.PlaceholderMessage {
-                anchors.centerIn: parent
-                width: parent.width - Kirigami.Units.gridUnit * 6
-                visible: list.count === 0
-                icon.name: "dialog-messages"
-                text: qsTr("Ask about your cameras")
-                explanation: qsTr("Frigate's AI can search what was seen, recap a period, report camera status, or watch a camera for something.")
-            }
-        }
-
-        // Starting points, as in Frigate's web UI.
-        Flow {
-            Layout.fillWidth: true
-            Layout.leftMargin: Kirigami.Units.largeSpacing
-            Layout.rightMargin: Kirigami.Units.largeSpacing
-            Layout.bottomMargin: Kirigami.Units.smallSpacing
-            spacing: Kirigami.Units.smallSpacing
-            visible: page.chat.empty
-            Repeater {
-                // A watch needs a camera and a condition: that one is put
-                // in the box to finish, the others are asked straight away.
-                model: [
-                    { label: qsTr("Recent events"), prompt: qsTr("Show me the recent events from the last hour"), edit: false },
-                    { label: qsTr("Camera status"), prompt: qsTr("What is the status of my cameras?"), edit: false },
-                    { label: qsTr("What happened while I was away?"), prompt: qsTr("What happened while I was away? Summarise the last 8 hours."), edit: false },
-                    { label: qsTr("Watch a camera"), prompt: qsTr("Watch the %1 camera and tell me when ").arg(App.client.cameraName(App.cameras[0] || "")), edit: true }
-                ]
-                Controls.Button {
-                    required property var modelData
-                    text: modelData.label
-                    onClicked: {
-                        if (modelData.edit) {
-                            input.text = modelData.prompt
-                            input.cursorPosition = input.length
-                            input.forceActiveFocus()
-                        } else {
-                            page.ask(modelData.prompt)
-                        }
-                    }
-                }
             }
         }
 
@@ -216,7 +182,7 @@ Kirigami.Page {
                 Layout.fillWidth: true
                 Layout.maximumHeight: Kirigami.Units.gridUnit * 8
                 Controls.TextArea {
-                    id: input
+                    id: question
                     placeholderText: qsTr("Ask about your cameras…")
                     wrapMode: TextEdit.Wrap
                     // Enter sends; Shift+Enter is a new line.
@@ -230,15 +196,26 @@ Kirigami.Page {
             Controls.Button {
                 icon.name: page.busy ? "process-stop" : "document-send"
                 text: page.busy ? qsTr("Stop") : qsTr("Send")
-                enabled: page.busy || input.text.trim() !== ""
+                enabled: page.busy || question.text.trim() !== ""
                 onClicked: {
                     if (page.busy) page.chat.stop()
-                    else { page.ask(input.text); input.text = "" }
+                    else { page.ask(question.text); question.text = "" }
                 }
             }
         }
+        Controls.Label {
+            Layout.fillWidth: true
+            Layout.leftMargin: Kirigami.Units.largeSpacing
+            Layout.rightMargin: Kirigami.Units.largeSpacing
+            Layout.bottomMargin: Kirigami.Units.smallSpacing
+            text: (App.client.chatModel !== "" ? App.client.chatModel + " · " : "") + qsTr("Enter to send, Shift+Enter for a new line")
+            textFormat: Text.PlainText
+            elide: Text.ElideRight
+            font: Kirigami.Theme.smallFont
+            opacity: 0.7
+        }
     }
-    Component.onCompleted: if (App.chatAvailable) input.forceActiveFocus()
+    Component.onCompleted: if (App.chatAvailable) question.forceActiveFocus()
 
     // ---- Rows ------------------------------------------------------------------------
 

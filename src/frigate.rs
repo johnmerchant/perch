@@ -82,6 +82,56 @@ impl Config {
         roles
     }
 
+    /// The provider that answers in Ask and its model ("claude · haiku"),
+    /// or "".
+    pub fn chat_model(&self) -> String {
+        let chats = |p: &model::GenAiProvider| {
+            !p.provider.is_empty()
+                && p.roles
+                    .as_ref()
+                    .is_none_or(|r| r.iter().any(|r| r == "chat"))
+        };
+        let Some(p) = self.0.genai_providers().into_iter().find(chats) else {
+            return String::new();
+        };
+        let name = if p.name.is_empty() {
+            p.provider
+        } else {
+            p.name
+        };
+        if p.model.is_empty() {
+            name
+        } else {
+            format!("{name} · {}", p.model)
+        }
+    }
+
+    /// What to ask about first: up to three labels, each on a camera that
+    /// tracks it, a different camera each while there are enough.
+    pub fn chat_questions(&self) -> Vec<(String, String)> {
+        let cameras = self.cameras();
+        let mut asked: Vec<(String, String)> = Vec::new();
+        for label in ["person", "car", "dog", "cat", "package", "bird"] {
+            let mut tracking = cameras.iter().filter(|name| {
+                let own = self.camera(name).map(|c| &c.objects.track);
+                let track = own.filter(|t| !t.is_empty());
+                track
+                    .unwrap_or(&self.0.objects.track)
+                    .iter()
+                    .any(|l| l == label)
+            });
+            let first = tracking.clone().next();
+            let new = tracking.find(|c| asked.iter().all(|(_, a)| a != *c));
+            if let Some(camera) = new.or(first) {
+                asked.push((label.to_owned(), camera.clone()));
+            }
+            if asked.len() == 3 {
+                break;
+            }
+        }
+        asked
+    }
+
     pub fn semantic_search(&self) -> bool {
         self.0.semantic_search.enabled
     }
@@ -922,6 +972,41 @@ mod tests {
             .is_empty());
         assert!(Config::default().genai_roles().is_empty());
         assert!(config().semantic_search());
+    }
+
+    #[test]
+    fn who_answers_in_ask() {
+        assert_eq!(config().chat_model(), "");
+        assert_eq!(Config::default().chat_model(), "");
+        let one = cfg(json!({"genai": {"provider": "openai"}}));
+        assert_eq!(one.chat_model(), "openai");
+        let many = cfg(json!({"genai": {
+            "a": {"provider": "ollama", "model": "llava", "roles": ["descriptions"]},
+            "claude": {"provider": "openai", "model": "haiku", "roles": ["chat"]},
+        }}));
+        assert_eq!(many.chat_model(), "claude · haiku");
+    }
+
+    #[test]
+    fn first_questions_are_about_what_is_tracked() {
+        let pairs = |c: &Config| c.chat_questions();
+        let pair = |l: &str, c: &str| (l.to_owned(), c.to_owned());
+        assert_eq!(
+            pairs(&config()),
+            [pair("person", "broken"), pair("dog", "yard")]
+        );
+        // One camera is asked about more than once.
+        let one = cfg(json!({"cameras": {"drive": {"objects": {
+            "track": ["cat", "car", "person", "bird"]}}}}));
+        assert_eq!(
+            pairs(&one),
+            [
+                pair("person", "drive"),
+                pair("car", "drive"),
+                pair("cat", "drive")
+            ]
+        );
+        assert_eq!(pairs(&Config::default()), Vec::new());
     }
 
     #[test]
