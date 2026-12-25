@@ -56,6 +56,7 @@ pub mod qobject {
     }
 
     impl cxx_qt::Threading for RecordedTime {}
+    impl cxx_qt::Initialize for RecordedTime {}
 }
 
 use crate::client_object::{http, success};
@@ -97,6 +98,14 @@ fn get(path: &str) -> Result<Value, String> {
 
 fn count(n: usize) -> i32 {
     i32::try_from(n).unwrap_or(i32::MAX)
+}
+
+impl cxx_qt::Initialize for qobject::RecordedTime {
+    fn initialize(mut self: Pin<&mut Self>) {
+        self.as_mut()
+            .set_days(to_variant(&Value::Array(Vec::new())));
+        self.show_day();
+    }
 }
 
 impl qobject::RecordedTime {

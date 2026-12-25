@@ -16,6 +16,7 @@ Controls.Button {
     readonly property int count: list.ok ? list.result.profiles?.length ?? 0 : 0
     readonly property string _name: active === "" ? qsTr("Base config") : _title || active
     property string _title
+    readonly property FrigateRequest changing: change
 
     visible: count > 0
     enabled: allowed && !change.loading
@@ -56,7 +57,7 @@ Controls.Button {
             font.bold: profile === button.active
             onTriggered: if (profile !== button.active) {
                 button.asked = profile
-                change.sendTo("PUT", "/api/camera/*/set/profile", { value: profile || "none" })
+                button.changing.sendTo("PUT", "/api/camera/*/set/profile", { value: profile || "none" })
             }
         }
         Choice { text: qsTr("Base config") }

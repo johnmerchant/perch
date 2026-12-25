@@ -44,13 +44,13 @@ ColumnLayout {
                     Layout.fillWidth: true
                     spacing: Kirigami.Units.smallSpacing
                     Repeater {
-                        model: time.days?.length ?? 0
+                        model: time.days.length
                         Controls.Button {
                             id: cell
                             required property int index
-                            readonly property string day: time.days?.[index]?.day ?? ""
-                            readonly property bool recorded: time.days?.[index]?.recorded ?? false
-                            readonly property date date: new Date((time.days?.[index]?.start ?? 0) * 1000)
+                            readonly property string day: time.days[index]?.day ?? ""
+                            readonly property bool recorded: time.days[index]?.recorded ?? false
+                            readonly property date date: new Date((time.days[index]?.start ?? 0) * 1000)
                             flat: true
                             checked: day === time.day
                             icon.name: recorded ? "checkmark" : "dialog-cancel"
@@ -94,22 +94,22 @@ ColumnLayout {
                     Controls.Label {
                         Layout.fillWidth: true
                         elide: Text.ElideRight
-                        text: section.chosen ? qsTr("%1, for an hour").arg(App.dateTime(time.hours?.[section.hour]?.start ?? 0))
-                            : Qt.formatDate(new Date((time.hours?.[0]?.start ?? 0) * 1000), Locale.LongFormat)
+                        text: section.chosen ? qsTr("%1, for an hour").arg(App.dateTime(time.hours[section.hour]?.start ?? 0))
+                            : Qt.formatDate(new Date((time.hours[0]?.start ?? 0) * 1000), Locale.LongFormat)
                     }
                     Controls.Button {
                         icon.name: "view-history"
                         text: qsTr("Open in History")
-                        onClicked: App.window.openHistory(time.camera, time.hours?.[Math.max(0, section.hour)]?.start ?? 0)
+                        onClicked: App.window.openHistory(time.camera, time.hours[Math.max(0, section.hour)]?.start ?? 0)
                     }
                 }
                 Flow {
                     Layout.fillWidth: true
                     spacing: Kirigami.Units.gridUnit * 2
-                    Figure { name: qsTr("Recorded"); value: App.duration(section.chosen ? time.hours?.[section.hour]?.seconds ?? 0 : time.seconds) }
-                    Figure { name: qsTr("Tracked objects"); value: section.chosen ? time.hours?.[section.hour]?.events ?? 0 : time.events }
-                    Figure { name: qsTr("Objects in frames"); value: section.chosen ? time.hours?.[section.hour]?.objects ?? 0 : time.objects }
-                    Figure { name: qsTr("Motion"); value: section.chosen ? time.hours?.[section.hour]?.motion ?? 0 : time.motion }
+                    Figure { name: qsTr("Recorded"); value: App.duration(section.chosen ? time.hours[section.hour]?.seconds ?? 0 : time.seconds) }
+                    Figure { name: qsTr("Tracked objects"); value: section.chosen ? time.hours[section.hour]?.events ?? 0 : time.events }
+                    Figure { name: qsTr("Objects in frames"); value: section.chosen ? time.hours[section.hour]?.objects ?? 0 : time.objects }
+                    Figure { name: qsTr("Motion"); value: section.chosen ? time.hours[section.hour]?.motion ?? 0 : time.motion }
                 }
                 // As high as the hour is recorded; a dot where something
                 // was tracked.
@@ -118,17 +118,17 @@ ColumnLayout {
                     spacing: 2
                     uniformCellSizes: true
                     Repeater {
-                        model: time.hours?.length ?? 0
+                        model: time.hours.length
                         Controls.AbstractButton {
                             id: bar
                             required property int index
-                            readonly property real fraction: time.hours?.[index]?.fraction ?? 0
-                            readonly property real seconds: time.hours?.[index]?.seconds ?? 0
-                            readonly property real events: time.hours?.[index]?.events ?? 0
+                            readonly property real fraction: time.hours[index]?.fraction ?? 0
+                            readonly property real seconds: time.hours[index]?.seconds ?? 0
+                            readonly property real events: time.hours[index]?.events ?? 0
                             Layout.fillWidth: true
                             Layout.preferredHeight: Kirigami.Units.gridUnit * 6
                             hoverEnabled: true
-                            Accessible.name: App.time(time.hours?.[index]?.start ?? 0)
+                            Accessible.name: App.time(time.hours[index]?.start ?? 0)
                             Accessible.description: qsTr("%1 recorded, %2 tracked objects").arg(App.duration(seconds)).arg(events)
                             Controls.ToolTip.text: Accessible.name + "\n" + Accessible.description
                             Controls.ToolTip.visible: hovered
