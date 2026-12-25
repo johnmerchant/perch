@@ -5,15 +5,10 @@ import QtQuick.Controls as Controls
 import org.kde.kirigami as Kirigami
 import dev.johnmerchant.perch
 
-// History's time axis: over the lanes, the ticks down them and the
-// playhead; under them (`labels`), the times. Steps follow the zoom; a
-// day's first tick names the day.
 Item {
     id: axis
     required property TimelineView timeline
-    /// The playhead (Unix seconds), 0 for none.
     property real position: 0
-    /// Times along the bottom, with short marks, in place of lines.
     property bool labels: false
 
     Repeater {
@@ -32,8 +27,8 @@ Item {
                 opacity: axis.labels ? 0.5 : tick.midnight ? 0.5 : tick.major ? 0.25 : 0.1
             }
             Controls.Label {
-                // Whole, or not at all.
-                visible: axis.labels && tick.major && tick.x + x + implicitWidth <= axis.width
+                readonly property bool fitsWhole: tick.x + x + implicitWidth <= axis.width
+                visible: axis.labels && tick.major && fitsWhole
                 anchors.bottom: parent.bottom
                 x: 2
                 text: tick.midnight ? Qt.formatDate(new Date(tick.time * 1000), "ddd d") : App.time(tick.time)

@@ -7,7 +7,6 @@ import org.kde.kirigami as Kirigami
 import org.kde.kirigamiaddons.formcard as FormCard
 import dev.johnmerchant.perch
 
-// Frigate's processes, the busiest first.
 ColumnLayout {
     id: section
     required property FrigateHealth health
@@ -50,7 +49,6 @@ ColumnLayout {
                 Repeater {
                     model: section.count
                     Cells {
-                        // By index, so each row updates in place with every reading.
                         required property int index
                         readonly property string is: section.health.overview.processes[index]?.kind ?? ""
                         readonly property real load: section.health.overview.processes[index]?.cpu ?? -1

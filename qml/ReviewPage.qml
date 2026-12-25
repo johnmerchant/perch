@@ -6,7 +6,6 @@ import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 import dev.johnmerchant.perch
 
-// Alerts and detections to review, newest first.
 Kirigami.ScrollablePage {
     id: page
     title: qsTr("Review")
@@ -15,14 +14,12 @@ Kirigami.ScrollablePage {
     property string camera: ""
     property string label: ""
     property string zone: ""
-    /// One day's local midnight (Unix seconds), or 0 for any.
     property real day: 0
     readonly property list<string> zones: Array.from(App.client.zonesFor(camera))
     readonly property alias filterButton: filterButton
     property bool showReviewed: false
     readonly property bool loading: reviewList.loading
     property bool exhausted: false
-    /// Every review item loaded, for Mark All Reviewed.
     property var loaded: []
 
     ListModel { id: items }
@@ -33,7 +30,6 @@ Kirigami.ScrollablePage {
         exhausted = false
         load()
     }
-    // Pages back from the oldest item loaded.
     function load(): void {
         if (loading || exhausted)
             return
@@ -89,7 +85,6 @@ Kirigami.ScrollablePage {
         Kirigami.Action {
             icon.name: "view-refresh"
             text: qsTr("Refresh")
-            // New items arrive by themselves.
             displayHint: Kirigami.DisplayHint.AlwaysHide
             onTriggered: page.reload()
         },
@@ -102,8 +97,6 @@ Kirigami.ScrollablePage {
         }
     ]
 
-    // Frigate's generative AI over every review item in the period: the
-    // chosen day, or the last 24 hours.
     function summarize(): void {
         const start = day > 0 ? day : Date.now() / 1000 - 86400
         const end = day > 0 ? day + 86400 : Date.now() / 1000
@@ -113,8 +106,6 @@ Kirigami.ScrollablePage {
         summary.start()
         summaryDialog.open()
     }
-    // A stream, which waits minutes for the answer to start; the JSON comes
-    // back as one line.
     FrigateStream { id: summary; method: "POST" }
     Kirigami.Dialog {
         id: summaryDialog
@@ -139,7 +130,6 @@ Kirigami.ScrollablePage {
                 text: summaryDialog.text
                 textFormat: Text.MarkdownText
                 wrapMode: Text.Wrap
-                // Copies as shown: QML has no clipboard but a text editor's.
                 TextEdit { id: clipboard; visible: false; textFormat: TextEdit.MarkdownText }
             }
         }
@@ -151,10 +141,10 @@ Kirigami.ScrollablePage {
     }
 
     header: Controls.ToolBar {
-        // The filters go below the tabs where there isn't room beside them.
         GridLayout {
             anchors.fill: parent
-            columns: page.width < Kirigami.Units.gridUnit * 38 ? 1 : 2
+            readonly property bool filtersFitBesideTabs: page.width >= Kirigami.Units.gridUnit * 38
+            columns: filtersFitBesideTabs ? 2 : 1
             Controls.TabBar {
                 Controls.TabButton {
                     text: App.unreviewedAlerts > 0 ? qsTr("Alerts (%1)").arg(App.unreviewedAlerts) : qsTr("Alerts")

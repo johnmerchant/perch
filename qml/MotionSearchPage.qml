@@ -6,14 +6,10 @@ import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 import dev.johnmerchant.perch
 
-// Find when something moved in one part of a camera's picture: draw a box
-// on it, pick a period, and Frigate searches the recordings for change
-// there. Each moment found plays from History.
 Kirigami.ScrollablePage {
     id: page
     required property string camera
-    /// For the test hook: search a region of the last hours at once.
-    property bool demo: false
+    property bool searchAtOnce: false
     title: qsTr("Motion Search: %1").arg(App.client.cameraName(camera))
 
     MotionSearch {
@@ -29,11 +25,11 @@ Kirigami.ScrollablePage {
     readonly property bool periodValid: !isNaN(start) && !isNaN(end)
 
     Component.onCompleted: {
-        const from = new Date(Date.now() - (page.demo ? 6 : 1) * 3600000)
+        const from = new Date(Date.now() - (page.searchAtOnce ? 6 : 1) * 3600000)
         dayField.text = Qt.formatDate(from, "yyyy-MM-dd")
         fromField.text = Qt.formatTime(from, "HH:mm")
         toField.text = Qt.formatTime(new Date(), "HH:mm")
-        if (page.demo) {
+        if (page.searchAtOnce) {
             search.setRegion(0.25, 0.3, 0.45, 0.5)
             search.start(page.start, page.end)
         }
@@ -88,7 +84,6 @@ Kirigami.ScrollablePage {
             text: qsTr("Motion search needs Frigate 0.18 or later.")
         }
 
-        // The camera's picture, to draw the region on.
         Item {
             id: picture
             Layout.fillWidth: true
@@ -102,8 +97,6 @@ Kirigami.ScrollablePage {
                 asynchronous: true
                 source: App.client.image("/api/" + page.camera + "/latest.jpg?height=720")
             }
-            // Exactly over the picture as painted, so the region's fractions
-            // are the picture's.
             Item {
                 id: painted
                 anchors.centerIn: frame
@@ -124,7 +117,6 @@ Kirigami.ScrollablePage {
                     id: area
                     anchors.fill: parent
                     cursorShape: Qt.CrossCursor
-                    // A drag draws; it does not scroll the page.
                     preventStealing: true
                     onPressed: search.beginRegion(area.mouseX / area.width, area.mouseY / area.height)
                     onPositionChanged: search.dragRegion(area.mouseX / area.width, area.mouseY / area.height)
@@ -141,7 +133,6 @@ Kirigami.ScrollablePage {
             }
         }
 
-        // Saved regions of this camera.
         Flow {
             Layout.fillWidth: true
             visible: presets.count > 0
@@ -170,7 +161,6 @@ Kirigami.ScrollablePage {
             }
         }
 
-        // The period, and how hard to look.
         GridLayout {
             Layout.fillWidth: true
             columns: page.width > Kirigami.Units.gridUnit * 40 ? 6 : 2
@@ -241,7 +231,6 @@ Kirigami.ScrollablePage {
             text: search.running ? qsTr("Found so far: %1").arg(search.count) : qsTr("Found: %1").arg(search.count)
         }
 
-        // What it found: the recording's picture at each moment.
         Flow {
             id: found
             Layout.fillWidth: true
@@ -256,7 +245,6 @@ Kirigami.ScrollablePage {
                     required property string thumb
                     width: found.cardWidth
                     padding: Kirigami.Units.smallSpacing
-                    // On top of this page, so the moments stay to come back to.
                     onClicked: App.window.pageStack.push(Qt.resolvedUrl("HistoryPage.qml"), { camera: page.camera, initialTime: moment.time })
                     Controls.ToolTip.text: qsTr("Play from here")
                     Controls.ToolTip.visible: hovered

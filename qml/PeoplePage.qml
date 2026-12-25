@@ -6,17 +6,12 @@ import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 import dev.johnmerchant.perch
 
-// Frigate's face library: the people it knows, when and where each was last
-// seen, and the faces it saw but could not name. The library and every
-// change to it are in Rust (FaceLibrary); changes need an admin account.
 Kirigami.Page {
     id: page
     title: qsTr("People")
     padding: 0
 
-    /// "unknown" to open on the unrecognised faces; "first" to open the
-    /// first person (for the test hook).
-    property string show: ""
+    property string openOn: ""
 
     FaceLibrary {
         id: library
@@ -25,8 +20,8 @@ Kirigami.Page {
         onPeopleChanged: {
             peopleModel.clear()
             peopleModel.append(Array.from(library.people))
-            if (page.show === "first" && peopleModel.count > 0) {
-                page.show = ""
+            if (page.openOn === "first" && peopleModel.count > 0) {
+                page.openOn = ""
                 App.window.pageStack.push(Qt.resolvedUrl("PersonPage.qml"), { name: peopleModel.get(0).name })
             }
         }
@@ -38,7 +33,6 @@ Kirigami.Page {
     }
     ListModel { id: peopleModel }
     ListModel { id: unknownModel }
-    // Back from a person: what changed there shows here.
     onIsCurrentPageChanged: if (isCurrentPage && library.loaded) library.refresh()
 
     actions: [
@@ -55,8 +49,6 @@ Kirigami.Page {
         }
     ]
 
-    // A name: for a new person, or for an unknown face (one already known,
-    // or a new one).
     Kirigami.PromptDialog {
         id: nameDialog
         property string file
@@ -86,7 +78,6 @@ Kirigami.Page {
         onAccepted: nameDialog.file === "" ? library.create(nameField.editText) : library.assign(nameDialog.file, nameField.editText)
     }
 
-    // The unknown face a menu is for.
     property string menuFile
     property string menuEvent
     property string menuImage
@@ -117,7 +108,7 @@ Kirigami.Page {
         visible: !library.forbidden
         Controls.TabBar {
             id: tabs
-            currentIndex: page.show === "unknown" ? 1 : 0
+            currentIndex: page.openOn === "unknown" ? 1 : 0
             Controls.TabButton {
                 text: peopleModel.count > 0 ? qsTr("People (%1)").arg(peopleModel.count) : qsTr("People")
                 width: implicitWidth
@@ -142,7 +133,6 @@ Kirigami.Page {
         currentIndex: tabs.currentIndex
         visible: !library.forbidden
 
-        // ---- People ----
         Controls.ScrollView {
             GridView {
                 id: peopleGrid
@@ -219,7 +209,6 @@ Kirigami.Page {
             }
         }
 
-        // ---- Unrecognised faces ----
         Controls.ScrollView {
             GridView {
                 id: unknownGrid

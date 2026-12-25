@@ -7,25 +7,18 @@ import org.kde.kirigami as Kirigami
 import org.kde.kirigamiaddons.formcard as FormCard
 import dev.johnmerchant.perch
 
-// How Frigate is doing: load, detectors, GPUs, cameras, storage and logs.
-// FrigateHealth (in the main window) reads Frigate's stats while Perch
-// runs and works out everything shown here.
 Kirigami.ScrollablePage {
     id: page
     title: qsTr("System")
 
     property string tab: "overview"
     readonly property FrigateHealth health: App.window.health
-    /// See health::overview; figures Frigate lacks are -1.
-    readonly property var o: health.overview
-    /// See health::storage.
+    readonly property var overview: health.overview
     readonly property var storage: health.storage
     readonly property string chartSpan: health.history.minutes >= 60
         ? qsTr("Last %1 h %2 min").arg(Math.floor(health.history.minutes / 60)).arg(health.history.minutes % 60)
         : health.history.minutes > 0 ? qsTr("Last %1 min").arg(health.history.minutes) : qsTr("Collecting…")
     property string logService: "frigate"
-    // Frigate reads logs from files under /dev/shm; installs that log to the
-    // journal instead answer with an error message.
     readonly property string logText: logRequest.loading ? ""
         : logRequest.ok && logRequest.result.lines ? logRequest.result.lines.join("\n")
         : qsTr("Frigate has no logs to show: %1").arg(logRequest.error || qsTr("unknown error"))
@@ -39,7 +32,6 @@ Kirigami.ScrollablePage {
     actions: [
         Kirigami.Action {
             icon.name: "view-refresh"; text: qsTr("Refresh")
-            // The figures update by themselves; the logs don't.
             displayHint: page.tab === "logs" ? Kirigami.DisplayHint.NoPreference : Kirigami.DisplayHint.AlwaysHide
             onTriggered: { page.health.refresh(); if (page.tab === "logs") logRequest.send(); (recordedDays.item as RecordingDays)?.times.refresh() }
         },
@@ -75,15 +67,12 @@ Kirigami.ScrollablePage {
         const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60)
         return d > 0 ? qsTr("%1 d %2 h").arg(d).arg(h) : qsTr("%1 h %2 min").arg(h).arg(m)
     }
-    /// A percentage, or a dash where Frigate has none (-1).
     function percent(v: real): string { return v >= 0 ? qsTr("%1%").arg(Math.round(v)) : "—" }
-    /// A temperature, or "" where Frigate has none.
     function celsius(v: real): string { return v >= 0 ? qsTr("%1 °C").arg(Math.round(v)) : "" }
 
     ColumnLayout {
         spacing: 0
 
-        // ---- What is wrong now ----
         Repeater {
             model: page.tab === "overview" || page.tab === "cameras" ? page.health.problems.length : 0
             Kirigami.InlineMessage {
@@ -106,7 +95,6 @@ Kirigami.ScrollablePage {
             }
         }
 
-        // ---- Overview ----
         ColumnLayout {
             visible: page.tab === "overview"
             Layout.fillWidth: true
@@ -116,9 +104,9 @@ Kirigami.ScrollablePage {
                 Layout.fillWidth: true
                 Layout.margins: Kirigami.Units.largeSpacing
                 Layout.bottomMargin: 0
-                visible: page.o.camerasOffline > 0 && page.health.problems.length === 0
+                visible: page.overview.camerasOffline > 0 && page.health.problems.length === 0
                 type: Kirigami.MessageType.Warning
-                text: qsTr("Offline: %1").arg(page.o.offlineNames)
+                text: qsTr("Offline: %1").arg(page.overview.offlineNames)
                 actions: Kirigami.Action { text: qsTr("Cameras"); icon.name: "camera-web"; onTriggered: page.tab = "cameras" }
             }
 
@@ -134,25 +122,25 @@ Kirigami.ScrollablePage {
                 LoadCard {
                     Layout.columnSpan: cards.columns
                     health: page.health
-                    span: page.chartSpan
+                    coveredTime: page.chartSpan
                 }
                 HealthCard {
-                    title: page.o.detectorCount > 1 ? qsTr("Detectors") : qsTr("Detector")
+                    title: page.overview.detectorCount > 1 ? qsTr("Detectors") : qsTr("Detector")
                     iconName: "system-search"
-                    value: page.o.detectorSpeed >= 0 ? qsTr("%1 ms").arg(page.o.detectorSpeed.toFixed(1)) : "—"
-                    detail: page.o.detectorTemperature >= 0
-                        ? qsTr("Inference · %1 · %2").arg(page.celsius(page.o.detectorTemperature)).arg(page.chartSpan)
+                    value: page.overview.detectorSpeed >= 0 ? qsTr("%1 ms").arg(page.overview.detectorSpeed.toFixed(1)) : "—"
+                    detail: page.overview.detectorTemperature >= 0
+                        ? qsTr("Inference · %1 · %2").arg(page.celsius(page.overview.detectorTemperature)).arg(page.chartSpan)
                         : qsTr("Inference · %1").arg(page.chartSpan)
                     health: page.health
                     series: "detector"
                 }
                 HealthCard {
-                    visible: page.o.hasGpu
+                    visible: page.overview.hasGpu
                     title: qsTr("GPU")
                     iconName: "video-card"
-                    value: page.percent(page.o.gpu)
-                    detail: page.o.gpuTemperature >= 0
-                        ? qsTr("%1 · %2").arg(page.celsius(page.o.gpuTemperature)).arg(page.chartSpan) : page.chartSpan
+                    value: page.percent(page.overview.gpu)
+                    detail: page.overview.gpuTemperature >= 0
+                        ? qsTr("%1 · %2").arg(page.celsius(page.overview.gpuTemperature)).arg(page.chartSpan) : page.chartSpan
                     health: page.health
                     series: "gpu"
                     chartMax: 100
@@ -160,23 +148,23 @@ Kirigami.ScrollablePage {
                 HealthCard {
                     title: qsTr("Storage")
                     iconName: "drive-harddisk"
-                    value: page.o.free >= 0 ? qsTr("%1 free").arg(App.bytes(page.o.free)) : "—"
+                    value: page.overview.free >= 0 ? qsTr("%1 free").arg(App.bytes(page.overview.free)) : "—"
                     id: storageCard
                     detail: storageCard.warning ? qsTr("Below your limit of %1 GB").arg(App.settings.lowStorageGb)
-                        : page.o.total >= 0 ? qsTr("Recordings disk of %1").arg(App.bytes(page.o.total)) : ""
-                    warning: App.settings.notifyLowStorage && page.o.free >= 0 && page.o.free < App.settings.lowStorageGb * 1024
-                    fraction: page.o.total >= 0 ? page.o.usedFraction : -1
+                        : page.overview.total >= 0 ? qsTr("Recordings disk of %1").arg(App.bytes(page.overview.total)) : ""
+                    warning: App.settings.notifyLowStorage && page.overview.free >= 0 && page.overview.free < App.settings.lowStorageGb * 1024
+                    fraction: page.overview.total >= 0 ? page.overview.usedFraction : -1
                     showClickFeedback: true
                     onClicked: page.tab = "storage"
                 }
                 HealthCard {
                     title: qsTr("Cameras")
                     iconName: "camera-web"
-                    value: qsTr("%1 of %2 online").arg(page.o.camerasOnline).arg(page.o.camerasTotal - page.o.camerasOff)
-                    detail: page.o.camerasOffline > 0 ? qsTr("Offline: %1").arg(page.o.offlineNames)
-                        : page.o.camerasOff > 0 ? qsTr("%n turned off", "", page.o.camerasOff)
-                        : page.o.cameraFps >= 0 ? qsTr("%1 frames a second in all").arg(page.o.cameraFps) : qsTr("All receiving frames")
-                    warning: page.o.camerasOffline > 0
+                    value: qsTr("%1 of %2 online").arg(page.overview.camerasOnline).arg(page.overview.camerasTotal - page.overview.camerasOff)
+                    detail: page.overview.camerasOffline > 0 ? qsTr("Offline: %1").arg(page.overview.offlineNames)
+                        : page.overview.camerasOff > 0 ? qsTr("%n turned off", "", page.overview.camerasOff)
+                        : page.overview.cameraFps >= 0 ? qsTr("%1 frames a second in all").arg(page.overview.cameraFps) : qsTr("All receiving frames")
+                    warning: page.overview.camerasOffline > 0
                     health: page.health
                     series: "frames"
                     showClickFeedback: true
@@ -188,34 +176,34 @@ Kirigami.ScrollablePage {
 
             FormCard.FormHeader { title: qsTr("Frigate") }
             FormCard.FormCard {
-                FormCard.FormTextDelegate { text: qsTr("Version"); description: page.o.version || App.client.version }
-                FormCard.FormDelegateSeparator { visible: page.o.updateAvailable }
+                FormCard.FormTextDelegate { text: qsTr("Version"); description: page.overview.version || App.client.version }
+                FormCard.FormDelegateSeparator { visible: page.overview.updateAvailable }
                 FormCard.FormTextDelegate {
-                    visible: page.o.updateAvailable
-                    icon.name: "update-none"; text: qsTr("Update available"); description: page.o.latestVersion
+                    visible: page.overview.updateAvailable
+                    icon.name: "update-none"; text: qsTr("Update available"); description: page.overview.latestVersion
                 }
                 FormCard.FormDelegateSeparator {}
-                FormCard.FormTextDelegate { text: qsTr("Up for"); description: page.uptime(page.o.uptime) }
+                FormCard.FormTextDelegate { text: qsTr("Up for"); description: page.uptime(page.overview.uptime) }
                 FormCard.FormDelegateSeparator {}
                 FormCard.FormTextDelegate { text: qsTr("Server"); description: App.client.serverUrl }
-                FormCard.FormDelegateSeparator { visible: page.o.user !== "" }
+                FormCard.FormDelegateSeparator { visible: page.overview.user !== "" }
                 FormCard.FormTextDelegate {
-                    visible: page.o.user !== ""
+                    visible: page.overview.user !== ""
                     text: qsTr("Signed in as")
-                    description: page.o.role === "" ? page.o.user : qsTr("%1 (%2)").arg(page.o.user)
-                        .arg(page.o.role === "admin" ? qsTr("administrator") : page.o.role)
+                    description: page.overview.role === "" ? page.overview.user : qsTr("%1 (%2)").arg(page.overview.user)
+                        .arg(page.overview.role === "admin" ? qsTr("administrator") : page.overview.role)
                 }
-                FormCard.FormDelegateSeparator { visible: page.o.detectionFps >= 0 }
+                FormCard.FormDelegateSeparator { visible: page.overview.detectionFps >= 0 }
                 FormCard.FormTextDelegate {
-                    visible: page.o.detectionFps >= 0
-                    text: qsTr("Detections"); description: qsTr("%1 a second").arg(page.o.detectionFps)
+                    visible: page.overview.detectionFps >= 0
+                    text: qsTr("Detections"); description: qsTr("%1 a second").arg(page.overview.detectionFps)
                 }
                 FormCard.FormDelegateSeparator {}
                 FormCard.FormTextDelegate {
                     text: qsTr("Live updates")
-                    description: page.o.updated > 0
+                    description: page.overview.updated > 0
                         ? qsTr("%1 · figures from %2").arg(App.client.online ? qsTr("Connected") : qsTr("Disconnected"))
-                            .arg(App.time(page.o.updated))
+                            .arg(App.time(page.overview.updated))
                         : App.client.online ? qsTr("Connected") : qsTr("Disconnected")
                     icon.name: App.client.online ? "network-connect" : "network-disconnect"
                 }
@@ -225,15 +213,14 @@ Kirigami.ScrollablePage {
                 visible: detectorRepeater.count > 0
                 Repeater {
                     id: detectorRepeater
-                    model: page.o.detectors.length
+                    model: page.overview.detectors.length
                     FormCard.FormTextDelegate {
                         id: detectorRow
-                        // By index, so each row updates in place with every reading.
                         required property int index
-                        readonly property var modelData: page.o.detectors[index] || ({})
+                        readonly property var modelData: page.overview.detectors[index] || ({})
                         icon.name: "cpu"
                         text: modelData.name ?? ""
-                        trailing: Sparkline { health: page.health; series: "detector:" + (page.o.detectors[detectorRow.index]?.name ?? "") }
+                        trailing: Sparkline { health: page.health; series: "detector:" + (page.overview.detectors[detectorRow.index]?.name ?? "") }
                         description: [qsTr("Inference %1 ms").arg(modelData.speed >= 0 ? modelData.speed.toFixed(1) : "—"),
                                       modelData.temperature >= 0 ? page.celsius(modelData.temperature) : "",
                                       modelData.cpu >= 0 ? qsTr("CPU %1").arg(page.percent(modelData.cpu)) : "",
@@ -247,15 +234,14 @@ Kirigami.ScrollablePage {
                 visible: gpuRepeater.count > 0
                 Repeater {
                     id: gpuRepeater
-                    model: page.o.processors.length
+                    model: page.overview.processors.length
                     FormCard.FormTextDelegate {
                         id: gpuRow
-                        // By index, so each row updates in place with every reading.
                         required property int index
-                        readonly property var modelData: page.o.processors[index] || ({})
+                        readonly property var modelData: page.overview.processors[index] || ({})
                         icon.name: "video-card"
                         text: modelData.name ?? ""
-                        trailing: Sparkline { health: page.health; most: 100; series: "gpu:" + (page.o.processors[gpuRow.index]?.name ?? "") }
+                        trailing: Sparkline { health: page.health; most: 100; series: "gpu:" + (page.overview.processors[gpuRow.index]?.name ?? "") }
                         description: [modelData.usage >= 0 ? (modelData.kind === "npu" ? qsTr("NPU %1") : qsTr("GPU %1")).arg(page.percent(modelData.usage)) : "",
                                       modelData.mem >= 0 ? qsTr("memory %1").arg(page.percent(modelData.mem)) : "",
                                       modelData.enc >= 0 ? qsTr("encoder %1").arg(page.percent(modelData.enc)) : "",
@@ -272,7 +258,6 @@ Kirigami.ScrollablePage {
             health: page.health
         }
 
-        // ---- Cameras ----
         ColumnLayout {
             visible: page.tab === "cameras"
             Layout.fillWidth: true
@@ -282,7 +267,6 @@ Kirigami.ScrollablePage {
                 model: page.health.cameras.length
                 ColumnLayout {
                     id: cam
-                    // By index, so each row updates in place with every reading.
                     required property int index
                     readonly property var modelData: page.health.cameras[index] || ({})
                     readonly property bool online: modelData.state === "online"
@@ -330,12 +314,10 @@ Kirigami.ScrollablePage {
             }
         }
 
-        // ---- Storage ----
         ColumnLayout {
             visible: page.tab === "storage"
             Layout.fillWidth: true
             spacing: 0
-            // Asked for when first looked at.
             Loader {
                 id: recordedDays
                 Layout.fillWidth: true
@@ -358,7 +340,6 @@ Kirigami.ScrollablePage {
                             text: qsTr("%1 of recordings · %2 per hour").arg(App.bytes(page.storage.usage)).arg(App.bytes(page.storage.bandwidth))
                             font.bold: true
                         }
-                        // Each camera's share of the recordings, side by side.
                         Row {
                             id: shares
                             Layout.fillWidth: true
@@ -366,7 +347,6 @@ Kirigami.ScrollablePage {
                             Repeater {
                                 model: page.storage.rows.length
                                 Rectangle {
-                                    // By index, so each row updates in place with every reading.
                                     readonly property var modelData: page.storage.rows[index] || ({})
                                     required property int index
                                     width: shares.width * (modelData.share ?? 0)
@@ -389,7 +369,6 @@ Kirigami.ScrollablePage {
                     model: page.health.storageKnown ? page.storage.rows.length : 0
                     FormCard.AbstractFormDelegate {
                         id: share
-                        // By index, so each row updates in place with every reading.
                         readonly property var modelData: page.storage.rows[index] || ({})
                         required property int index
                         background: null
@@ -421,12 +400,11 @@ Kirigami.ScrollablePage {
             FormCard.FormHeader { title: qsTr("Disks") }
             FormCard.FormCard {
                 Repeater {
-                    model: page.o.disks.length
+                    model: page.overview.disks.length
                     FormCard.AbstractFormDelegate {
                         id: disk
-                        // By index, so each row updates in place with every reading.
                         required property int index
-                        readonly property var modelData: page.o.disks[index] || ({})
+                        readonly property var modelData: page.overview.disks[index] || ({})
                         background: null
                         contentItem: ColumnLayout {
                             Controls.Label { text: disk.modelData.path ?? ""; font.bold: true }
@@ -441,7 +419,6 @@ Kirigami.ScrollablePage {
             }
         }
 
-        // ---- Logs ----
         ColumnLayout {
             visible: page.tab === "logs"
             Layout.fillWidth: true

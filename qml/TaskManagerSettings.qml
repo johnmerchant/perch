@@ -1,7 +1,6 @@
 import org.kde.kirigamiaddons.formcard as FormCard
 import dev.johnmerchant.perch
 
-// What Perch shows on its icon in the task manager.
 FormCard.FormCard {
     FormCard.FormSwitchDelegate {
         text: qsTr("Alerts to review on the icon")

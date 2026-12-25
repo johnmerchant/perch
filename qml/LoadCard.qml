@@ -6,12 +6,10 @@ import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 import dev.johnmerchant.perch
 
-// The server's CPU and memory over the last hours, on one chart.
 Kirigami.AbstractCard {
     id: card
     required property FrigateHealth health
-    /// How long the chart covers, in words.
-    property string span
+    property string coveredTime
 
     Layout.fillWidth: true
 
@@ -43,7 +41,7 @@ Kirigami.AbstractCard {
             Figure { name: qsTr("CPU"); value: card.health.overview.cpu; color: Kirigami.Theme.highlightColor }
             Figure { name: qsTr("Memory"); value: card.health.overview.mem; color: Kirigami.Theme.textColor; dashed: true }
             Item { Layout.fillWidth: true }
-            Controls.Label { Layout.alignment: Qt.AlignTop; text: card.span; font: Kirigami.Theme.smallFont; opacity: 0.7 }
+            Controls.Label { Layout.alignment: Qt.AlignTop; text: card.coveredTime; font: Kirigami.Theme.smallFont; opacity: 0.7 }
         }
         RowLayout {
             spacing: Kirigami.Units.smallSpacing

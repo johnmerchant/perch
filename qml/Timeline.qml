@@ -4,17 +4,10 @@ import QtQuick
 import org.kde.kirigami as Kirigami
 import dev.johnmerchant.perch
 
-// One camera's lane on History's timeline: motion as grey bars, review
-// items as cards with their thumbnails (thin coloured spans when small);
-// the pointer over it previews the recorded frame there (HistoryPage
-// shows it).
-// Click or drag and let go to play from there; the wheel pans, Ctrl+wheel
-// zooms. `timeline` (Rust) says where everything goes.
 Item {
     id: line
     required property TimelineView timeline
     required property string camera
-    /// "small", "medium" or "large".
     property string size: "medium"
     property bool highlighted: false
 
@@ -28,7 +21,6 @@ Item {
         radius: Kirigami.Units.cornerRadius
     }
 
-    // Motion, for the stretch around the window.
     FrigateRequest {
         id: motionList
         auto: true
@@ -42,15 +34,14 @@ Item {
             required property real motion
             x: (start_time - line.timeline.start) * line.timeline.scale
             width: Math.max(1, line.timeline.motionScale * line.timeline.scale - 1)
-            // Frigate scales each hour's motion from 0; any bucket had some.
-            height: line.height * (line.size === "small" ? 0.8 : 0.5) * Math.max(0.1, motion / 100)
+            readonly property real leastShown: 0.1
+            height: line.height * (line.size === "small" ? 0.8 : 0.5) * Math.max(leastShown, motion / 100)
             anchors.bottom: parent.bottom
             color: Kirigami.Theme.disabledTextColor
             opacity: 0.5
         }
     }
 
-    // Under the cards: hovering previews, letting go plays.
     MouseArea {
         id: mouse
         anchors.fill: parent
@@ -70,7 +61,6 @@ Item {
         onWheel: event => line.timeline.wheel(event.angleDelta.y, event.angleDelta.x, event.modifiers, scroll.point.position.x / line.width)
     }
 
-    // Review items.
     Repeater {
         model: line.timeline.lanes[line.camera] || []
         TimelineCard {
@@ -84,8 +74,8 @@ Item {
         }
     }
 
-    // The moment under the pointer.
     Rectangle {
+        id: pointedMoment
         visible: mouse.containsMouse || mouse.pressed
         x: mouse.mouseX
         width: 1
