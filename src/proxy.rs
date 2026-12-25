@@ -1,15 +1,3 @@
-//! A loopback HTTP server for Qt's media player, which cannot send Frigate's
-//! login token. It listens on 127.0.0.1 on a random port, answers only paths
-//! under a random secret (so other local users cannot borrow the session),
-//! and serves:
-//!
-//! - `/<secret>/f/<path>`: GET `<path>` from Frigate with the token, passing
-//!   Range through so clips seek and HLS (`/vod/...`) works.
-//! - `/<secret>/live/<stream>`: a camera's live stream as one endless
-//!   Matroska file, bridged from go2rtc's MSE WebSocket (see `matroska`).
-//! - `/<secret>/preroll/<clip>`: a clip pre-roll keeps (see `preroll`),
-//!   which needs no Frigate.
-
 use crate::{matroska, pictures, preroll, session, stream_info};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
@@ -19,52 +7,41 @@ use std::sync::mpsc;
 use std::sync::{Mutex, OnceLock};
 use tiny_http::{Header, Response, Server, StatusCode};
 
-/// The codecs offered to go2rtc: H.264 and H.265 video only where this
-/// system's `FFmpeg` decodes them (see `set_video_codecs`), and the audio
-/// codecs it always has.
 const H264: &str = "avc1.640029,avc1.64002A,avc1.640033";
 const H265: &str = "hvc1.1.6.L153.B0";
-const AUDIO: &str = "mp4a.40.2,mp4a.40.5,flac,opus";
+const AUDIO_FFMPEG_ALWAYS_DECODES: &str = "mp4a.40.2,mp4a.40.5,flac,opus";
 
 static DECODES_H264: AtomicBool = AtomicBool::new(true);
 static DECODES_H265: AtomicBool = AtomicBool::new(true);
 
-/// Streams go2rtc could not send in any codec offered: they need a codec
-/// this system cannot decode.
-static UNPLAYABLE: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
-/// Why each live stream last failed to open, until it opens.
-static PROBLEMS: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
+static STREAMS_IN_UNDECODABLE_CODECS: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+static WHY_STREAMS_FAILED: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
 
-/// Note why `stream` failed to open, logging it when the reason is new
-/// (the player retries, and the log needn't repeat every time).
-fn failed(stream: &str, why: &str) {
-    let mut problems = crate::sync::lock(&PROBLEMS);
-    if problems.get(stream).map(String::as_str) != Some(why) {
+fn note_failure(stream: &str, why: &str) {
+    let mut problems = crate::sync::lock(&WHY_STREAMS_FAILED);
+    let same_as_last_try = problems.get(stream).map(String::as_str) == Some(why);
+    if !same_as_last_try {
         log::warn!("live video {stream}: {why}");
         problems.insert(stream.to_owned(), why.to_owned());
     }
 }
 
-/// The stream a live URL plays.
 pub fn stream_of(url: &str) -> Option<String> {
     url.split_once("/live/")
         .map(|(_, stream)| percent_decode(stream))
 }
 
-/// Why the live stream at `url` (a `live_url`) last failed to open, in
-/// words for the tile; empty when it has not failed.
 pub fn problem(url: &str) -> String {
     let Some(stream) = stream_of(url) else {
         return String::new();
     };
-    crate::sync::lock(&PROBLEMS)
+    crate::sync::lock(&WHY_STREAMS_FAILED)
         .get(&stream)
         .map(String::as_str)
         .map(explain)
         .unwrap_or_default()
 }
 
-/// A WebSocket failure as the tile says it.
 fn explain(why: &str) -> String {
     if why.contains("401") || why.contains("403") {
         format!("Frigate refused the live stream ({why})")
@@ -75,24 +52,27 @@ fn explain(why: &str) -> String {
     }
 }
 
-/// Which video codecs the media player can decode.
 pub fn set_video_codecs(h264: bool, h265: bool) {
     DECODES_H264.store(h264, Ordering::Relaxed);
     DECODES_H265.store(h265, Ordering::Relaxed);
 }
 
 fn mse_codecs(h264: bool, h265: bool) -> String {
-    [(h264, H264), (h265, H265), (true, AUDIO)]
-        .iter()
-        .filter(|(on, _)| *on)
-        .map(|(_, c)| *c)
-        .collect::<Vec<_>>()
-        .join(",")
+    [
+        (h264, H264),
+        (h265, H265),
+        (true, AUDIO_FFMPEG_ALWAYS_DECODES),
+    ]
+    .iter()
+    .filter(|(on, _)| *on)
+    .map(|(_, c)| *c)
+    .collect::<Vec<_>>()
+    .join(",")
 }
 
-/// The stream a live URL plays needs a codec this system cannot decode.
 pub fn unplayable(url: &str) -> bool {
-    stream_of(url).is_some_and(|stream| crate::sync::lock(&UNPLAYABLE).contains(&stream))
+    stream_of(url)
+        .is_some_and(|stream| crate::sync::lock(&STREAMS_IN_UNDECODABLE_CODECS).contains(&stream))
 }
 
 struct Proxy {
@@ -102,7 +82,7 @@ struct Proxy {
 
 static PROXY: OnceLock<Option<Proxy>> = OnceLock::new();
 
-fn random_secret() -> Option<String> {
+fn secret_from_other_local_users() -> Option<String> {
     let mut bytes = [0u8; 16];
     getrandom::fill(&mut bytes).ok()?;
     Some(bytes.iter().fold(String::new(), |mut s, b| {
@@ -111,8 +91,6 @@ fn random_secret() -> Option<String> {
     }))
 }
 
-/// Start the server once; later calls do nothing. If it cannot start, live
-/// video and recordings fail to open (and say so) rather than Perch.
 pub fn start() {
     PROXY.get_or_init(|| {
         let proxy = serve();
@@ -126,8 +104,7 @@ pub fn start() {
 fn serve() -> Option<Proxy> {
     let server = Server::http("127.0.0.1:0").ok()?;
     let port = server.server_addr().to_ip()?.port();
-    // Without a secret other local users could borrow the session.
-    let secret = random_secret()?;
+    let secret = secret_from_other_local_users()?;
     let prefix = format!("/{secret}/");
     std::thread::Builder::new()
         .name("media-proxy".into())
@@ -141,7 +118,6 @@ fn serve() -> Option<Proxy> {
     Some(Proxy { port, secret })
 }
 
-/// Where the proxy answers; port 0 (nothing) if it is not running.
 fn base() -> String {
     match PROXY.get() {
         Some(Some(p)) => format!("http://127.0.0.1:{}/{}", p.port, p.secret),
@@ -149,8 +125,6 @@ fn base() -> String {
     }
 }
 
-/// A URL the media player can open for a Frigate path such as
-/// `/vod/front/start/1/end/2/index.m3u8`.
 pub fn media_url(path: &str) -> String {
     format!("{}/f{path}", base())
 }
@@ -159,7 +133,6 @@ pub fn live_url(stream: &str) -> String {
     format!("{}/live/{}", base(), percent_encode(stream))
 }
 
-/// A clip `preroll` keeps.
 pub fn clip_url(id: i32) -> String {
     format!("{}/preroll/{id}", base())
 }
@@ -230,13 +203,17 @@ fn forward(request: tiny_http::Request, path: &str) -> Result<(), session::BoxEr
             }
         }
     }
-    // A camera's latest picture, wanted by the health watch too: keep it.
-    if status == 200 && !resp.headers().contains_key(pictures::OFFLINE_HEADER) {
-        if let Some(camera) = pictures::wanted(path) {
+    if status == 200
+        && !resp
+            .headers()
+            .contains_key(pictures::STAND_IN_FOR_OFFLINE_HEADER)
+    {
+        let wanted_by_the_health_watch = pictures::wanted(path);
+        if let Some(camera) = wanted_by_the_health_watch {
             let bytes = resp
                 .into_body()
                 .into_with_config()
-                .limit(pictures::LARGEST)
+                .limit(pictures::LARGEST_PICTURE_BYTES)
                 .read_to_vec()?;
             pictures::offer(&camera, &bytes);
             let length = bytes.len();
@@ -262,8 +239,6 @@ fn forward(request: tiny_http::Request, path: &str) -> Result<(), session::BoxEr
     Ok(())
 }
 
-/// Live video from a channel, repacked, as a reader the HTTP response can
-/// stream.
 struct ChannelReader {
     rx: mpsc::Receiver<Vec<u8>>,
     repack: matroska::Repack,
@@ -273,13 +248,12 @@ struct ChannelReader {
 
 impl Read for ChannelReader {
     fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
-        // A piece may complete no frame.
         while self.pos >= self.buf.len() {
             let piece = self.rx.recv().ok();
-            let Some(piece) = piece.and_then(|p| self.repack.feed(p)) else {
+            let Some(maybe_no_whole_frame) = piece.and_then(|p| self.repack.feed(p)) else {
                 return Ok(0);
             };
-            self.buf = piece;
+            self.buf = maybe_no_whole_frame;
             self.pos = 0;
         }
         let n = out.len().min(self.buf.len() - self.pos);
@@ -289,8 +263,6 @@ impl Read for ChannelReader {
     }
 }
 
-/// The bytes a Range header asks for of `len`, first and last; None when it
-/// asks for none there are. Anything but one plain range is all of them.
 fn byte_range(header: Option<&str>, len: u64) -> Option<(u64, u64)> {
     let last = len.checked_sub(1)?;
     let all = Some((0, last));
@@ -342,35 +314,26 @@ fn kept_clip(request: tiny_http::Request, id: &str) -> Result<(), session::BoxEr
         usize::try_from(size).ok(),
         None,
     );
-    // The player wants to know the length.
-    request.respond(response.with_chunked_threshold(usize::MAX))?;
+    let with_its_length_told = response.with_chunked_threshold(usize::MAX);
+    request.respond(with_its_length_told)?;
     Ok(())
 }
 
-/// Why go2rtc gives no video for a stream.
 pub enum Refusal {
-    /// Frigate (or go2rtc) could not be reached for it.
     Unreachable(String),
-    /// go2rtc said no: no such stream, or none of its codecs offered.
     Refused(String),
-    /// It hung up without a word.
     Closed,
     Broken(tungstenite::Error),
 }
 
-/// Open the WebSocket for a stream's live video.
 pub fn dial(s: &session::Session, stream: &str) -> Result<session::Socket, Refusal> {
     let path = format!("/live/mse/api/ws?src={}", percent_encode(stream));
     s.websocket(&path).map_err(|e| {
-        // The player tries again, backing off, and the tile says why.
-        failed(stream, &e.to_string());
+        note_failure(stream, &e.to_string());
         Refusal::Unreachable(e.to_string())
     })
 }
 
-/// Ask for the video in a codec this system plays. go2rtc answers with the
-/// codec it chose, or an error when the camera's codec is not among those
-/// offered. Any video that came with the answer is returned.
 pub fn negotiate(ws: &mut session::Socket, stream: &str) -> Result<Option<Vec<u8>>, Refusal> {
     let codecs = mse_codecs(
         DECODES_H264.load(Ordering::Relaxed),
@@ -385,8 +348,11 @@ pub fn negotiate(ws: &mut session::Socket, stream: &str) -> Result<Option<Vec<u8
             tungstenite::Message::Text(t) => {
                 let v: serde_json::Value = serde_json::from_str(&t).unwrap_or_default();
                 if v["type"] == "mse" {
-                    crate::sync::lock(&UNPLAYABLE).remove(stream);
-                    if crate::sync::lock(&PROBLEMS).remove(stream).is_some() {
+                    crate::sync::lock(&STREAMS_IN_UNDECODABLE_CODECS).remove(stream);
+                    if crate::sync::lock(&WHY_STREAMS_FAILED)
+                        .remove(stream)
+                        .is_some()
+                    {
                         log::info!("live video {stream}: playing again");
                     }
                     return Ok(None);
@@ -395,9 +361,9 @@ pub fn negotiate(ws: &mut session::Socket, stream: &str) -> Result<Option<Vec<u8
                 if v["type"] == "error" {
                     let message = v["value"].as_str().unwrap_or("").to_owned();
                     if message.to_lowercase().contains("codec") {
-                        crate::sync::lock(&UNPLAYABLE).insert(stream.to_owned());
+                        crate::sync::lock(&STREAMS_IN_UNDECODABLE_CODECS).insert(stream.to_owned());
                     }
-                    failed(stream, &format!("go2rtc: {message}"));
+                    note_failure(stream, &format!("go2rtc: {message}"));
                     let _ = ws.close(None);
                     return Err(Refusal::Refused(message));
                 }
@@ -409,7 +375,6 @@ pub fn negotiate(ws: &mut session::Socket, stream: &str) -> Result<Option<Vec<u8
     }
 }
 
-/// Answer with `stream`'s live video, as it comes from `rx`.
 fn stream_video(
     request: tiny_http::Request,
     stream: &str,
@@ -432,16 +397,17 @@ fn stream_video(
     Ok(())
 }
 
+const CHUNKS_BEFORE_THE_BRIDGE_BLOCKS: usize = 256;
+
 fn live(request: tiny_http::Request, stream: &str) -> Result<(), session::BoxError> {
     let Some(s) = session::current() else {
         request.respond(Response::empty(503))?;
         return Ok(());
     };
-    // Pre-roll may be downloading this stream already: one is enough.
-    if let Some(rx) = preroll::join(stream) {
+    let already_downloading = preroll::join(stream);
+    if let Some(rx) = already_downloading {
         return stream_video(request, stream, rx);
     }
-    // Tell the player of a refusal before any video.
     let opened = dial(&s, stream).and_then(|mut ws| {
         let first = negotiate(&mut ws, stream)?;
         Ok((ws, first))
@@ -462,9 +428,7 @@ fn live(request: tiny_http::Request, stream: &str) -> Result<(), session::BoxErr
         }
         Err(Refusal::Broken(e)) => return Err(e.into()),
     };
-    // A few seconds of video at most; if the player stops reading, the
-    // bridge blocks rather than buffering without bound.
-    let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(256);
+    let (tx, rx) = mpsc::sync_channel::<Vec<u8>>(CHUNKS_BEFORE_THE_BRIDGE_BLOCKS);
     if let Some(data) = first {
         let _ = tx.send(data);
     }
@@ -473,8 +437,9 @@ fn live(request: tiny_http::Request, stream: &str) -> Result<(), session::BoxErr
         loop {
             match ws.read() {
                 Ok(tungstenite::Message::Binary(data)) => {
-                    if !hand_on(&tx, data.to_vec()) {
-                        break; // the player hung up, or stopped reading
+                    let player_is_reading = hand_on(&tx, data.to_vec());
+                    if !player_is_reading {
+                        break;
                     }
                 }
                 Ok(tungstenite::Message::Text(t)) => {
@@ -496,12 +461,8 @@ fn live(request: tiny_http::Request, stream: &str) -> Result<(), session::BoxErr
     stream_video(request, stream, rx)
 }
 
-/// How long a live bridge waits for a player that has stopped reading
-/// (paused, or stuck) before it lets go of Frigate's stream.
-const STALLED: std::time::Duration = std::time::Duration::from_secs(20);
+const PLAYER_STALLED_AFTER: std::time::Duration = std::time::Duration::from_secs(20);
 
-/// Pass a chunk to the player; false once it has hung up or not taken
-/// anything for `STALLED`, so no bridge holds a stream open for nobody.
 fn hand_on(tx: &mpsc::SyncSender<Vec<u8>>, data: Vec<u8>) -> bool {
     let since = std::time::Instant::now();
     let mut data = data;
@@ -510,7 +471,7 @@ fn hand_on(tx: &mpsc::SyncSender<Vec<u8>>, data: Vec<u8>) -> bool {
             Ok(()) => return true,
             Err(mpsc::TrySendError::Disconnected(_)) => return false,
             Err(mpsc::TrySendError::Full(back)) => {
-                if since.elapsed() >= STALLED {
+                if since.elapsed() >= PLAYER_STALLED_AFTER {
                     return false;
                 }
                 data = back;
@@ -536,8 +497,6 @@ pub(crate) fn percent_decode(s: &str) -> String {
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
-        // On bytes: "%" may be followed by part of a multi-byte character,
-        // and slicing the str there would panic.
         if bytes[i] == b'%' {
             let hex = |at: usize| bytes.get(at).and_then(|b| char::from(*b).to_digit(16));
             if let (Some(hi), Some(lo)) = (hex(i + 1), hex(i + 2)) {
@@ -568,27 +527,27 @@ mod tests {
     fn a_live_stream_says_why_it_failed_until_it_plays() {
         let url = live_url("problem cam");
         assert_eq!(problem(&url), "");
-        failed("problem cam", "HTTP error: 401 Unauthorized");
+        note_failure("problem cam", "HTTP error: 401 Unauthorized");
         assert!(
             problem(&url).starts_with("Frigate refused"),
             "{}",
             problem(&url)
         );
-        failed("problem cam", "IO error: connection refused");
+        note_failure("problem cam", "IO error: connection refused");
         assert_eq!(problem(&url), "IO error: connection refused");
-        crate::sync::lock(&PROBLEMS).remove("problem cam");
+        crate::sync::lock(&WHY_STREAMS_FAILED).remove("problem cam");
         assert_eq!(problem(&url), "");
     }
 
     #[test]
-    fn decodes_percent_before_any_character() {
+    fn a_percent_before_a_multi_byte_character_is_kept() {
         assert_eq!(percent_decode("%🐦"), "%🐦");
         assert_eq!(percent_decode("a%4"), "a%4");
         assert_eq!(percent_decode("%41%2f"), "A/");
     }
 
     #[test]
-    fn ranges_of_a_clip() {
+    fn a_range_that_is_not_one_plain_range_is_the_whole_clip() {
         let r = |h: &str| byte_range(Some(h), 100);
         assert_eq!(byte_range(None, 100), Some((0, 99)));
         assert_eq!(r("bytes=0-"), Some((0, 99)));
@@ -613,10 +572,16 @@ mod tests {
     }
 
     #[test]
-    fn codecs_offered() {
-        assert_eq!(mse_codecs(true, true), format!("{H264},{H265},{AUDIO}"));
-        assert_eq!(mse_codecs(true, false), format!("{H264},{AUDIO}"));
-        assert_eq!(mse_codecs(false, false), AUDIO);
+    fn only_video_codecs_that_decode_are_offered() {
+        assert_eq!(
+            mse_codecs(true, true),
+            format!("{H264},{H265},{AUDIO_FFMPEG_ALWAYS_DECODES}")
+        );
+        assert_eq!(
+            mse_codecs(true, false),
+            format!("{H264},{AUDIO_FFMPEG_ALWAYS_DECODES}")
+        );
+        assert_eq!(mse_codecs(false, false), AUDIO_FFMPEG_ALWAYS_DECODES);
     }
 
     #[test]
