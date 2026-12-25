@@ -14,7 +14,6 @@ FormCard.AboutPage {
         bugAddress: "https://github.com/johnmerchant/perch/issues",
         version: Application.version,
         otherText: App.client.version ? qsTr("Connected to Frigate %1").arg(App.client.version) : "",
-        // From git (tools/contributors.sh), built in.
         authors: App.client.aboutPeople(qsTr("Author"), qsTr("Contributor")),
         credits: [],
         translators: [],

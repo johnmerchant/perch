@@ -1,17 +1,13 @@
-// One camera's last 24 hours: review items as marks (alerts red,
-// detections amber) on a strip with an hour scale and "now" at the right
-// end. Click near a mark to pick it. No Plasma import, so it can be drawn
-// headless.
 import QtQuick
 import org.kde.kirigami as Kirigami
 
 Item {
     id: strip
 
-    /// Review items (the applet's status `recent`): start, end, severity.
     property var items: []
     property real now: Date.now() / 1000
-    readonly property real span: 86400
+    readonly property real daySeconds: 86400
+    readonly property real tickSeconds: 21600
 
     signal picked(var item)
 
@@ -19,7 +15,7 @@ Item {
     Accessible.role: Accessible.Chart
     Accessible.name: items.length + " items in the last 24 hours"
 
-    function xOf(t) { return (t - (now - span)) / span * width }
+    function xOf(t) { return (t - (now - daySeconds)) / daySeconds * width }
 
     Rectangle {
         anchors { left: parent.left; right: parent.right; top: parent.top }
@@ -27,12 +23,11 @@ Item {
         radius: Kirigami.Units.cornerRadius
         color: Qt.alpha(Kirigami.Theme.textColor, 0.08)
     }
-    // Every 6 hours, a tick with its time of day.
     Repeater {
         model: 4
         Item {
             required property int index
-            readonly property real t: Math.ceil((strip.now - strip.span) / 21600) * 21600 + index * 21600
+            readonly property real t: Math.ceil((strip.now - strip.daySeconds) / strip.tickSeconds) * strip.tickSeconds + index * strip.tickSeconds
             x: strip.xOf(t)
             visible: x >= 0 && x <= strip.width
             Rectangle { width: 1; height: Kirigami.Units.gridUnit; color: Qt.alpha(Kirigami.Theme.textColor, 0.25) }
@@ -62,14 +57,13 @@ Item {
         anchors.fill: parent
         cursorShape: strip.items.length ? Qt.PointingHandCursor : Qt.ArrowCursor
         onClicked: mouse => {
-            // The nearest item, if one is within a few pixels.
-            let best = null, dist = Kirigami.Units.gridUnit * 0.6
+            let nearest = null, nearestDistance = Kirigami.Units.gridUnit * 0.6
             for (const it of strip.items) {
                 const x0 = strip.xOf(it.start), x1 = Math.max(x0 + 3, strip.xOf(it.end || strip.now))
                 const d = mouse.x < x0 ? x0 - mouse.x : mouse.x > x1 ? mouse.x - x1 : 0
-                if (d < dist) { dist = d; best = it }
+                if (d < nearestDistance) { nearestDistance = d; nearest = it }
             }
-            if (best) strip.picked(best)
+            if (nearest) strip.picked(nearest)
         }
     }
 }

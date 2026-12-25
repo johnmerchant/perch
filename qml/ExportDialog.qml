@@ -4,9 +4,6 @@ import org.kde.kirigami as Kirigami
 import org.kde.kirigamiaddons.formcard as FormCard
 import dev.johnmerchant.perch
 
-// Ask Frigate to export a camera's recordings over a period: a day and two
-// times, checked against the recordings first; from Frigate 0.18, into a
-// case.
 FormCard.FormCardDialog {
     id: dialog
     property string camera

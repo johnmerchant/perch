@@ -8,25 +8,18 @@ import org.kde.kirigami as Kirigami
 import org.kde.kirigamiaddons.dateandtime as DateAndTime
 import dev.johnmerchant.perch
 
-// Recordings on a timeline, a lane for every camera: one camera playing,
-// or all of them side by side at the same moment ("" for all). The
-// timeline zooms from a day to minutes and pans across days; review items
-// are cards on their camera's lane, and scrubbing a lane previews it.
 Kirigami.Page {
     id: page
     property string camera: App.cameras.length > 1 ? "" : (App.cameras[0] || "")
     readonly property bool all: camera === "" && App.cameras.length > 1
-    /// Play from this moment when the page opens (Unix seconds), or 0.
     property real initialTime: 0
     property real playStart: 0
-    readonly property real window: 600 // seconds of recording per request
-    /// The lanes: "small" (coloured spans), "medium" or "large" (cards).
+    readonly property real stretchSeconds: 600
+    readonly property int recordingLagSeconds: 30
     property string laneSize: App.settings.historyLanes
     readonly property real laneHeight: Kirigami.Units.gridUnit * (laneSize === "small" ? 1.6 : laneSize === "large" ? 6 : 3.5)
     property alias timelineView: tl
 
-    /// What is shown and where (Rust): the window, ticks, cards, filters,
-    /// the scrub preview and quiet stretches.
     TimelineView {
         id: tl
         laneWidth: axis.width
@@ -36,54 +29,43 @@ Kirigami.Page {
         onSkipToChanged: if (tl.skipTo > 0) page.playFrom(tl.skipTo, false)
     }
 
-    // Every camera's review items over the days the window touches.
     FrigateRequest {
         id: reviewList
         auto: true
         path: "/api/review" + App.client.query({ limit: 2000, after: tl.rangeStart, before: tl.rangeEnd })
         onFinished: tl.setReviews(reviewList.ok ? reviewList.result : [])
     }
-    // The frame being fetched for the scrub preview: shown once it is in.
     Image {
+        id: fetchesScrubPreview
         visible: false
         source: tl.previewLoading
         asynchronous: true
         onStatusChanged: if (status === Image.Ready || status === Image.Error) tl.previewLoaded(status === Image.Ready)
     }
 
-    /// The wall-clock time playing: the single video's, or the furthest
-    /// along of the grid's (sampled, as Repeater items are not bindable).
     readonly property real clock: all ? gridPlayback.clock : video.wallClock
     readonly property bool playing: all ? gridPlayback.playing : video.playing
     onClockChanged: tl.follow(playStart > 0 ? clock : 0)
-    /// The grid's tiles report here (Rust); it keeps the grid's clock and
-    /// says when every camera is done with the stretch.
     GridPlayback {
         id: gridPlayback
-        // Later, not inside the tile's report: moving on changes its sources.
-        onDoneChanged: if (done) Qt.callLater(page.tileEnded)
+        onDoneChanged: if (done) Qt.callLater(page.playNextStretchOnceAllDone)
     }
     onPlayStartChanged: gridPlayback.reset(playStart, tiles.count)
-    /// The grid pauses and plays together: each tile follows this.
     signal gridPlay(bool play)
 
-    // The desktop's own playback controls (see VideoView), here for
-    // one camera or all, stretch after stretch.
     RecordingPlayer {
         id: recording
-        /// The time playing, to 5 seconds: what it shows is looked up again
-        /// only as this changes.
-        readonly property real moment: Math.floor(page.clock / 5) * 5
+        readonly property int lookUpSeconds: 5
+        readonly property real moment: Math.floor(page.clock / lookUpSeconds) * lookUpSeconds
         readonly property string shown: tl.happeningAt(moment, page.all ? "" : page.camera)
-        /// Played to the end, with no more recorded yet.
         readonly property bool finished: !page.all && video.player.mediaStatus === MediaPlayer.EndOfMedia
-                                         && page.playStart + page.window >= Date.now() / 1000 - 30
+                                         && page.playStart + page.stretchSeconds >= Date.now() / 1000 - page.recordingLagSeconds
         open: App.settings.mediaControls && page.playStart > 0 && !finished && page.Window.visibility !== Window.Hidden
         playing: page.playing
         title: shown !== "" ? qsTr("%1 detected").arg(shown) : qsTr("Recording")
         subtitle: App.whereAndWhen(page.all ? qsTr("All Cameras") : App.client.cameraName(page.camera), moment)
         position: page.clock - page.playStart
-        length: Math.min(page.window, Date.now() / 1000 - page.playStart)
+        length: Math.min(page.stretchSeconds, Date.now() / 1000 - page.playStart)
         rate: App.settings.historySpeed
         canSkip: true
         onPlay: if (!page.playing) page.togglePlay()
@@ -93,8 +75,8 @@ Kirigami.Page {
         onRaise: App.window.showMain()
     }
 
-    // Skip ahead over stretches where nothing shown happens.
     Timer {
+        id: skipsQuietStretches
         interval: 1000
         repeat: true
         running: App.settings.historySkipQuiet && page.playing
@@ -105,7 +87,6 @@ Kirigami.Page {
     readonly property string windowTitle: title + " · " + App.day(tl.dayStart)
     padding: 0
 
-    /// Watch one camera alone from where the grid is (or from `time`).
     function focusCamera(cam: string, time: real): void {
         const t = time || (playStart > 0 ? clock : 0)
         camera = cam
@@ -115,27 +96,21 @@ Kirigami.Page {
         if (!all) { video.playing ? video.player.pause() : video.player.play(); return }
         gridPlay(!gridPlayback.playing)
     }
-    // The grid moves on to the next stretch once every camera is done
-    // with this one (one with no recordings ends at once).
-    function tileEnded(): void {
-        if (playStart === 0 || playStart + window >= Date.now() / 1000 - 30 || !gridPlayback.done) return
-        playFrom(playStart + window, false)
+    function playNextStretchOnceAllDone(): void {
+        if (playStart === 0 || playStart + stretchSeconds >= Date.now() / 1000 - recordingLagSeconds || !gridPlayback.done) return
+        playFrom(playStart + stretchSeconds, false)
     }
-    /// Play from `t` (no later than just recorded), moving the timeline
-    /// to `show` it; otherwise it pages along only if the playhead was in
-    /// view.
     function playFrom(t: real, show: bool): void {
-        playStart = show ? tl.reveal(t) : Math.min(t, Date.now() / 1000 - 30)
+        playStart = show ? tl.reveal(t) : Math.min(t, Date.now() / 1000 - recordingLagSeconds)
     }
-    /// Play the next (1) or previous (-1) review item shown.
     function jump(direction: int): void {
         const start = tl.nextEvent(playStart > 0 ? clock : tl.start, direction, all ? "" : camera)
         if (start >= 0) playFrom(start - 5, true)
     }
 
     function pickDate(): void {
-        datePicker.active = true
-        const popup = datePicker.item as DateAndTime.DatePopup
+        pickerWithoutLoopingMaximumDate.active = true
+        const popup = pickerWithoutLoopingMaximumDate.item as DateAndTime.DatePopup
         popup.open()
     }
 
@@ -145,7 +120,6 @@ Kirigami.Page {
         if (initialTime > 0) playFrom(initialTime - 5, true)
     }
 
-    // Keys, while this page is in front.
     Shortcut { enabled: page.isCurrentPage; sequence: "Space"; onActivated: page.togglePlay() }
     Shortcut { enabled: page.isCurrentPage; sequence: ","; onActivated: page.jump(-1) }
     Shortcut { enabled: page.isCurrentPage; sequence: "."; onActivated: page.jump(1) }
@@ -184,10 +158,8 @@ Kirigami.Page {
         }
     ]
 
-    // No maximumDate: with one set, Kirigami Addons 1.16's calendar loops
-    // forever trying to add months past it. Future days clamp to today.
     Loader {
-        id: datePicker
+        id: pickerWithoutLoopingMaximumDate
         active: false
         sourceComponent: DateAndTime.DatePopup {
             value: new Date(tl.dayStart * 1000)
@@ -200,8 +172,6 @@ Kirigami.Page {
         anchors.fill: parent
         spacing: 0
 
-        // All cameras at the same moment, muted; double-click one to watch
-        // it alone.
         GridLayout {
             id: grid
             visible: page.all
@@ -227,11 +197,10 @@ Kirigami.Page {
                     playbackRate: App.settings.historySpeed
                     fallbackImage: page.playStart > 0 ? "" : App.client.mediaUrl("/api/" + modelData + "/latest.webp?height=360")
                     sources: page.playStart > 0
-                             ? App.client.recordingSources(modelData, page.playStart, Math.min(page.playStart + page.window, Date.now() / 1000))
+                             ? App.client.recordingSources(modelData, page.playStart, Math.min(page.playStart + page.stretchSeconds, Date.now() / 1000))
                              : []
                     startTime: page.playStart
                     onFullscreenRequested: page.focusCamera(modelData, 0)
-                    // What the grid needs to know, as it changes.
                     readonly property bool _showing: player.hasVideo && player.position > 0
                     readonly property bool _ended: player.mediaStatus === MediaPlayer.EndOfMedia
                     readonly property bool _idle: _error !== "" || !player.hasVideo
@@ -275,21 +244,19 @@ Kirigami.Page {
             Layout.fillHeight: true
             unavailableText: qsTr("No recording here")
             sources: page.playStart > 0 && !page.all
-                     ? App.client.recordingSources(page.camera, page.playStart, Math.min(page.playStart + page.window, Date.now() / 1000))
+                     ? App.client.recordingSources(page.camera, page.playStart, Math.min(page.playStart + page.stretchSeconds, Date.now() / 1000))
                      : []
             startTime: page.playStart
             shape: App.client.cameraAspect(page.camera)
             onFullscreenRequested: App.window.fullscreen(sources, false, page.playStart, player.position, recording.title, page.camera)
-            // The speed is remembered; the video's own button changes it too.
             onPlaybackRateChanged: App.settings.historySpeed = playbackRate
             Binding { target: video; property: "playbackRate"; value: App.settings.historySpeed }
             Connections {
                 target: video.player
                 function onMediaStatusChanged(): void {
-                    // Carry on into the next stretch of recording.
-                    if (video.player.mediaStatus === 6 /* EndOfMedia */ && page.playStart > 0
-                            && page.playStart + page.window < Date.now() / 1000 - 30)
-                        page.playFrom(page.playStart + page.window, false)
+                    if (video.player.mediaStatus === MediaPlayer.EndOfMedia && page.playStart > 0
+                            && page.playStart + page.stretchSeconds < Date.now() / 1000 - page.recordingLagSeconds)
+                        page.playFrom(page.playStart + page.stretchSeconds, false)
                 }
             }
             Kirigami.PlaceholderMessage {
@@ -308,7 +275,6 @@ Kirigami.Page {
             position: Controls.ToolBar.Footer
             contentItem: ColumnLayout {
                 RowLayout {
-                    // "All Cameras" first, when there is more than one.
                     Controls.ComboBox {
                         readonly property var keys: App.cameras.length > 1 ? [""].concat(App.cameras) : App.cameras
                         model: keys.map(k => k === "" ? qsTr("All Cameras") : App.client.cameraName(k))
@@ -371,7 +337,6 @@ Kirigami.Page {
                     }
                 }
                 RowLayout {
-                    // Zoom: the window's width.
                     Controls.ToolButton {
                         text: qsTr("1 h")
                         down: pressed || Math.abs(tl.span - 3600) < 1
@@ -401,7 +366,6 @@ Kirigami.Page {
                         Controls.ToolTip.visible: hovered
                     }
                     Kirigami.Separator { Layout.fillHeight: true }
-                    // Lane size.
                     Controls.ToolButton {
                         text: qsTr("S")
                         down: pressed || page.laneSize === "small"
@@ -424,7 +388,6 @@ Kirigami.Page {
                         Controls.ToolTip.visible: hovered
                     }
                     Kirigami.Separator { Layout.fillHeight: true }
-                    // What is shown; the counts are for the window.
                     Kirigami.Chip {
                         text: qsTr("Alerts (%1)").arg(tl.alertCount)
                         icon.name: "data-warning"
@@ -453,9 +416,6 @@ Kirigami.Page {
                     }
                     Item { Layout.fillWidth: true }
                 }
-                // A lane per camera, the times under the last. Picking a
-                // moment on one camera's lane watches that camera from
-                // there, unless all are playing together.
                 Controls.ScrollView {
                     Layout.fillWidth: true
                     Layout.preferredHeight: Math.min(lanes.implicitHeight, page.height * 0.45)
@@ -499,7 +459,6 @@ Kirigami.Page {
                                 }
                             }
                         }
-                        // The ticks down the lanes, and the playhead.
                         TimelineAxis {
                             id: axis
                             x: lanes.labelWidth
@@ -510,7 +469,6 @@ Kirigami.Page {
                         }
                     }
                 }
-                // The times, under the lanes however they scroll.
                 TimelineAxis {
                     Layout.fillWidth: true
                     Layout.leftMargin: lanes.labelWidth
@@ -522,10 +480,6 @@ Kirigami.Page {
         }
     }
 
-    // The recorded frame under the pointer while it scrubs a lane: over the
-    // video just above the toolbar, beside the pointer, so it hides neither
-    // the controls nor the lanes. Two pictures take turns: the last frame
-    // stays until the next has loaded, so it never blanks or spins.
     Kirigami.ShadowedRectangle {
         id: scrubPreview
         property bool aFront: true

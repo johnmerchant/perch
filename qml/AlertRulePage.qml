@@ -7,10 +7,8 @@ import org.kde.kirigami as Kirigami
 import org.kde.kirigamiaddons.formcard as FormCard
 import dev.johnmerchant.perch
 
-// Writing one rule for acting on alerts: when, and what to do.
 FormCard.FormCardPage {
     id: root
-    /// The rule to change, by its place in the setting; -1 for a new one.
     property int key: -1
     title: key < 0 ? qsTr("New Rule") : qsTr("Edit Rule")
 

@@ -5,15 +5,10 @@ import QtQuick.Controls as Controls
 import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 
-// The less used filters, behind one button that says how many are on. They
-// are built when it opens and gone when it closes.
 Controls.ToolButton {
     id: button
-    /// How many of the filters inside are on.
     required property int count
-    /// The filters, laid out in a column.
     required property Component filters
-    /// Turn them all off.
     signal cleared()
 
     icon.name: "view-filter"

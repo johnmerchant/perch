@@ -2,7 +2,6 @@ import QtQuick.Layouts
 import org.kde.kirigamiaddons.formcard as FormCard
 import dev.johnmerchant.perch
 
-// Settings: moving PTZ cameras with a gamepad.
 ColumnLayout {
     spacing: 0
 

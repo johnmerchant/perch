@@ -6,9 +6,6 @@ import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 import dev.johnmerchant.perch
 
-// Tracked objects: everything Frigate followed, filterable and searchable.
-// With no filter it is an overview, a row for each label. What to ask Frigate
-// for is worked out by `query` (ExploreQuery, in Rust).
 Kirigami.Page {
     id: page
     title: query.similarTo !== "" ? qsTr("Similar Objects")
@@ -23,38 +20,31 @@ Kirigami.Page {
     property alias zone: query.zone
     property alias subLabel: query.subLabel
     property alias plate: query.plate
-    /// One day's local midnight (Unix seconds), overriding the range; or 0.
     property alias day: query.day
     property alias range: query.range
     property alias favorites: query.favorites
     property alias search: query.search
-    /// Index into `sorts`.
     property alias sort: query.sort
-    /// A tracked object to find others like, by Frigate's semantic search.
     property alias similarTo: query.similarTo
     readonly property list<string> zones: Array.from(App.client.zonesFor(camera))
     readonly property list<string> subLabelNames: subLabels.ok ? Array.from(subLabels.result) : []
     readonly property list<string> plateNames: plates.ok ? Array.from(plates.result) : []
     readonly property bool loading: eventList.loading
     property bool exhausted: false
-    /// Showing the overview, not a list.
     property bool overview: true
     readonly property alias filterButton: filterButton
 
-    // In the order ExploreQuery's ranges are.
-    readonly property list<string> ranges: [
+    readonly property list<string> rangeNamesInQueryOrder: [
         qsTr("Last hour"), qsTr("Last 24 hours"), qsTr("Last 7 days"), qsTr("Last 30 days"), qsTr("All time")
     ]
 
-    // In the order ExploreQuery's sorts are. A search has the best first
-    // unless asked otherwise.
-    readonly property list<string> sorts: [
+    readonly property list<string> sortNamesInQueryOrder: [
         search !== "" || similarTo !== "" ? qsTr("Best Match First") : qsTr("Newest First"),
         qsTr("Oldest First"), qsTr("Highest Score First"), qsTr("Lowest Score First")
     ]
     component SortChoice: Kirigami.Action {
         property int choice
-        text: page.sorts[choice]
+        text: page.sortNamesInQueryOrder[choice]
         checkable: true
         checked: page.sort === choice
         onTriggered: page.sort = choice
@@ -62,13 +52,11 @@ Kirigami.Page {
 
     ExploreQuery { id: query; range: 4 }
     ListModel { id: events }
-    // The overview: {label, name, count, events}, from labelRows.
     ListModel { id: labelRows }
 
-    // Filters given when the page is made change before it is ready.
-    property bool ready: false
+    property bool initialFiltersSet: false
     function reload(): void {
-        if (!ready)
+        if (!initialFiltersSet)
             return
         events.clear()
         labelRows.clear()
@@ -86,15 +74,13 @@ Kirigami.Page {
             page.exhausted = query.isLast(eventList.ok, eventList.ok ? eventList.result.length : 0)
         }
     }
-    // The names and plates Frigate has seen, for the filters.
-    // (Bound, so `auto` is set by the time the path is.)
     FrigateRequest { id: subLabels; auto: true; path: App.connected ? "/api/sub_labels?split_joined=1" : "" }
     FrigateRequest {
         id: plates
         auto: true
         path: App.client.plateRecognition ? "/api/recognized_license_plates?split_joined=1" : ""
     }
-    Component.onCompleted: { ready = true; reload() }
+    Component.onCompleted: { initialFiltersSet = true; reload() }
     onCameraChanged: { if (zone !== "" && zones.indexOf(zone) < 0) zone = ""; reload() }
     onLabelChanged: reload()
     onZoneChanged: reload()
@@ -110,7 +96,7 @@ Kirigami.Page {
     actions: [
         Kirigami.Action {
             icon.name: "view-sort"
-            text: page.sort > 0 ? page.sorts[page.sort] : qsTr("Sort")
+            text: page.sort > 0 ? page.sortNamesInQueryOrder[page.sort] : qsTr("Sort")
             SortChoice { choice: 0 }
             SortChoice { choice: 1 }
             SortChoice { choice: 2 }
@@ -119,7 +105,6 @@ Kirigami.Page {
         Kirigami.Action { icon.name: "view-refresh"; text: qsTr("Refresh"); onTriggered: page.reload() }
     ]
 
-    // The tracked object a tile's menu is for.
     property string menuId
     property string menuCamera
     property real menuTime
@@ -147,12 +132,10 @@ Kirigami.Page {
         Controls.MenuItem {
             text: qsTr("Copy ID")
             icon.name: "edit-copy"
-            onTriggered: { clipboard.text = page.menuId; clipboard.selectAll(); clipboard.copy() }
+            onTriggered: { textEditorForClipboard.text = page.menuId; textEditorForClipboard.selectAll(); textEditorForClipboard.copy() }
         }
     }
-    // QML has no clipboard but a text editor's.
-    TextEdit { id: clipboard; visible: false }
-    // Keep forever (or not), then show the tile's new state.
+    TextEdit { id: textEditorForClipboard; visible: false }
     FrigateRequest {
         id: keep
         onFinished: keep.ok ? kept.sendTo("GET", "/api/events/" + page.menuId, undefined)
@@ -260,7 +243,7 @@ Kirigami.Page {
                 id: rangeBox
                 Layout.fillWidth: true
                 visible: page.day === 0
-                model: page.ranges
+                model: page.rangeNamesInQueryOrder
                 currentIndex: page.range
                 onActivated: page.range = rangeBox.currentIndex
             }
@@ -283,7 +266,6 @@ Kirigami.Page {
         onMoved: App.settings.exploreTileSize = sizeBar.value
     }
 
-    /// Open the menu for a tracked object; `index` is its place in the list.
     function openMenu(id: string, camera: string, time: real, kept: bool, index: int): void {
         menuId = id
         menuCamera = camera
@@ -293,7 +275,6 @@ Kirigami.Page {
         tileMenu.popup()
     }
 
-    // One or the other: the pictures of the one not shown are let go.
     Loader {
         anchors.fill: parent
         focus: true
@@ -350,7 +331,6 @@ Kirigami.Page {
                             onClicked: page.label = row.label
                         }
                     }
-                    // As many as fit; the rest are not made.
                     ListView {
                         id: strip
                         readonly property int cell: Math.floor(width / Math.max(1, Math.floor(width / (Kirigami.Units.gridUnit * 7))))

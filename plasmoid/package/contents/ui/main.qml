@@ -1,11 +1,3 @@
-// Perch in the system tray: each camera's picture and live video, the
-// day's timeline of alerts and detections with their clips, and what Perch
-// has notified, all without opening the app. The applet holds no session:
-// it asks the app with `perch --tray-status` and acts through
-// `perch --tray <command>`, which the app answers only for its own user
-// (src/instance.rs). Video plays from the app's local proxy, whose
-// addresses come in that same status. Arguments are checked here and again
-// in the app.
 import QtQuick
 import QtQuick.Controls as QQC2
 import QtQuick.Layouts
@@ -26,13 +18,9 @@ PlasmoidItem {
     readonly property var cameras: connected && status.cameras ? status.cameras : []
     readonly property var recent: connected && status.recent ? status.recent : []
     readonly property var notifications: running && status.notifications ? status.notifications : []
-    /// What is wrong with Frigate or its cameras now (perch's health watch).
     readonly property var problems: running && status.problems ? status.problems : []
     property real now: Date.now() / 1000
 
-    // In the tray while Perch runs. It asks for attention (Plasma pulses the
-    // icon) only for what Perch has notified since the popup or the app was
-    // last open; alerts still to review have the icon's red dot.
     Plasmoid.status: !running ? PlasmaCore.Types.PassiveStatus
         : status.newNotifications === true && !expanded ? PlasmaCore.Types.NeedsAttentionStatus
         : PlasmaCore.Types.ActiveStatus
@@ -40,8 +28,6 @@ PlasmoidItem {
 
     toolTipMainText: i18n("Perch")
     toolTipSubText: !status ? "" : !running ? i18n("Not running") : (status.tooltip || "")
-
-    // ---- Talking to the app ----------------------------------------------------
 
     PerchApp {
         id: app
@@ -54,7 +40,6 @@ PlasmoidItem {
     }
     function command(name, arg) { app.command(name, arg) }
 
-    /// An action that opens the app: the popup closes.
     function openInApp(name, arg) {
         command(name, arg)
         root.expanded = false
@@ -66,19 +51,15 @@ PlasmoidItem {
     }
 
     function cameraItems(camera) { return recent.filter(r => r.camera === camera) }
-    /// How long ago `ts` was, by the applet's own clock: the app's word for
-    /// it is from when the item last changed.
     function ago(ts) {
         const s = now - ts
         return s < 60 ? i18n("just now")
             : s < 3600 ? i18n("%1 min ago", Math.floor(s / 60))
             : i18n("%1 h ago", Math.floor(s / 3600))
     }
-    /// The camera to watch live for an item still going on, or null. A
-    /// notification is a copy from when it was sent: the day's items know.
-    function ongoing(item) {
-        const now = recent.find(r => r.id === item.id)
-        return now && now.end === 0 ? cameraOf(now.camera) : null
+    function cameraIfOngoing(item) {
+        const latest = recent.find(r => r.id === item.id)
+        return latest && latest.end === 0 ? cameraOf(latest.camera) : null
     }
     function cameraOf(name) { return cameras.find(c => c.name === name) || null }
 
@@ -111,8 +92,6 @@ PlasmoidItem {
         }
     ]
 
-    // ---- The icon --------------------------------------------------------------
-
     compactRepresentation: MouseArea {
         hoverEnabled: true
         acceptedButtons: Qt.LeftButton | Qt.MiddleButton
@@ -120,7 +99,6 @@ PlasmoidItem {
             if (mouse.button === Qt.MiddleButton) root.running ? root.command("open") : root.start()
             else root.expanded = !root.expanded
         }
-        // The first click has opened the popup, at once; this closes it.
         onDoubleClicked: mouse => {
             if (mouse.button === Qt.LeftButton) root.running ? root.openInApp("open") : root.start()
         }
@@ -133,8 +111,6 @@ PlasmoidItem {
         }
     }
 
-    // ---- The popup -------------------------------------------------------------
-
     fullRepresentation: PlasmaExtras.Representation {
         id: popup
         Layout.minimumWidth: Kirigami.Units.gridUnit * 22
@@ -143,7 +119,6 @@ PlasmoidItem {
         Layout.preferredHeight: Kirigami.Units.gridUnit * 34
         collapseMarginsHint: true
 
-        // Back to the start whenever the popup closes.
         Connections {
             target: root
             function onExpandedChanged() { if (!root.expanded) stack.pop(null) }
@@ -213,8 +188,6 @@ PlasmoidItem {
             }
         }
 
-        // ---- Home: cameras, then the timeline or the notifications ------------
-
         Component {
             id: home
             ColumnLayout {
@@ -254,9 +227,9 @@ PlasmoidItem {
                                     asynchronous: true
                                     cache: false
                                     retainWhileLoading: true
-                                    // The time makes each new picture a new URL.
-                                    source: camera.modelData.snapshot
+                                    readonly property string urlNewForEachPicture: camera.modelData.snapshot
                                         ? camera.modelData.snapshot + "#" + camera.modelData.snapshotTime : ""
+                                    source: urlNewForEachPicture
                                 }
                                 Rectangle {
                                     anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
@@ -308,7 +281,6 @@ PlasmoidItem {
                         width: scroll.availableWidth
                         spacing: 0
 
-                        // Timeline: a strip per camera, then every item.
                         ColumnLayout {
                             visible: tabs.currentIndex === 0
                             Layout.fillWidth: true
@@ -340,10 +312,10 @@ PlasmoidItem {
                                 required property var modelData
                                 Layout.fillWidth: true
                                 item: modelData
-                                shown: root.expanded
+                                popupOpen: root.expanded
                                 subtitle: modelData.cameraTitle + " · " + root.ago(modelData.start)
-                                liveUrl: root.ongoing(modelData)?.live ?? ""
-                                liveAspect: root.ongoing(modelData)?.aspect ?? 0
+                                liveUrl: root.cameraIfOngoing(modelData)?.live ?? ""
+                                liveAspect: root.cameraIfOngoing(modelData)?.aspect ?? 0
                                 onOpened: item => stack.push(clipPage, { item: item })
                                 onMarkReviewed: id => root.command("reviewed", id)
                             }
@@ -357,16 +329,15 @@ PlasmoidItem {
                             opacity: 0.7
                         }
 
-                        // Notifications: what Perch announced.
                         Repeater {
                             model: tabs.currentIndex === 1 ? root.notifications : []
                             ItemRow {
                                 required property var modelData
                                 Layout.fillWidth: true
                                 item: modelData
-                                shown: root.expanded
-                                liveUrl: root.ongoing(modelData)?.live ?? ""
-                                liveAspect: root.ongoing(modelData)?.aspect ?? 0
+                                popupOpen: root.expanded
+                                liveUrl: root.cameraIfOngoing(modelData)?.live ?? ""
+                                liveAspect: root.cameraIfOngoing(modelData)?.aspect ?? 0
                                 title: modelData.title || ""
                                 subtitle: new Date(modelData.at).toLocaleTimeString(Qt.locale(), Locale.ShortFormat)
                                     + (modelData.severity !== "connection" && modelData.text ? " · " + modelData.text : "")
@@ -387,8 +358,6 @@ PlasmoidItem {
                 }
             }
         }
-
-        // ---- A camera: live video and its day ---------------------------------
 
         Component {
             id: cameraPage
@@ -434,9 +403,9 @@ PlasmoidItem {
                                 required property var modelData
                                 Layout.fillWidth: true
                                 item: modelData
-                                shown: root.expanded
-                                liveUrl: root.ongoing(modelData)?.live ?? ""
-                                liveAspect: root.ongoing(modelData)?.aspect ?? 0
+                                popupOpen: root.expanded
+                                liveUrl: root.cameraIfOngoing(modelData)?.live ?? ""
+                                liveAspect: root.cameraIfOngoing(modelData)?.aspect ?? 0
                                 subtitle: modelData.time + " · " + root.ago(modelData.start)
                                 onOpened: item => stack.push(clipPage, { item: item })
                                 onMarkReviewed: id => root.command("reviewed", id)
@@ -447,15 +416,12 @@ PlasmoidItem {
             }
         }
 
-        // ---- One item: its clip --------------------------------------------------
-
         Component {
             id: clipPage
             ColumnLayout {
                 id: page
                 property var item
-                // The status's copy, so "reviewed" follows the app.
-                readonly property var live: root.recent.find(r => r.id === item.id) || item
+                readonly property var latest: root.recent.find(r => r.id === item.id) || item
                 readonly property string title: item.labels || item.title || ""
                 readonly property string openText: i18n("Open in Perch")
                 function openInApp() { root.openInApp("review", item.id) }
@@ -476,7 +442,6 @@ PlasmoidItem {
                     text: (page.item.cameraTitle || "") + " · " + (page.item.time || "") + " · " + (page.item.start ? root.ago(page.item.start) : "")
                     elide: Text.ElideRight
                 }
-                // Frigate's generative AI summary, once written.
                 PlasmaComponents3.Label {
                     Layout.fillWidth: true
                     Layout.leftMargin: Kirigami.Units.largeSpacing
@@ -497,8 +462,8 @@ PlasmoidItem {
                     Layout.margins: Kirigami.Units.smallSpacing
                     PlasmaComponents3.Button {
                         icon.name: "checkmark"
-                        text: page.live.reviewed ? i18n("Reviewed") : i18n("Mark Reviewed")
-                        enabled: !page.live.reviewed
+                        text: page.latest.reviewed ? i18n("Reviewed") : i18n("Mark Reviewed")
+                        enabled: !page.latest.reviewed
                         onClicked: root.command("reviewed", page.item.id)
                     }
                     PlasmaComponents3.Button {

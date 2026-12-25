@@ -1,5 +1,3 @@
-// The columns and rows that make `count` pictures of one shape largest in
-// a space. Qt Quick alone: the lock screen uses it too.
 import QtQuick
 
 QtObject {
@@ -9,12 +7,12 @@ QtObject {
     property real height: 0
 
     readonly property int columns: {
-        let best = 1, size = 0
+        let columnsForLargest = 1, largestHeight = 0
         for (let c = 1; c <= count; c++) {
-            const room = Math.min(width / c / aspect, height / Math.ceil(count / c))
-            if (room > size) { best = c; size = room }
+            const pictureHeight = Math.min(width / c / aspect, height / Math.ceil(count / c))
+            if (pictureHeight > largestHeight) { columnsForLargest = c; largestHeight = pictureHeight }
         }
-        return best
+        return columnsForLargest
     }
     readonly property int rows: Math.max(1, Math.ceil(count / columns))
 }

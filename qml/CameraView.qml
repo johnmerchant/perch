@@ -6,18 +6,12 @@ import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 import dev.johnmerchant.perch
 
-// A camera's live picture, as large as it goes: digital zoom and pan (Ctrl
-// and the wheel, or a pinch, to zoom; drag to pan; double-click, 0 or the
-// button for the whole picture again) and its picture adjustments. The
-// camera page and a camera's own window show one.
 VideoView {
     id: view
     required property string camera
-    /// Its keyboard shortcuts (+, −, 0) work.
     property bool shortcutsEnabled: true
     readonly property ZoomPan zoomPan: zoomer
     onCameraChanged: zoomer.reset()
-    /// Its window's title: the camera, and what is going on.
     readonly property string caption: _state === "" ? App.client.cameraName(camera) : App.client.cameraName(camera) + " · " + _state
     readonly property string _happening: App.live.happening(camera, App.live.revision)
     readonly property string _state: held ? qsTr("Paused")
@@ -70,8 +64,6 @@ VideoView {
     Shortcut { enabled: view.shortcutsEnabled; sequences: [StandardKey.ZoomOut, "-"]; onActivated: zoomer.zoomBy(-1) }
     Shortcut { enabled: view.shortcutsEnabled; sequences: ["0", "Ctrl+0"]; onActivated: zoomer.reset() }
 
-    // Zoom controls, top right, while the pointer is over the picture or
-    // it is zoomed in.
     Kirigami.ShadowedRectangle {
         anchors { top: parent.top; right: parent.right; margins: Kirigami.Units.largeSpacing }
         width: zoomRow.implicitWidth + Kirigami.Units.smallSpacing * 2

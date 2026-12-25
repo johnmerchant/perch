@@ -5,8 +5,6 @@ import QtQuick.Layouts
 import org.kde.kirigamiaddons.formcard as FormCard
 import dev.johnmerchant.perch
 
-// Is Frigate still watching? Which faults to tell the user of, for which
-// cameras, and how soon.
 ColumnLayout {
     id: watch
     Layout.fillWidth: true

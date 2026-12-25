@@ -6,9 +6,6 @@ import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 import dev.johnmerchant.perch
 
-// One figure on the System page's overview: what it is, its value large,
-// a line under it, and either a bar (how full) or a small chart of its
-// last hours, drawn by FrigateHealth.
 Kirigami.AbstractCard {
     id: card
 
@@ -16,14 +13,9 @@ Kirigami.AbstractCard {
     property string iconName
     property string value
     property string detail
-    /// A line under the chart.
     property string note
-    /// Something is wrong: the line under the value says what.
     property bool warning: false
-    /// How full, from 0 to 1, as a bar; none when below 0.
     property real fraction: -1
-    /// The chart: a series in `health.history` ("detector", "gpu"),
-    /// from 0 to `chartMax` (0: to the series' own top). None when empty.
     property FrigateHealth health
     property string series
     property real chartMax: 0
@@ -87,7 +79,7 @@ Kirigami.AbstractCard {
             opacity: 0.7
         }
         Item {
-            // Cards without a chart keep their figures at the top.
+            id: keepsFiguresAtTop
             Layout.fillHeight: true
             visible: card.series === ""
         }

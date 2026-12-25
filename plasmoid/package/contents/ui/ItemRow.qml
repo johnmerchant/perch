@@ -1,5 +1,3 @@
-// One review item in the applet's lists, or one notification about one:
-// its thumbnail, what and where, and a button to mark it reviewed.
 import QtQuick
 import QtQuick.Layouts
 import org.kde.plasma.components as PlasmaComponents3
@@ -12,14 +10,10 @@ PlasmaComponents3.ItemDelegate {
     property string title: item.labels || ""
     property string subtitle: (item.cameraTitle || "") + (item.ago ? " · " + item.ago : "")
     readonly property bool playable: !!item.clip
-    /// The camera's live stream and shape, while the item is still going
-    /// on; empty once it is over.
     property string liveUrl
     property real liveAspect: 0
-    /// The popup is open.
-    property bool shown: true
+    property bool popupOpen: true
 
-    /// Play it in the popup.
     signal opened(var item)
     signal markReviewed(string id)
 
@@ -27,18 +21,16 @@ PlasmaComponents3.ItemDelegate {
     onClicked: if (playable) opened(item)
     Accessible.name: title + ", " + subtitle
 
-    // Rest the pointer on a row to see it move in its thumbnail; passing
-    // over the list opens nothing.
     Timer {
-        id: rest
+        id: pointerRests
         interval: 400
-        running: row.hovered && row.shown && row.playable
+        running: row.hovered && row.popupOpen && row.playable
         onTriggered: video.active = true
     }
     Connections {
         target: row
         function onHoveredChanged() { if (!row.hovered) video.active = false }
-        function onShownChanged() { if (!row.shown) video.active = false }
+        function onPopupOpenChanged() { if (!row.popupOpen) video.active = false }
     }
 
     contentItem: RowLayout {
@@ -60,7 +52,6 @@ PlasmaComponents3.ItemDelegate {
                 id: video
                 anchors.fill: parent
                 active: false
-                // The thumbnail shows until there is a picture.
                 opacity: item && (item as VideoPreview).started ? 1 : 0
                 sourceComponent: VideoPreview {
                     compact: true

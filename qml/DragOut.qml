@@ -4,13 +4,8 @@ import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 import dev.johnmerchant.perch
 
-// The window's one source of drags to other apps. The app dropped on opens
-// the file at once, so it has to be there: once something is pulled
-// (ClipDrag) `source` fetches it, and the drag proper starts when it is in,
-// if the button is still down.
 Item {
     id: out
-    /// What pulled: gone if its tile is.
     property DragHandler by
     property url picture
     readonly property alias source: fetched
@@ -21,7 +16,6 @@ Item {
     Drag.dragType: Drag.Automatic
     Drag.supportedActions: Qt.CopyAction
     Drag.proposedAction: Qt.CopyAction
-    // It is a QVariantMap, under the name Rust gives it.
     // qmllint disable incompatible-type
     Drag.mimeData: fetched.mime
     // qmllint enable incompatible-type
@@ -31,11 +25,10 @@ Item {
 
     DragFile {
         id: fetched
-        onReady: fetched.error === "" ? start.restart() : App.errorRaised(qsTr("Could not get it from Frigate: %1").arg(fetched.error))
+        onReady: fetched.error === "" ? startFromEventLoop.restart() : App.errorRaised(qsTr("Could not get it from Frigate: %1").arg(fetched.error))
     }
-    // From the event loop: a drag runs until the drop.
     Timer {
-        id: start
+        id: startFromEventLoop
         interval: 0
         onTriggered: {
             if (out.held) {

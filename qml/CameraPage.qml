@@ -8,7 +8,6 @@ import org.kde.kirigami as Kirigami
 import org.kde.kirigamiaddons.formcard as FormCard
 import dev.johnmerchant.perch
 
-// One camera: live video, its switches, PTZ, and what it saw lately.
 Kirigami.Page {
     id: page
     required property string camera
@@ -17,8 +16,6 @@ Kirigami.Page {
 
     readonly property CameraView view: video
     property bool talkDemo: false
-    /// The settings beside the video: open where there is room, until the
-    /// button says otherwise.
     property bool sideOpen: width > Kirigami.Units.gridUnit * 40
     readonly property var reviews: reviewList.ok ? reviewList.result : []
 
@@ -27,8 +24,6 @@ Kirigami.Page {
         auto: true
         path: "/api/review" + App.client.query({ cameras: page.camera, limit: 30 })
     }
-    // The desktop's own playback controls, if wanted. Not while speaking
-    // through this camera: the next one would hear it.
     RecordingPlayer {
         id: remote
         open: App.settings.liveControls && page.isCurrentPage && page.Window.visibility !== Window.Hidden
@@ -36,14 +31,14 @@ Kirigami.Page {
         title: App.client.cameraName(page.camera)
         subtitle: video.held ? qsTr("Paused") : qsTr("Live")
         rate: 1
-        canSkip: App.cameras.length > 1 && !video.hushed
+        readonly property bool nextCameraWouldHearSpeech: video.hushed
+        canSkip: App.cameras.length > 1 && !nextCameraWouldHearSpeech
         onPlay: video.held = false
         onPause: video.held = true
         onSkip: page.camera = App.live.neighbour(page.camera, remote.direction)
         onRaise: App.window.showMain()
     }
-    // Only to know whether Frigate can search for motion.
-    MotionSearch { id: motionSearch; version: App.client.version }
+    MotionSearch { id: motionSearchSupport; version: App.client.version }
     Connections {
         target: App.client
         function onReviewUpdate(u: var): void { if (u.after.camera === page.camera && u.type !== "update") reviewList.send() }
@@ -64,7 +59,7 @@ Kirigami.Page {
         Kirigami.Action {
             icon.name: "search"
             text: qsTr("Motion Search")
-            visible: motionSearch.available
+            visible: motionSearchSupport.available
             onTriggered: App.window.pageStack.push(Qt.resolvedUrl("MotionSearchPage.qml"), { camera: page.camera })
         },
         Kirigami.Action {
@@ -95,7 +90,7 @@ Kirigami.Page {
             tooltip: page.sideOpen ? qsTr("Hide this camera's settings and activity") : qsTr("Show this camera's settings and activity")
             displayHint: Kirigami.DisplayHint.KeepVisible
             onTriggered: {
-                slide.enabled = true
+                slideForButtonOnly.enabled = true
                 page.sideOpen = !page.sideOpen
             }
         }
@@ -129,12 +124,10 @@ Kirigami.Page {
             }
         }
 
-        // Slides out from the window's edge, its contents keeping their width.
         Item {
             id: drawer
             property real shown: page.sideOpen ? side.width + edge.width : 0
-            // Not as the page opens or the window is resized.
-            Behavior on shown { id: slide; enabled: false; NumberAnimation { duration: Kirigami.Units.longDuration; easing.type: Easing.InOutQuad } }
+            Behavior on shown { id: slideForButtonOnly; enabled: false; NumberAnimation { duration: Kirigami.Units.longDuration; easing.type: Easing.InOutQuad } }
             Layout.preferredWidth: shown
             Layout.fillHeight: true
             visible: shown > 0
@@ -225,10 +218,9 @@ Kirigami.Page {
                         visible: App.client.hasPtz(page.camera)
                         FormCard.AbstractFormDelegate {
                             background: null
-                            // One pad a camera: going to another ends a move
-                            // where it began.
                             contentItem: ColumnLayout {
                                 Repeater {
+                                    id: onePadPerCamera
                                     model: [page.camera]
                                     PtzPad {
                                         required property string modelData

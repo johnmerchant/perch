@@ -8,7 +8,6 @@ import org.kde.kirigami as Kirigami
 import org.kde.kirigamiaddons.formcard as FormCard
 import dev.johnmerchant.perch
 
-// One tracked object: its snapshot or clip, details and actions.
 Kirigami.Page {
     id: page
     required property var event
@@ -17,24 +16,19 @@ Kirigami.Page {
 
     property bool showClip: false
     property bool showPath: true
-    /// Where the clip starts playing (seconds in), when it opens.
     property real clipFrom: -1
-    /// The lifecycle step pointed at: its box is shown on the snapshot.
     property int pointedStep: -1
     readonly property var data_: event.data || {}
     readonly property real score: App.client.eventScore(event)
     readonly property string subLabel: App.client.subLabel(event)
     readonly property string plate: App.client.plate(event)
 
-    // The whole event from Frigate, again after each change: list results
-    // can be abbreviated.
     FrigateRequest {
-        id: refresh
+        id: wholeEvent
         auto: true
         path: "/api/events/" + page.event.id
-        onFinished: if (refresh.ok && refresh.result.id) page.event = refresh.result
+        onFinished: if (wholeEvent.ok && wholeEvent.result.id) page.event = wholeEvent.result
     }
-    // Where it went: its path, and its lifecycle from Frigate's timeline.
     MovementModel {
         id: movement
         view: "tracks"
@@ -57,34 +51,30 @@ Kirigami.Page {
         drawHeight: overlay.height
     }
 
-    // Changes: each refreshes the event when it is done, or says why not.
     FrigateRequest {
         id: change
         property string failure
-        property bool leave: false // go back once it is done
-        onFinished: change.ok ? (change.leave ? App.window.pageStack.pop() : refresh.send())
+        property bool leaveWhenDone: false
+        onFinished: change.ok ? (change.leaveWhenDone ? App.window.pageStack.pop() : wholeEvent.send())
                               : App.errorRaised(change.failure + (change.error ? " " + change.error : ""))
     }
     function act(method: string, path: string, body: var, failure: string): void {
         change.failure = failure
-        change.leave = method === "DELETE"
+        change.leaveWhenDone = method === "DELETE"
         change.sendTo(method, path, body)
     }
 
-    // Stop keeping it forever (a DELETE that leaves the page open).
     FrigateRequest {
-        id: unkeep
-        onFinished: unkeep.ok ? refresh.send() : App.errorRaised(qsTr("Could not change the tracked object.") + " " + unkeep.error)
+        id: unkeepWithoutLeaving
+        onFinished: unkeepWithoutLeaving.ok ? wholeEvent.send() : App.errorRaised(qsTr("Could not change the tracked object.") + " " + unkeepWithoutLeaving.error)
     }
-    // QML has no clipboard but a text editor's.
-    TextEdit { id: clipboard; visible: false }
+    TextEdit { id: textEditorForClipboard; visible: false }
 
-    // A new generative AI description (regenerated here or elsewhere).
     property bool regenerating: false
     Connections {
         target: App.client
         function onDescriptionUpdated(u: var): void {
-            if (u.id === page.event.id) { page.regenerating = false; refresh.send() }
+            if (u.id === page.event.id) { page.regenerating = false; wholeEvent.send() }
         }
     }
     function regenerate(source: string): void {
@@ -173,13 +163,13 @@ Kirigami.Page {
             text: qsTr("Stop Keeping Forever")
             visible: !!page.event.retain_indefinitely
             displayHint: Kirigami.DisplayHint.AlwaysHide
-            onTriggered: unkeep.sendTo("DELETE", "/api/events/" + page.event.id + "/retain", undefined)
+            onTriggered: unkeepWithoutLeaving.sendTo("DELETE", "/api/events/" + page.event.id + "/retain", undefined)
         },
         Kirigami.Action {
             icon.name: "edit-copy"
             text: qsTr("Copy ID")
             displayHint: Kirigami.DisplayHint.AlwaysHide
-            onTriggered: { clipboard.text = page.event.id; clipboard.selectAll(); clipboard.copy() }
+            onTriggered: { textEditorForClipboard.text = page.event.id; textEditorForClipboard.selectAll(); textEditorForClipboard.copy() }
         },
         Kirigami.Action {
             icon.name: "tag"
@@ -269,7 +259,6 @@ Kirigami.Page {
             Layout.fillWidth: true
             Layout.fillHeight: true
             color: Kirigami.Theme.backgroundColor
-            // The clip while it plays, else the snapshot.
             ClipDrag {
                 enabled: page.event.has_clip || page.event.has_snapshot
                 picture: App.client.image("/api/events/" + page.event.id + "/thumbnail.webp")
@@ -281,12 +270,10 @@ Kirigami.Page {
                 visible: !page.showClip
                 fillMode: Image.PreserveAspectFit
                 asynchronous: true
-                // The whole frame (crop=0), so the path lands where it was.
-                source: page.event.has_snapshot ? App.client.image("/api/events/" + page.event.id + "/snapshot.jpg?bbox=1&crop=0")
+                readonly property string wholeFrameForPath: "crop=0"
+                source: page.event.has_snapshot ? App.client.image("/api/events/" + page.event.id + "/snapshot.jpg?bbox=1&" + wholeFrameForPath)
                                                 : App.client.image("/api/events/" + page.event.id + "/thumbnail.webp")
             }
-            // The path over the snapshot as painted: first seen, the way it
-            // went, last seen.
             Item {
                 id: overlay
                 anchors.centerIn: parent
@@ -353,7 +340,6 @@ Kirigami.Page {
                         }
                     }
                 }
-                // The box of the lifecycle step pointed at.
                 Repeater {
                     model: lifecycle
                     Rectangle {
@@ -435,7 +421,6 @@ Kirigami.Page {
                         trailing: Controls.BusyIndicator { running: page.regenerating }
                     }
                     FormCard.FormDelegateSeparator { visible: !!page.data_.description }
-                    // Generative AI descriptions come as Markdown.
                     FormCard.FormTextDelegate {
                         visible: !!page.data_.description
                         text: qsTr("Description")

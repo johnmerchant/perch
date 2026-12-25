@@ -1,5 +1,3 @@
-// The wallpaper on the desktop: a wall of cameras, for a screen kept as a
-// display.
 import QtQuick
 
 CameraBoard {

@@ -7,8 +7,6 @@ import QtQuick.Window
 import org.kde.kirigami as Kirigami
 import dev.johnmerchant.perch
 
-// One camera in the grid: its picture (snapshots or live video), name and
-// status, what it sees right now, and its latest activity.
 Controls.ItemDelegate {
     id: tile
     required property string camera
@@ -17,40 +15,35 @@ Controls.ItemDelegate {
     readonly property var state_: App.client.cameraState[camera] || ({})
     readonly property bool enabled_: !state_.config || state_.config.enabled !== false
     readonly property var objects: state_.objects || []
-    /// 0 not known, 1 online, 2 offline, 3 off: see LiveWall.status.
     readonly property int status: App.live.status(camera, App.live.revision)
+    readonly property bool offline: status === 2
+    readonly property bool off: status === 3
     readonly property string activity: App.live.activity(camera, App.live.revision)
     CameraConnection {
         id: connection
         camera: tile.camera
     }
-    /// The name and latest activity show when asked for, or when the camera
-    /// has no picture to know it by.
-    readonly property bool detailed: hovered || visualFocus || status > 1 || !enabled_
+    readonly property bool detailed: hovered || visualFocus || offline || off || !enabled_
 
-    /// The window can be seen: not minimized, nor closed to the tray.
-    /// Wayland does not say "minimized", only that the window is no longer
-    /// exposed, which QML cannot see: so ask every few seconds.
     property bool exposed: true
     readonly property bool seen: exposed && Window.visibility !== Window.Minimized && Window.visibility !== Window.Hidden
     Timer {
+        id: asksAsWaylandNeverSaysMinimized
         interval: 5000
         repeat: true
         running: true
         onTriggered: tile.exposed = App.live.windowExposed(tile.Window.window)
     }
-    /// Out of sight for a while: the live player is unloaded, its decoders
-    /// with it. The view already closes its stream (see VideoView); this
-    /// gives back the memory.
     property bool dormant: false
     onSeenChanged: if (seen) dormant = false
     Timer {
+        id: unloadsUnseenPlayer
         interval: 10000
         running: !tile.seen && !tile.dormant
         onTriggered: tile.dormant = true
     }
-    // Once the player and its decoder threads are gone.
     Timer {
+        id: waitsForDecodersToEnd
         interval: 5000
         running: tile.dormant
         onTriggered: App.live.releaseMemory()
@@ -59,8 +52,6 @@ Controls.ItemDelegate {
     signal openRequested()
     signal historyRequested()
 
-    // Each side by name: the desktop style sets its own, which win over
-    // `padding`, and the picture must fill the tile.
     topPadding: 0; bottomPadding: 0; leftPadding: 0; rightPadding: 0
     topInset: 0; bottomInset: 0; leftInset: 0; rightInset: 0
     hoverEnabled: true
@@ -105,7 +96,6 @@ Controls.ItemDelegate {
             Kirigami.Theme.inherit: false
         }
 
-        // What it sees and motion, as in Frigate; the name when hovered.
         Rectangle {
             anchors { left: parent.left; right: parent.right; top: parent.top }
             height: header.implicitHeight + Kirigami.Units.smallSpacing * 2
@@ -146,15 +136,14 @@ Controls.ItemDelegate {
                         }
                     }
                 }
-                // Only when something is wrong: online is the usual state.
                 Rectangle {
-                    readonly property string problem: tile.status === 2 ? qsTr("Offline: Frigate gets no video")
-                        : tile.status === 3 ? qsTr("Off")
+                    readonly property string problem: tile.offline ? qsTr("Offline: Frigate gets no video")
+                        : tile.off ? qsTr("Off")
                         : connection.unstable ? qsTr("Connection unstable: %1").arg(connection.name) : ""
                     visible: problem !== ""
                     implicitWidth: Kirigami.Units.smallSpacing * 2; implicitHeight: implicitWidth; radius: width / 2
-                    color: tile.status === 2 ? Kirigami.Theme.negativeTextColor
-                        : tile.status === 3 ? Kirigami.Theme.disabledTextColor : Kirigami.Theme.neutralTextColor
+                    color: tile.offline ? Kirigami.Theme.negativeTextColor
+                        : tile.off ? Kirigami.Theme.disabledTextColor : Kirigami.Theme.neutralTextColor
                     Accessible.name: problem
                     Controls.ToolTip.text: problem
                     Controls.ToolTip.visible: statusHover.hovered
@@ -168,7 +157,6 @@ Controls.ItemDelegate {
                     color: "white"
                     opacity: tile.detailed ? 1 : 0
                 }
-                // Not live: how often the snapshot refreshes.
                 Rectangle {
                     id: snapshotBadge
                     visible: tile.enabled_ && !tile.video
@@ -198,9 +186,8 @@ Controls.ItemDelegate {
                     Controls.ToolTip.visible: snapshotHover.hovered
                     HoverHandler { id: snapshotHover }
                 }
-                // Motion: a red dot, as in Frigate, but steady, since a pulse
-                // would redraw the window all the time.
                 Rectangle {
+                    id: steadyMotionDot
                     visible: tile.enabled_ && !!tile.state_.motion
                     implicitWidth: Kirigami.Units.smallSpacing * 2; implicitHeight: implicitWidth; radius: width / 2
                     color: Kirigami.Theme.negativeTextColor
@@ -212,7 +199,6 @@ Controls.ItemDelegate {
             }
         }
 
-        // The latest activity along the bottom.
         Rectangle {
             anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
             height: activityLabel.implicitHeight + Kirigami.Units.smallSpacing * 2
@@ -232,7 +218,6 @@ Controls.ItemDelegate {
             }
         }
 
-        // Over the picture, which fills the tile.
         Rectangle {
             anchors.fill: parent
             visible: tile.visualFocus || tile.hovered

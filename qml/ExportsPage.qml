@@ -7,14 +7,10 @@ import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 import dev.johnmerchant.perch
 
-// Recordings exported on Frigate: play, save, rename, delete; and, from
-// Frigate 0.18, cases that group them: file exports in a case, show one
-// case, and save a whole case to a folder.
 Kirigami.ScrollablePage {
     id: page
     title: lib.caseName !== "" ? qsTr("Exports: %1").arg(lib.caseName) : qsTr("Exports")
 
-    /// The exports and cases shown (F5 reloads it).
     readonly property ExportLibrary library: lib
     ExportLibrary {
         id: lib
@@ -25,12 +21,10 @@ Kirigami.ScrollablePage {
         onFailed: App.errorRaised(lib.error)
         onDownloaded: App.noticeRaised(qsTr("Saved the case's exports in %1").arg(lib.folder))
     }
-    /// The case to show first (`ExportLibrary.filter`).
     property string initialFilter
     Component.onCompleted: { lib.filter = initialFilter; lib.reload() }
-    // Exports in progress finish on their own, and new ones start from
-    // other pages: look again now and then.
     Timer {
+        id: noticesExportsFromElsewhere
         interval: lib.anyInProgress ? 4000 : 15000; repeat: true
         running: page.visible
         onTriggered: lib.reload()
@@ -93,7 +87,6 @@ Kirigami.ScrollablePage {
         }
     }
 
-    // The export a dialog is about.
     property string targetId
     property string targetName
 
