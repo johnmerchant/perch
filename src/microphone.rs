@@ -1,12 +1,8 @@
-//! The microphone, through Qt Multimedia (which Perch plays video with
-//! anyway): the default input, as 8000 samples a second. It is open while
-//! a `Microphone` exists, and only `talk_object` makes one.
-
-// cxx-qt's bridge needs `unsafe extern "C++"` and generates unsafe FFI glue,
-// and it takes no attribute on the bridge module; `open` also reaches the
-// device Qt hands out by pointer. So the crate's `unsafe_code = "deny"` is
-// lifted for this file only.
-#![allow(unsafe_code, clippy::multiple_unsafe_ops_per_block)]
+#![allow(
+    unsafe_code,
+    clippy::multiple_unsafe_ops_per_block,
+    reason = "cxx-qt generates unsafe FFI glue, and Qt hands out the device by pointer"
+)]
 
 use cxx::{type_id, ExternType, UniquePtr};
 use std::pin::Pin;
@@ -23,7 +19,6 @@ mod ffi {
         type QAudioSource;
     }
 
-    // A type nested in the class: the namespace path names it.
     #[namespace = "QAudioFormat"]
     unsafe extern "C++" {
         type SampleFormat = super::SampleFormat;
@@ -47,26 +42,21 @@ mod ffi {
         #[cxx_name = "setSampleFormat"]
         fn set_sample_format(self: Pin<&mut QAudioFormat>, format: SampleFormat);
 
-        /// Open the device; what it hears comes through what this returns,
-        /// which belongs to the source.
         fn start(self: Pin<&mut QAudioSource>) -> *mut QIODevice;
         fn stop(self: Pin<&mut QAudioSource>);
         #[cxx_name = "readAll"]
         fn read_all(self: Pin<&mut QIODevice>) -> QByteArray;
     }
 
-    // cxx-qt-lib's generic helpers, instantiated for the types above.
     #[namespace = "rust::cxxqtlib1"]
     unsafe extern "C++" {
         #[cxx_name = "make_unique"]
         fn new_format() -> UniquePtr<QAudioFormat>;
-        /// The default input, with no parent.
         #[cxx_name = "make_unique"]
-        fn new_source(format: &QAudioFormat) -> UniquePtr<QAudioSource>;
+        fn new_default_input(format: &QAudioFormat) -> UniquePtr<QAudioSource>;
     }
 }
 
-/// `QAudioFormat::SampleFormat`, an enum of `quint16`.
 #[repr(transparent)]
 #[derive(Clone, Copy)]
 pub struct SampleFormat(u16);
@@ -77,59 +67,72 @@ unsafe impl ExternType for SampleFormat {
     type Kind = cxx::kind::Trivial;
 }
 
-/// `QAudioFormat::Int16`.
-const INT16: SampleFormat = SampleFormat(2);
+const QAUDIOFORMAT_INT16: SampleFormat = SampleFormat(2);
 
-// Qt emits it; Perch only connects to it, which rustc doesn't count as a
-// use of the emitter.
-const _: fn(Pin<&mut ffi::QIODevice>) = ffi::QIODevice::ready_read;
+type EmittedOnlyByQt = fn(Pin<&mut ffi::QIODevice>);
+const _: EmittedOnlyByQt = ffi::QIODevice::ready_read;
 
-/// The open microphone. Dropping it closes the device at once.
-pub struct Microphone {
+pub struct OpenMicrophone {
     source: UniquePtr<ffi::QAudioSource>,
 }
 
-impl Microphone {
-    /// Open the default input, handing on what it hears as it comes. Call
-    /// it, and drop what it returns, on the Qt thread.
-    pub fn open(mut hear: impl FnMut(Vec<i16>) + Send + 'static) -> Option<Self> {
+fn take_whole_samples(bytes: &mut Vec<u8>) -> Vec<i16> {
+    let whole = bytes.len() / 2 * 2;
+    let samples = bytes[..whole]
+        .as_chunks()
+        .0
+        .iter()
+        .map(|b| i16::from_ne_bytes(*b))
+        .collect();
+    bytes.drain(..whole);
+    samples
+}
+
+impl OpenMicrophone {
+    pub fn open_on_qt_thread(mut hear: impl FnMut(Vec<i16>) + Send + 'static) -> Option<Self> {
         let mut format = ffi::new_format();
         let mut f = format.as_mut()?;
         f.as_mut()
-            .set_sample_rate(i32::try_from(crate::g711::RATE).ok()?);
+            .set_sample_rate(i32::try_from(crate::g711::SAMPLES_PER_SECOND).ok()?);
         f.as_mut().set_channel_count(1);
-        f.set_sample_format(INT16);
-        let mut source = ffi::new_source(format.as_ref()?);
+        f.set_sample_format(QAUDIOFORMAT_INT16);
+        let mut source = ffi::new_default_input(format.as_ref()?);
         let device = source.as_mut()?.start();
-        // SAFETY: the source's own, alive until the source stops, and never
-        // moved; null when the device did not open.
+        // SAFETY: null when the device did not open, else alive until the source stops.
         let device = unsafe { device.as_mut() }?;
-        // SAFETY: as above.
+        // SAFETY: Qt never moves the device.
         let device = unsafe { Pin::new_unchecked(device) };
-        // A sample may be split between two reads.
         let mut bytes = Vec::new();
         device
             .on_ready_read(move |device| {
                 bytes.extend_from_slice(device.read_all().as_slice());
-                let whole = bytes.len() / 2 * 2;
-                let samples = bytes[..whole]
-                    .as_chunks()
-                    .0
-                    .iter()
-                    .map(|b| i16::from_ne_bytes(*b))
-                    .collect();
-                bytes.drain(..whole);
-                hear(samples);
+                hear(take_whole_samples(&mut bytes));
             })
             .release();
         Some(Self { source })
     }
 }
 
-impl Drop for Microphone {
+impl Drop for OpenMicrophone {
     fn drop(&mut self) {
         if let Some(source) = self.source.as_mut() {
             source.stop();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::take_whole_samples;
+
+    #[test]
+    fn a_sample_split_between_two_reads_is_kept_whole() {
+        let [a, b] = 1234_i16.to_ne_bytes();
+        let [c, d] = (-5678_i16).to_ne_bytes();
+        let mut bytes = vec![a, b, c];
+        assert_eq!(take_whole_samples(&mut bytes), [1234]);
+        bytes.push(d);
+        assert_eq!(take_whole_samples(&mut bytes), [-5678]);
+        assert_eq!(bytes, Vec::<u8>::new());
     }
 }

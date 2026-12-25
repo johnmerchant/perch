@@ -1,16 +1,8 @@
-//! `CameraTalk`: speaking through a camera while `held`. It asks go2rtc
-//! whether the camera takes sound, connects when the button is pressed,
-//! opens the microphone only once connected, and closes it the moment the
-//! button is let go. The rest is in `talk` and `microphone`.
-
-// cxx-qt's bridge needs `unsafe extern "C++"` and generates unsafe FFI glue,
-// and it takes no attribute on the bridge module, so the crate's
-// `unsafe_code = "deny"` is lifted for this file only. The generated code
-// also boxes the Rust struct.
 #![allow(
     unsafe_code,
     clippy::multiple_unsafe_ops_per_block,
-    clippy::unnecessary_box_returns
+    clippy::unnecessary_box_returns,
+    reason = "cxx-qt generates unsafe FFI glue and takes no attribute on the bridge module"
 )]
 
 #[cxx_qt::bridge]
@@ -23,23 +15,13 @@ pub mod qobject {
     extern "RustQt" {
         #[qobject]
         #[qml_element]
-        /// The camera's go2rtc streams, one a line: the first that takes
-        /// sound is spoken through.
         #[qproperty(QString, streams)]
-        /// One of them does.
         #[qproperty(bool, available)]
-        /// The button is held (and its page and window are in front).
         #[qproperty(bool, held)]
-        /// Connecting; the microphone is still closed.
         #[qproperty(bool, connecting)]
-        /// The microphone is open and the camera is sounding it.
         #[qproperty(bool, on_air, cxx_name = "onAir")]
-        /// Why the last talk ended, when not by letting go: "", "long",
-        /// "refused", "unreachable" or "failed" ...
         #[qproperty(QString, problem)]
-        /// ... and in whose words, if any.
         #[qproperty(QString, detail)]
-        /// `PERCH_TALK_TONE` is set: a test may hold the button.
         #[qproperty(bool, testing)]
         type CameraTalk = super::CameraTalkRust;
     }
@@ -48,7 +30,7 @@ pub mod qobject {
     impl cxx_qt::Initialize for CameraTalk {}
 }
 
-use crate::microphone::Microphone;
+use crate::microphone::OpenMicrophone;
 use crate::proxy::percent_encode;
 use crate::session;
 use crate::talk::{self, Accepts, Control, Ended};
@@ -57,16 +39,20 @@ use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::QString;
 use std::sync::Arc;
 
-/// A talk under way. Dropping it closes the microphone, then ends the
-/// thread.
 struct Talking {
     control: Arc<Control>,
-    microphone: Option<Microphone>,
+    microphone: Option<OpenMicrophone>,
+}
+
+impl Talking {
+    fn close_microphone(&mut self) {
+        self.microphone = None;
+    }
 }
 
 impl Drop for Talking {
     fn drop(&mut self) {
-        self.microphone = None;
+        self.close_microphone();
         self.control.end();
     }
 }
@@ -81,30 +67,31 @@ pub struct CameraTalkRust {
     problem: QString,
     detail: QString,
     testing: bool,
-    /// Send a tone; no microphone will open.
-    tone: bool,
-    /// The stream to speak through, and what it takes.
-    through: Option<(String, Accepts)>,
+    tone_and_no_microphone: bool,
+    stream_taking_sound: Option<(String, Accepts)>,
     talking: Option<Talking>,
-    /// Counts `streams` asked about, and talks: an answer to an older one
-    /// is ignored.
-    asked: u32,
-    talks: u32,
+    latest_ask: u32,
+    latest_talk: u32,
 }
 
-/// The test hook `PERCH_TALK_TONE`: whether it is set, and so whether to
-/// send a tone in place of the microphone. (With "microphone", the button
-/// can be held but the microphone is used: for a stand-in sound server.)
-fn testing() -> (bool, bool) {
-    let value = std::env::var("PERCH_TALK_TONE").unwrap_or_default();
-    (
-        !value.is_empty(),
-        !value.is_empty() && value != "microphone",
-    )
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum TestHook {
+    Unset,
+    HoldWithRealMicrophone,
+    ToneAndNoMicrophone,
 }
 
-/// The first of `streams` that takes sound Perch can send.
-fn find(streams: &[String]) -> Option<(String, Accepts)> {
+impl TestHook {
+    fn from_value(perch_talk_tone: &str) -> Self {
+        match perch_talk_tone {
+            "" => Self::Unset,
+            "microphone" => Self::HoldWithRealMicrophone,
+            _ => Self::ToneAndNoMicrophone,
+        }
+    }
+}
+
+fn first_taking_sound(streams: &[String]) -> Option<(String, Accepts)> {
     let session = session::current()?;
     streams.iter().find_map(|stream| {
         let path = format!("/api/go2rtc/streams/{}", percent_encode(stream));
@@ -120,15 +107,17 @@ fn find(streams: &[String]) -> Option<(String, Accepts)> {
 
 impl cxx_qt::Initialize for qobject::CameraTalk {
     fn initialize(mut self: Pin<&mut Self>) {
-        let (testing, tone) = testing();
-        self.as_mut().set_testing(testing);
-        self.as_mut().rust_mut().tone = tone;
-        self.as_mut().on_streams_changed(Self::ask).release();
+        let hook = TestHook::from_value(&std::env::var("PERCH_TALK_TONE").unwrap_or_default());
+        self.as_mut().set_testing(hook != TestHook::Unset);
+        self.as_mut().rust_mut().tone_and_no_microphone = hook == TestHook::ToneAndNoMicrophone;
+        self.as_mut()
+            .on_streams_changed(Self::ask_go2rtc_off_the_qt_thread)
+            .release();
         self.on_held_changed(|this| {
             if *this.held() {
                 this.start();
             } else {
-                this.stop();
+                this.close_microphone_and_hang_up();
             }
         })
         .release();
@@ -136,15 +125,13 @@ impl cxx_qt::Initialize for qobject::CameraTalk {
 }
 
 impl qobject::CameraTalk {
-    /// Ask go2rtc which stream takes sound. It looks at the camera to
-    /// answer, so ask once, and off the Qt thread.
-    fn ask(mut self: Pin<&mut Self>) {
-        self.as_mut().stop();
+    fn ask_go2rtc_off_the_qt_thread(mut self: Pin<&mut Self>) {
+        self.as_mut().close_microphone_and_hang_up();
         self.as_mut().set_available(false);
         let mut r = self.as_mut().rust_mut();
-        r.through = None;
-        r.asked = r.asked.wrapping_add(1);
-        let asked = r.asked;
+        r.stream_taking_sound = None;
+        r.latest_ask = r.latest_ask.wrapping_add(1);
+        let latest_ask = r.latest_ask;
         let streams: Vec<String> = self
             .streams()
             .to_string()
@@ -156,24 +143,27 @@ impl qobject::CameraTalk {
         }
         let qt_thread = self.qt_thread();
         std::thread::spawn(move || {
-            let found = find(&streams);
-            let _ = qt_thread.queue(move |mut this| {
-                if this.rust().asked == asked {
-                    let takes_sound = found.is_some();
-                    this.as_mut().rust_mut().through = found;
-                    // Last: the button may be held the moment it appears.
-                    this.set_available(takes_sound);
+            let found = first_taking_sound(&streams);
+            let _ = qt_thread.queue(move |this| {
+                if this.rust().latest_ask == latest_ask {
+                    this.set_stream_then_let_it_be_held(found);
                 }
             });
         });
     }
 
+    fn set_stream_then_let_it_be_held(mut self: Pin<&mut Self>, found: Option<(String, Accepts)>) {
+        let takes_sound = found.is_some();
+        self.as_mut().rust_mut().stream_taking_sound = found;
+        self.set_available(takes_sound);
+    }
+
     fn start(mut self: Pin<&mut Self>) {
-        self.as_mut().stop();
+        self.as_mut().close_microphone_and_hang_up();
         self.as_mut().set_problem(QString::default());
         self.as_mut().set_detail(QString::default());
         let (Some((stream, accepts)), Some(session)) =
-            (self.rust().through.clone(), session::current())
+            (self.rust().stream_taking_sound.clone(), session::current())
         else {
             return;
         };
@@ -182,27 +172,27 @@ impl qobject::CameraTalk {
         };
         let control = Arc::new(control);
         let mut r = self.as_mut().rust_mut();
-        r.talks = r.talks.wrapping_add(1);
-        let this_talk = r.talks;
+        r.latest_talk = r.latest_talk.wrapping_add(1);
+        let this_talk = r.latest_talk;
         r.talking = Some(Talking {
             control: Arc::clone(&control),
             microphone: None,
         });
         self.as_mut().set_connecting(true);
-        let tone = self.rust().tone;
+        let tone = self.rust().tone_and_no_microphone;
         let qt_thread = self.qt_thread();
         let spawned = std::thread::Builder::new()
             .name("talk".into())
             .spawn(move || {
                 let ended = talk::run(&session, &stream, accepts, &control, tone, || {
                     let _ = qt_thread.queue(move |this| {
-                        if this.rust().talks == this_talk {
-                            this.go_on_air();
+                        if this.rust().latest_talk == this_talk {
+                            this.open_microphone_if_still_held();
                         }
                     });
                 });
                 let _ = qt_thread.queue(move |this| {
-                    if this.rust().talks == this_talk {
+                    if this.rust().latest_talk == this_talk {
                         this.ended(&ended);
                     }
                 });
@@ -212,14 +202,14 @@ impl qobject::CameraTalk {
         }
     }
 
-    /// Connected: only now open the microphone, if the button is still
-    /// held.
-    fn go_on_air(mut self: Pin<&mut Self>) {
+    fn open_microphone_if_still_held(mut self: Pin<&mut Self>) {
         let Some(control) = self.rust().talking.as_ref().map(|t| Arc::clone(&t.control)) else {
             return;
         };
-        if !self.rust().tone {
-            let Some(microphone) = Microphone::open(move |samples| control.hear(samples)) else {
+        if !self.rust().tone_and_no_microphone {
+            let Some(microphone) =
+                OpenMicrophone::open_on_qt_thread(move |samples| control.hear(samples))
+            else {
                 self.ended(&Ended::Failed(
                     "the microphone could not be opened".to_owned(),
                 ));
@@ -237,7 +227,7 @@ impl qobject::CameraTalk {
         let (problem, detail) = match why {
             Ended::Released => ("", ""),
             Ended::TooLong => ("long", ""),
-            Ended::Unreachable => ("unreachable", ""),
+            Ended::WebrtcPortUnreachable => ("unreachable", ""),
             Ended::Refused(e) => ("refused", e.as_str()),
             Ended::Failed(e) => ("failed", e.as_str()),
         };
@@ -246,12 +236,27 @@ impl qobject::CameraTalk {
         }
         self.as_mut().set_detail(QString::from(detail));
         self.as_mut().set_problem(QString::from(problem));
-        self.stop();
+        self.close_microphone_and_hang_up();
     }
 
-    fn stop(mut self: Pin<&mut Self>) {
+    fn close_microphone_and_hang_up(mut self: Pin<&mut Self>) {
         self.as_mut().rust_mut().talking = None;
         self.as_mut().set_connecting(false);
         self.set_on_air(false);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::TestHook;
+
+    #[test]
+    fn only_a_test_may_hold_the_button_and_a_tone_opens_no_microphone() {
+        assert_eq!(TestHook::from_value(""), TestHook::Unset);
+        assert_eq!(TestHook::from_value("1"), TestHook::ToneAndNoMicrophone);
+        assert_eq!(
+            TestHook::from_value("microphone"),
+            TestHook::HoldWithRealMicrophone
+        );
     }
 }
