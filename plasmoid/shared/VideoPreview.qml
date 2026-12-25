@@ -1,6 +1,3 @@
-// A muted video: a camera's live stream or a clip, from the app's local
-// proxy. Plays only while `active`. No Plasma import, so it can be drawn
-// headless.
 import QtQuick
 import QtMultimedia
 import org.kde.kirigami as Kirigami
@@ -11,22 +8,17 @@ Rectangle {
     property url source
     property bool live: false
     property bool active: true
-    /// The picture's true shape (width over height); 0 for the stream's own.
     property real aspect: 0
-    /// The shape to give it room for; the camera's, when `aspect` isn't set.
     property real shape: aspect
-    /// How tall to be when `width` wide: the picture's shape, but a tall
-    /// one leaves room for what is below.
-    function heightFor(width: real): real { return Math.min(width / (shape > 0 ? shape : 16 / 9), width * 0.8) }
-    /// In a row's thumbnail: the picture alone, filling it, over and over.
+    function heightFor(width: real): real {
+        const mostWithRoomBelow = width * 0.8
+        return Math.min(width / (shape > 0 ? shape : 16 / 9), mostWithRoomBelow)
+    }
     property bool compact: false
     readonly property bool started: player.hasVideo && player.position > 0
-    /// A picture to show until the video starts (a snapshot or thumbnail).
     property url poster
-    /// Mark live video as such.
     property bool badge: true
 
-    /// Live video did not open, or broke off; it is tried again.
     signal failed()
 
     color: "black"
@@ -40,13 +32,12 @@ Rectangle {
         loops: preview.compact && !preview.live ? MediaPlayer.Infinite : 1
         audioOutput: AudioOutput { muted: true }
         onSourceChanged: if (source.toString() !== "") play()
-        // A live stream that ends or fails: start it again shortly.
         onMediaStatusChanged: if (preview.live && preview.active
                                   && (mediaStatus === MediaPlayer.EndOfMedia || mediaStatus === MediaPlayer.InvalidMedia))
-                                  retry.restart()
-        onErrorOccurred: if (preview.live && preview.active) { retry.restart(); preview.failed() }
+                                  retryLive.restart()
+        onErrorOccurred: if (preview.live && preview.active) { retryLive.restart(); preview.failed() }
     }
-    Timer { id: retry; interval: 2000; onTriggered: { player.stop(); player.play() } }
+    Timer { id: retryLive; interval: 2000; onTriggered: { player.stop(); player.play() } }
 
     readonly property bool waiting: !(live ? started : player.hasVideo) || player.playbackState !== MediaPlayer.PlayingState
     Image {
@@ -58,8 +49,8 @@ Rectangle {
         visible: !preview.compact && (preview.live ? output.opacity < 1 : preview.waiting)
         asynchronous: true
     }
-    // Not live yet: the last picture is dimmed, and says so.
     Rectangle {
+        id: dimsPictureNotLiveYet
         anchors.fill: parent
         radius: preview.radius
         visible: preview.live && posterImage.visible
@@ -78,21 +69,17 @@ Rectangle {
     VideoOutput {
         id: output
         anchors.centerIn: parent
-        // Its own copies: these are worked out again as the window closes,
-        // when `preview` is already gone.
-        property real aspect: preview.aspect
-        property bool filling: preview.compact
+        property real aspectKeptAfterPreview: preview.aspect
+        property bool fillingKeptAfterPreview: preview.compact
         readonly property real roomWidth: parent?.width ?? 0
         readonly property real roomHeight: parent?.height ?? 0
-        width: aspect > 0 ? (filling ? Math.max(roomWidth, roomHeight * aspect) : Math.min(roomWidth, roomHeight * aspect)) : roomWidth
-        height: aspect > 0 ? width / aspect : roomHeight
-        fillMode: aspect > 0 ? VideoOutput.Stretch : filling ? VideoOutput.PreserveAspectCrop : VideoOutput.PreserveAspectFit
-        // Live video and the last picture fade into each other.
+        width: aspectKeptAfterPreview > 0 ? (fillingKeptAfterPreview ? Math.max(roomWidth, roomHeight * aspectKeptAfterPreview) : Math.min(roomWidth, roomHeight * aspectKeptAfterPreview)) : roomWidth
+        height: aspectKeptAfterPreview > 0 ? width / aspectKeptAfterPreview : roomHeight
+        fillMode: aspectKeptAfterPreview > 0 ? VideoOutput.Stretch : fillingKeptAfterPreview ? VideoOutput.PreserveAspectCrop : VideoOutput.PreserveAspectFit
         opacity: preview.live && preview.waiting ? 0 : 1
         Behavior on opacity { enabled: preview.live; NumberAnimation { duration: Kirigami.Units.veryLongDuration; easing.type: Easing.InOutQuad } }
     }
 
-    // Clips pause, play, or play again on a click; live video only plays.
     MouseArea {
         anchors.fill: parent
         enabled: !preview.live && !preview.compact
@@ -128,8 +115,8 @@ Rectangle {
         color: Kirigami.Theme.negativeTextColor
         Text { id: liveLabel; anchors.centerIn: parent; text: qsTr("LIVE"); color: "white"; font.bold: true; font.pixelSize: Kirigami.Units.gridUnit * 0.55 }
     }
-    // Where a clip is.
     Rectangle {
+        id: clipProgress
         visible: !preview.live && player.duration > 0
         anchors { left: parent.left; bottom: parent.bottom }
         height: 3

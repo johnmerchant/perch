@@ -1,6 +1,3 @@
-// The chosen cameras, from the running Perch: what the desktop widget and
-// the wallpaper show. All of it stops while it cannot be seen: covered by a
-// maximized window, hidden, or behind the lock screen.
 import QtQuick
 import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
@@ -9,7 +6,6 @@ import org.kde.plasma.components as PlasmaComponents3
 Item {
     id: board
 
-    /// The cameras chosen, by name; with none, the first `unchosen`.
     property var names: []
     property int unchosen: 1
     property bool live: false
@@ -29,8 +25,8 @@ Item {
 
     readonly property bool seen: visible && !!Window.window && Window.window.visible
         && !(cover.item && cover.item.covered) && !(lock.item && lock.item.locked)
-    /// Video needs both watches: without them it might play unseen.
-    readonly property bool playing: live && !!cover.item && !!lock.item
+    readonly property bool knowsWhenUnseen: !!cover.item && !!lock.item
+    readonly property bool playing: live && knowsWhenUnseen
         && !(snapshotsOnBattery && app.status && app.status.onBattery === true)
 
     Loader { id: cover; source: "CoverWatch.qml" }
@@ -38,10 +34,11 @@ Item {
 
     PerchApp { id: app; ask: "cameras" }
 
-    // Pictures and video come straight from the app, so it is asked again
-    // only to find it, to follow the battery, and now and then for changes.
     Timer {
-        interval: board.cameras.length === 0 ? 30000 : board.live && board.snapshotsOnBattery ? 60000 : 300000
+        readonly property int toFindCameras: 30000
+        readonly property int toFollowBattery: 60000
+        readonly property int toNoticeChanges: 300000
+        interval: board.cameras.length === 0 ? toFindCameras : board.live && board.snapshotsOnBattery ? toFollowBattery : toNoticeChanges
         running: board.seen
         repeat: true
         triggeredOnStart: true
@@ -59,7 +56,7 @@ Item {
         showNames: board.showNames
         clickable: board.clickable
         onOpened: camera => app.command("camera", camera)
-        onLost: if (!askSoon.running) askSoon.start()
+        onPicturesLost: if (!askSoon.running) askSoon.start()
     }
 
     ColumnLayout {

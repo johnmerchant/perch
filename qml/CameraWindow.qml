@@ -4,15 +4,12 @@ import QtQuick
 import org.kde.kirigami as Kirigami
 import dev.johnmerchant.perch
 
-// A camera live in a window of its own, beside the main one: as many as
-// wanted, each closed on its own.
 Kirigami.ApplicationWindow {
     id: win
     required property string camera
 
     title: live.caption
     width: Kirigami.Units.gridUnit * 40
-    // The picture's shape, under the toolbar.
     readonly property real shape: App.client.cameraAspect(camera) || 16 / 9
     height: Math.min(width / shape, Kirigami.Units.gridUnit * 45) + Kirigami.Units.gridUnit * 2.5
     minimumWidth: Kirigami.Units.gridUnit * 12

@@ -7,13 +7,11 @@ import org.kde.kirigami as Kirigami
 import org.kde.kirigamiaddons.formcard as FormCard
 import dev.johnmerchant.perch
 
-// Every camera's health in a line each, and Frigate's profile. Without room
-// for the columns, only the heading: the cards below say the same.
 ColumnLayout {
     id: section
     required property FrigateHealth health
     readonly property int attention: health.overview.camerasOffline + health.overview.camerasUnstable
-    readonly property bool roomy: width > Kirigami.Units.gridUnit * 44
+    readonly property bool roomForColumns: width > Kirigami.Units.gridUnit * 44
 
     Layout.fillWidth: true
     spacing: 0
@@ -44,7 +42,7 @@ ColumnLayout {
     }
 
     FormCard.FormCard {
-        visible: section.roomy
+        visible: section.roomForColumns
         maximumWidth: Kirigami.Units.gridUnit * 60
         FormCard.AbstractFormDelegate {
             background: null
@@ -65,10 +63,10 @@ ColumnLayout {
                 }
                 Kirigami.Separator { Layout.fillWidth: true }
                 Repeater {
+                    id: rowsUpdatedInPlace
                     model: section.health.cameras.length
                     RowLayout {
                         id: row
-                        // By index, so each row updates in place with every reading.
                         required property int index
                         readonly property string is: section.health.cameras[index]?.condition ?? ""
                         readonly property string quality: section.health.cameras[index]?.qualityName ?? ""
@@ -105,7 +103,7 @@ ColumnLayout {
     Controls.Label {
         Layout.fillWidth: true
         Layout.margins: Kirigami.Units.largeSpacing
-        visible: section.roomy
+        visible: section.roomForColumns
         horizontalAlignment: Text.AlignHCenter
         text: qsTr("Frames a second; reconnects and stalls in the last hour.")
         font: Kirigami.Theme.smallFont

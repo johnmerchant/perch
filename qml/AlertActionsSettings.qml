@@ -6,7 +6,6 @@ import QtQuick.Layouts
 import org.kde.kirigamiaddons.formcard as FormCard
 import dev.johnmerchant.perch
 
-// Settings: the rules for acting on alerts.
 ColumnLayout {
     spacing: 0
 

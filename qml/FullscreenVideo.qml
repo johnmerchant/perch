@@ -1,7 +1,6 @@
 import QtQuick
 import dev.johnmerchant.perch
 
-// A video alone on the whole screen; Escape or a double click leaves.
 Window {
     id: win
     property var sources: []
@@ -9,7 +8,6 @@ Window {
     property real startTime: 0
     property real position: 0
 
-    /// See VideoView.
     property string recordingOf: ""
     property string recordingCamera: ""
 

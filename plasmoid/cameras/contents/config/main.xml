@@ -4,7 +4,6 @@
       xsi:schemaLocation="http://www.kde.org/standards/kcfg/1.0 http://www.kde.org/standards/kcfg/1.0/kcfg.xsd">
   <kcfgfile name=""/>
   <group name="General">
-    <!-- By Frigate's name for each; none: the first camera. -->
     <entry name="cameras" type="StringList"><default></default></entry>
     <entry name="live" type="Bool"><default>false</default></entry>
     <entry name="interval" type="Int"><default>10</default><min>1</min><max>3600</max></entry>

@@ -1,6 +1,3 @@
-// The tray icon: Perch's symbolic icon in the panel's text colour, with a
-// red dot while alerts wait for review. No Plasma import, so it can be
-// drawn headless.
 import QtQuick
 import org.kde.kirigami as Kirigami
 
@@ -8,7 +5,6 @@ Item {
     id: icon
 
     property bool alert: false
-    /// Not connected, or Perch is not running: drawn faded.
     property bool inactive: false
     property string tooltip: ""
 

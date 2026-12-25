@@ -16,7 +16,7 @@ KCM.SimpleKCM {
             id: picker
             Kirigami.FormData.label: i18n("Cameras:")
             Kirigami.FormData.labelAlignment: Qt.AlignTop
-            whenNone: i18n("None chosen: the first camera is shown.")
+            textWhenNoneTicked: i18n("None chosen: the first camera is shown.")
         }
     }
 }

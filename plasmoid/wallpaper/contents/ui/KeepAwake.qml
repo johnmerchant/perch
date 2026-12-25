@@ -1,7 +1,3 @@
-// Keeps the screens on while `wanted`, through Plasma's power management
-// (as a video player does, but without holding off the lock screen). It
-// has no such thing for one screen alone. It is let go when plasmashell
-// exits, whatever happens here.
 import QtQuick
 import org.kde.plasma.workspace.dbus as DBus
 
@@ -9,6 +5,7 @@ Item {
     id: awake
     property bool wanted: false
 
+    readonly property int changeScreenSettings: 4
     property var _cookie: null
     property bool _asking: false
 
@@ -27,14 +24,13 @@ Item {
         if (_asking) return
         if (wanted && _cookie === null) {
             _asking = true
-            // 4: ChangeScreenSettings, which is dimming and turning off.
-            const reply = call("AddInhibition", "(uss)", [new DBus.uint32(4), new DBus.string("Perch"), new DBus.string(i18n("Showing cameras"))])
+            const reply = call("AddInhibition", "(uss)", [new DBus.uint32(changeScreenSettings), new DBus.string("Perch"), new DBus.string(i18n("Showing cameras"))])
             reply.finished.connect(() => {
                 _asking = false
                 if (!reply.isError) _cookie = Number(reply.value)
                 reply.destroy()
-                // Changed its mind meanwhile.
-                if (!wanted) update()
+                const changedItsMind = !wanted
+                if (changedItsMind) update()
             })
         } else if (!wanted && _cookie !== null) {
             const cookie = _cookie

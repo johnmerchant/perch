@@ -1,4 +1,3 @@
-// The cameras to show, ticked in a settings page.
 import QtQuick
 import QtQuick.Controls as QQC2
 import QtQuick.Layouts
@@ -7,10 +6,8 @@ import org.kde.kirigami as Kirigami
 ColumnLayout {
     id: picker
 
-    /// The names ticked.
     property var selected: []
-    /// What happens with none ticked.
-    property string whenNone: ""
+    property string textWhenNoneTicked: ""
     readonly property var cameras: app.connected && app.status.cameras ? app.status.cameras : []
 
     spacing: Kirigami.Units.smallSpacing
@@ -37,6 +34,6 @@ ColumnLayout {
         opacity: 0.7
         text: !app.status ? "" : picker.cameras.length === 0
             ? i18n("Start Perch and connect it to Frigate to choose cameras.")
-            : Array.from(picker.selected).length === 0 ? picker.whenNone : ""
+            : Array.from(picker.selected).length === 0 ? picker.textWhenNoneTicked : ""
     }
 }

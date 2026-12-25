@@ -5,11 +5,8 @@ import org.kde.kirigami as Kirigami
 import org.kde.kirigamiaddons.formcard as FormCard
 import dev.johnmerchant.perch
 
-// Connect to a Frigate server, or add or change one: the welcome page,
-// and where the sidebar's server menu leads.
 FormCard.FormCardPage {
     id: page
-    /// The saved server shown; "" adds a new one.
     property string serverId: App.client.activeServer
     readonly property bool adding: serverId === ""
     title: adding && App.client.serverCount > 0 ? qsTr("Add Server") : qsTr("Connect")

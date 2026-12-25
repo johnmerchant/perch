@@ -5,8 +5,6 @@ import QtQuick.Controls as Controls
 import QtQuick.Layouts
 import org.kde.kirigamiaddons.dateandtime as DateAndTime
 
-// Pick one day, or any: for filters. `day` is that day's local midnight in
-// Unix seconds, or 0 for any day.
 RowLayout {
     id: button
     property real day: 0
@@ -15,7 +13,7 @@ RowLayout {
     Controls.ToolButton {
         icon.name: "view-calendar-day"
         text: button.day > 0 ? Qt.formatDate(new Date(button.day * 1000), Locale.ShortFormat) : qsTr("Any day")
-        onClicked: { picker.active = true; (picker.item as DateAndTime.DatePopup).open() }
+        onClicked: { pickerWithoutLoopingMaximumDate.active = true; (pickerWithoutLoopingMaximumDate.item as DateAndTime.DatePopup).open() }
         Controls.ToolTip.text: qsTr("Show one day only")
         Controls.ToolTip.visible: hovered
     }
@@ -29,10 +27,8 @@ RowLayout {
         Controls.ToolTip.visible: hovered
     }
 
-    // Built on first use, and with no maximumDate: Kirigami Addons 1.16's
-    // calendar loops forever with one (see HistoryPage).
     Loader {
-        id: picker
+        id: pickerWithoutLoopingMaximumDate
         active: false
         sourceComponent: DateAndTime.DatePopup {
             parent: Controls.Overlay.overlay

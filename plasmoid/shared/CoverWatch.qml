@@ -1,6 +1,3 @@
-// Whether a maximized or full-screen window covers this part's screen, as
-// Plasma's own animated wallpapers tell. In a file of its own: loaded with
-// a Loader, a Plasma without it loses this alone.
 import QtQuick
 import org.kde.kwindowsystem
 import org.kde.plasma.wallpapers.image as PlasmaWallpaper
