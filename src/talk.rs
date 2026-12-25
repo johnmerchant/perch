@@ -21,6 +21,8 @@ const CONNECT_WITHIN: Duration = Duration::from_secs(10);
 pub const LONGEST_TALK: Duration = Duration::from_secs(60);
 const SILENT_MICROPHONE_GIVEN_UP_AFTER: Duration = Duration::from_secs(3);
 const HANG_UP_WITHIN: Duration = Duration::from_secs(2);
+const REFUSAL_THAT_ENDS_THE_LAST_TALK: &str = "already set";
+const LAST_TALK_CLOSES_WITHIN: Duration = Duration::from_millis(200);
 const PACKET_DURATION: Duration = Duration::from_millis(20);
 const PAUSE_RATHER_THAN_SPIN: Duration = PACKET_DURATION;
 const SAMPLES_PER_PACKET: usize = 160;
@@ -145,16 +147,26 @@ pub fn run(
     test_tone: bool,
     may_open_microphone: impl FnOnce(),
 ) -> Ended {
-    match Talk::start(session, stream, accepts, control) {
+    let mut may_open_microphone = Some(may_open_microphone);
+    let mut attempt = || match Talk::start(session, stream, accepts, control) {
         Ok(mut talk) => {
             let ended = talk
-                .go(test_tone, may_open_microphone)
+                .go(test_tone, &mut may_open_microphone)
                 .unwrap_or_else(|e| e);
             talk.free_the_camera_now(ended == Ended::Released);
             ended
         }
         Err(e) => e,
+    };
+    let ended = attempt();
+    if !matches!(&ended, Ended::Refused(why) if why.contains(REFUSAL_THAT_ENDS_THE_LAST_TALK)) {
+        return ended;
     }
+    std::thread::sleep(LAST_TALK_CLOSES_WITHIN);
+    if control.ended() {
+        return Ended::Released;
+    }
+    attempt()
 }
 
 impl<'a> Talk<'a> {
@@ -212,9 +224,12 @@ impl<'a> Talk<'a> {
         })
     }
 
-    fn go(&mut self, test_tone: bool, may_open_microphone: impl FnOnce()) -> Result<Ended, Ended> {
+    fn go(
+        &mut self,
+        test_tone: bool,
+        may_open_microphone: &mut Option<impl FnOnce()>,
+    ) -> Result<Ended, Ended> {
         let started = Instant::now();
-        let mut may_open_microphone = Some(may_open_microphone);
         loop {
             let next = self.poll_output()?;
             if self.control.ended() {
@@ -478,27 +493,37 @@ mod tests {
         assert_eq!(last, [2; SAMPLES_PER_PACKET]);
     }
 
-    fn fake_go2rtc(refuse: bool) -> (String, mpsc::Receiver<Vec<u8>>, std::thread::JoinHandle<()>) {
+    fn fake_go2rtc(
+        refusals: &'static [&'static str],
+        then_accepts: bool,
+    ) -> (String, mpsc::Receiver<Vec<u8>>, std::thread::JoinHandle<()>) {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         let (tx, heard) = mpsc::channel();
         let thread = std::thread::spawn(move || {
-            let (tcp, _) = listener.accept().unwrap();
-            let raw = tcp.try_clone().unwrap();
-            let mut ws = tungstenite::accept(tcp).unwrap();
-            let offer: Value = match ws.read().unwrap() {
-                tungstenite::Message::Text(t) => serde_json::from_str(&t).unwrap(),
-                m => panic!("{m:?}"),
+            let offered = || {
+                let (tcp, _) = listener.accept().unwrap();
+                let raw = tcp.try_clone().unwrap();
+                let mut ws = tungstenite::accept(tcp).unwrap();
+                let offer: Value = match ws.read().unwrap() {
+                    tungstenite::Message::Text(t) => serde_json::from_str(&t).unwrap(),
+                    m => panic!("{m:?}"),
+                };
+                assert_eq!(offer["type"], "webrtc/offer");
+                let say = move |kind: &str, value: String| {
+                    let message = json!({ "type": kind, "value": value }).to_string();
+                    ws.send(tungstenite::Message::text(message)).unwrap();
+                };
+                (raw, offer, say)
             };
-            assert_eq!(offer["type"], "webrtc/offer");
-            let mut say = |kind: &str, value: String| {
-                let message = json!({ "type": kind, "value": value }).to_string();
-                ws.send(tungstenite::Message::text(message)).unwrap();
-            };
-            if refuse {
-                say("error", "streams: codecs not matched".to_owned());
+            for why in refusals {
+                let (_raw, _offer, mut say) = offered();
+                say("error", (*why).to_owned());
+            }
+            if !then_accepts {
                 return;
             }
+            let (raw, offer, mut say) = offered();
             let udp = UdpSocket::bind((address_go2rtc_can_answer(&raw).unwrap(), 0)).unwrap();
             let here = udp.local_addr().unwrap();
             let mut rtc = Rtc::builder()
@@ -561,7 +586,7 @@ mod tests {
 
     #[test]
     fn a_tone_reaches_the_other_end() {
-        let (base, heard, server) = fake_go2rtc(false);
+        let (base, heard, server) = fake_go2rtc(&[], true);
         let session = Session::new(&base, "", &base, Vec::new());
         let control = Arc::new(Control::new().unwrap());
         let (tell, may_open_microphone) = mpsc::channel();
@@ -597,7 +622,7 @@ mod tests {
 
     #[test]
     fn a_refused_talk_says_why_and_never_opens_the_microphone() {
-        let (base, _heard, server) = fake_go2rtc(true);
+        let (base, _heard, server) = fake_go2rtc(&["streams: codecs not matched"], false);
         let session = Session::new(&base, "", &base, Vec::new());
         let control = Control::new().unwrap();
         let accepts = Accepts {
@@ -616,7 +641,7 @@ mod tests {
 
     #[test]
     fn a_talk_let_go_before_connecting_never_opens_the_microphone() {
-        let (base, _heard, server) = fake_go2rtc(false);
+        let (base, _heard, server) = fake_go2rtc(&[], true);
         let session = Session::new(&base, "", &base, Vec::new());
         let control = Control::new().unwrap();
         control.end();
@@ -633,7 +658,7 @@ mod tests {
 
     #[test]
     fn a_microphone_that_gives_nothing_ends_the_talk() {
-        let (base, _heard, server) = fake_go2rtc(false);
+        let (base, _heard, server) = fake_go2rtc(&[], true);
         let session = Session::new(&base, "", &base, Vec::new());
         let control = Control::new().unwrap();
         let accepts = Accepts {
@@ -643,6 +668,45 @@ mod tests {
         let ended = run(&session, "drive", accepts, &control, false, || ());
         assert_eq!(ended, failed("nothing comes from the microphone"));
         drop(server);
+    }
+
+    const LAST_TALK_NOT_CLOSED: &str = "webrtc/offer: streams: exec: Stdin already set";
+
+    #[test]
+    fn a_talk_gets_through_once_the_last_one_has_closed() {
+        let (base, heard, server) = fake_go2rtc(&[LAST_TALK_NOT_CLOSED], true);
+        let session = Session::new(&base, "", &base, Vec::new());
+        let control = Arc::new(Control::new().unwrap());
+        let ending = Arc::clone(&control);
+        let accepts = Accepts {
+            a_law: true,
+            mu_law: false,
+        };
+        let ended = run(&session, "drive", accepts, &control, true, move || {
+            std::thread::spawn(move || {
+                heard.recv_timeout(Duration::from_secs(10)).unwrap();
+                ending.end();
+            });
+        });
+        assert_eq!(ended, Ended::Released);
+        drop(server);
+    }
+
+    #[test]
+    fn a_last_talk_that_stays_open_is_retried_only_once_then_told() {
+        let (base, _heard, server) =
+            fake_go2rtc(&[LAST_TALK_NOT_CLOSED, LAST_TALK_NOT_CLOSED], false);
+        let session = Session::new(&base, "", &base, Vec::new());
+        let control = Control::new().unwrap();
+        let accepts = Accepts {
+            a_law: true,
+            mu_law: false,
+        };
+        let ended = run(&session, "drive", accepts, &control, true, || {
+            panic!("the microphone may not open")
+        });
+        assert_eq!(ended, Ended::Refused(LAST_TALK_NOT_CLOSED.to_owned()));
+        server.join().unwrap();
     }
 
     #[test]
