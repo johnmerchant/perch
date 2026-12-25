@@ -16,6 +16,10 @@ ColumnLayout {
     Layout.fillWidth: true
     spacing: 0
 
+    component Cell: Controls.Label {
+        elide: Text.ElideRight
+        font.features: { "tnum": 1 }
+    }
     component Cells: RowLayout {
         id: cells
         property string name
@@ -25,16 +29,11 @@ ColumnLayout {
         property string mem
         property bool heading: false
         spacing: Kirigami.Units.largeSpacing
-        component Cell: Controls.Label {
-            elide: Text.ElideRight
-            font.bold: cells.heading
-            font.features: { "tnum": 1 }
-        }
-        Cell { Layout.fillWidth: true; text: cells.name }
-        Cell { Layout.preferredWidth: Kirigami.Units.gridUnit * 5; text: cells.kind; opacity: 0.7 }
-        Cell { Layout.preferredWidth: Kirigami.Units.gridUnit * 4; text: cells.pid; opacity: 0.7; horizontalAlignment: Text.AlignRight }
-        Cell { Layout.preferredWidth: Kirigami.Units.gridUnit * 4; text: cells.cpu; horizontalAlignment: Text.AlignRight }
-        Cell { Layout.preferredWidth: Kirigami.Units.gridUnit * 4; text: cells.mem; horizontalAlignment: Text.AlignRight }
+        Cell { font.bold: cells.heading; Layout.fillWidth: true; text: cells.name }
+        Cell { font.bold: cells.heading; Layout.preferredWidth: Kirigami.Units.gridUnit * 5; text: cells.kind; opacity: 0.7 }
+        Cell { font.bold: cells.heading; Layout.preferredWidth: Kirigami.Units.gridUnit * 4; text: cells.pid; opacity: 0.7; horizontalAlignment: Text.AlignRight }
+        Cell { font.bold: cells.heading; Layout.preferredWidth: Kirigami.Units.gridUnit * 4; text: cells.cpu; horizontalAlignment: Text.AlignRight }
+        Cell { font.bold: cells.heading; Layout.preferredWidth: Kirigami.Units.gridUnit * 4; text: cells.mem; horizontalAlignment: Text.AlignRight }
     }
 
     FormCard.FormHeader { title: qsTr("Processes") }
