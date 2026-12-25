@@ -1348,8 +1348,9 @@ fn refuses(state: &Mutex<State>, path: &str) -> Option<u16> {
 
 /// Frigate's event socket: every camera's state, then the new state of
 /// whatever Perch switches. Asked for its state again, a person is at the
-/// front door. With `alerts`, an alert starts at once, and another starts or
-/// ends each time Perch pings (every 15 seconds).
+/// front door. The stats come at once and each time Perch pings (every 15
+/// seconds). With `alerts`, an alert starts at once, and another starts or
+/// ends with each ping.
 ///
 /// With `alert_after`, a person comes to the front door that many seconds
 /// after Perch connects, and again each time it is due when Perch pings.
@@ -1411,6 +1412,8 @@ fn events_socket(
         }
     };
     alert(&mut ws);
+    let latest = || stats(&state.lock().unwrap()).to_string();
+    let _ = send(&mut ws, "stats", &latest());
     let mut alerted = now();
     loop {
         // Perch pings every 15 seconds: a fault closes the socket then.
@@ -1458,7 +1461,10 @@ fn events_socket(
                 if e.kind() == std::io::ErrorKind::WouldBlock
                     || e.kind() == std::io::ErrorKind::TimedOut => {}
             Err(_) => return,
-            Ok(tungstenite::Message::Ping(_)) => alert(&mut ws),
+            Ok(tungstenite::Message::Ping(_)) => {
+                alert(&mut ws);
+                let _ = send(&mut ws, "stats", &latest());
+            }
             Ok(_) => {}
         }
     }
