@@ -232,7 +232,7 @@ Kirigami.ScrollablePage {
                         required property int index
                         readonly property var modelData: page.o.detectors[index] || ({})
                         icon.name: "cpu"
-                        text: modelData.name
+                        text: modelData.name ?? ""
                         trailing: Sparkline { health: page.health; series: "detector:" + (page.o.detectors[detectorRow.index]?.name ?? "") }
                         description: [qsTr("Inference %1 ms").arg(modelData.speed >= 0 ? modelData.speed.toFixed(1) : "—"),
                                       modelData.temperature >= 0 ? page.celsius(modelData.temperature) : "",
@@ -254,7 +254,7 @@ Kirigami.ScrollablePage {
                         required property int index
                         readonly property var modelData: page.o.processors[index] || ({})
                         icon.name: "video-card"
-                        text: modelData.name
+                        text: modelData.name ?? ""
                         trailing: Sparkline { health: page.health; most: 100; series: "gpu:" + (page.o.processors[gpuRow.index]?.name ?? "") }
                         description: [modelData.usage >= 0 ? (modelData.kind === "npu" ? qsTr("NPU %1") : qsTr("GPU %1")).arg(page.percent(modelData.usage)) : "",
                                       modelData.mem >= 0 ? qsTr("memory %1").arg(page.percent(modelData.mem)) : "",
@@ -289,7 +289,7 @@ Kirigami.ScrollablePage {
                     readonly property bool offline: modelData.state === "offline"
                     Layout.fillWidth: true
                     spacing: 0
-                    FormCard.FormHeader { title: cam.modelData.name }
+                    FormCard.FormHeader { title: cam.modelData.name ?? "" }
                     FormCard.FormCard {
                         FormCard.FormTextDelegate {
                             icon.name: cam.online ? "network-connect" : cam.offline ? "network-disconnect" : "system-suspend"
@@ -320,9 +320,9 @@ Kirigami.ScrollablePage {
                                 .arg(page.percent(cam.modelData.captureCpu)).arg(page.percent(cam.modelData.ffmpegCpu))
                                 .arg(page.percent(cam.modelData.detectCpu))
                         }
-                        FormCard.FormDelegateSeparator { visible: cam.modelData.hasAudio }
+                        FormCard.FormDelegateSeparator { visible: cam.modelData.hasAudio ?? false }
                         FormCard.FormTextDelegate {
-                            visible: cam.modelData.hasAudio
+                            visible: cam.modelData.hasAudio ?? false
                             text: qsTr("Audio level"); description: qsTr("%1 dBFS").arg(cam.modelData.audio)
                         }
                     }
@@ -369,7 +369,7 @@ Kirigami.ScrollablePage {
                                     // By index, so each row updates in place with every reading.
                                     readonly property var modelData: page.storage.rows[index] || ({})
                                     required property int index
-                                    width: shares.width * modelData.share
+                                    width: shares.width * (modelData.share ?? 0)
                                     height: shares.height
                                     color: Qt.hsla((index * 0.17 + 0.55) % 1, 0.55, 0.55, 1)
                                 }
@@ -401,10 +401,10 @@ Kirigami.ScrollablePage {
                                     radius: implicitWidth / 2
                                     color: Qt.hsla((share.index * 0.17 + 0.55) % 1, 0.55, 0.55, 1)
                                 }
-                                Controls.Label { text: share.modelData.name; Layout.fillWidth: true }
+                                Controls.Label { text: share.modelData.name ?? ""; Layout.fillWidth: true }
                                 Controls.Label { text: App.bytes(share.modelData.usage) }
                             }
-                            Controls.ProgressBar { Layout.fillWidth: true; from: 0; to: 1; value: share.modelData.ofLargest }
+                            Controls.ProgressBar { Layout.fillWidth: true; from: 0; to: 1; value: share.modelData.ofLargest ?? 0 }
                             Controls.Label {
                                 text: share.modelData.ofDisk >= 0
                                     ? qsTr("%1% of recordings · %2 per hour · %3% of the disk")
@@ -429,8 +429,8 @@ Kirigami.ScrollablePage {
                         readonly property var modelData: page.o.disks[index] || ({})
                         background: null
                         contentItem: ColumnLayout {
-                            Controls.Label { text: disk.modelData.path; font.bold: true }
-                            Controls.ProgressBar { Layout.fillWidth: true; from: 0; to: 1; value: disk.modelData.fraction }
+                            Controls.Label { text: disk.modelData.path ?? ""; font.bold: true }
+                            Controls.ProgressBar { Layout.fillWidth: true; from: 0; to: 1; value: disk.modelData.fraction ?? 0 }
                             Controls.Label {
                                 text: qsTr("%1 used of %2 · %3 free").arg(App.bytes(disk.modelData.used)).arg(App.bytes(disk.modelData.total)).arg(App.bytes(disk.modelData.free))
                                 opacity: 0.7; font: Kirigami.Theme.smallFont
