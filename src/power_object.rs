@@ -1,15 +1,8 @@
-//! `PowerSaver`: whether the camera grid should hold back its live video,
-//! on battery (or in Power Saver mode) or on a metered network, as the
-//! user chose. With both options off it follows nothing. The rule and the
-//! D-Bus side are in `power`; the network's is Qt's, in `native`.
-
-// cxx-qt's bridge needs `unsafe extern "C++"` and generates unsafe FFI glue,
-// and it takes no attribute on the bridge module, so the crate's
-// `unsafe_code = "deny"` is lifted for this file only.
 #![allow(
     unsafe_code,
     clippy::multiple_unsafe_ops_per_block,
-    clippy::unnecessary_box_returns
+    clippy::unnecessary_box_returns,
+    reason = "cxx-qt's bridge generates unsafe FFI glue and takes no attribute itself"
 )]
 
 #[cxx_qt::bridge]
@@ -22,17 +15,10 @@ pub mod qobject {
     extern "RustQt" {
         #[qobject]
         #[qml_element]
-        /// The settings: save on battery or in Power Saver mode, and on a
-        /// metered network.
         #[qproperty(bool, on_power, cxx_name = "onPower", READ, WRITE = set_on_power, NOTIFY)]
         #[qproperty(bool, on_metered, cxx_name = "onMetered", READ, WRITE = set_on_metered, NOTIFY)]
-        /// What there is to save for: "battery", "powersaver", "metered",
-        /// or "" for nothing.
         #[qproperty(QString, reason)]
-        /// The user wants video for now all the same. Forgotten when the
-        /// reason goes away, and when Perch quits.
         #[qproperty(bool, overridden, READ, WRITE = set_overridden, NOTIFY)]
-        /// Hold video back: there is a reason, and it is not overridden.
         #[qproperty(bool, saving)]
         type PowerSaver = super::PowerSaverRust;
 
@@ -43,9 +29,6 @@ pub mod qobject {
         #[cxx_name = "setOverridden"]
         fn set_overridden(self: Pin<&mut Self>, on: bool);
 
-        /// The grid's video switch was turned `on` or off while its
-        /// setting was `setting`: the setting to keep. Turning on video
-        /// that is held back overrides that, and keeps the setting.
         #[qinvokable]
         fn switched(self: Pin<&mut Self>, setting: bool, on: bool) -> bool;
     }
@@ -67,7 +50,6 @@ pub struct PowerSaverRust {
     saving: bool,
     power: Power,
     metered: bool,
-    /// Only while their options are on.
     power_watch: Option<power::Watch>,
     metered_watch: Option<cxx_qt::QMetaObjectConnectionGuard>,
 }
@@ -87,8 +69,8 @@ impl qobject::PowerSaver {
                 let qt_thread = self.qt_thread();
                 let watch = power::watch(move |power| {
                     let _ = qt_thread.queue(move |mut this| {
-                        // Not one still on its way when it was turned off.
-                        if this.on_power {
+                        let sent_before_turned_off = !this.on_power;
+                        if !sent_before_turned_off {
                             this.as_mut().rust_mut().power = power;
                             this.judge();
                         }
@@ -143,7 +125,8 @@ impl qobject::PowerSaver {
     }
 
     pub fn switched(self: Pin<&mut Self>, setting: bool, on: bool) -> bool {
-        if setting && self.saving {
+        let turned_on_while_held_back = setting && self.saving;
+        if turned_on_while_held_back {
             self.set_overridden(true);
             return true;
         }
