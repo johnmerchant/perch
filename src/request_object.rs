@@ -1,22 +1,8 @@
-//! QML elements for talking to Frigate without JavaScript callbacks:
-//!
-//! - `FrigateRequest` sends a request and holds the answer as a property,
-//!   parsed: bind to `result`. With `auto`, it sends whenever `path`
-//!   changes, so a page's data follows its filters.
-//! - `FrigateStream` reads an answer that comes a line of JSON at a time
-//!   (Frigate's chat), as a `line` signal per line.
-//! - `FrigateDownload` saves a file from Frigate and gives its local URL.
-//!
-//! They use the session `FrigateClient` connected; requests run on
-//! background threads and their answers are queued to the Qt thread.
-
-// cxx-qt's bridge needs `unsafe extern "C++"` and generates unsafe FFI glue,
-// and it takes no attribute on the bridge module, so the crate's
-// `unsafe_code = "deny"` is lifted for this file only.
 #![allow(
     unsafe_code,
     clippy::multiple_unsafe_ops_per_block,
-    clippy::unnecessary_box_returns
+    clippy::unnecessary_box_returns,
+    reason = "cxx-qt generates unsafe FFI glue and its bridge module takes no attribute"
 )]
 
 #[cxx_qt::bridge]
@@ -31,41 +17,27 @@ pub mod qobject {
     extern "RustQt" {
         #[qobject]
         #[qml_element]
-        /// GET, POST, PUT, DELETE; GET when empty.
         #[qproperty(QString, method)]
-        /// The path on Frigate, with its query.
         #[qproperty(QString, path, READ, WRITE = set_path, NOTIFY)]
-        /// A JSON body (an object or array from QML); none when undefined.
         #[qproperty(QVariant, body)]
-        /// Send whenever `path` changes (and is not empty).
         #[qproperty(bool, auto)]
-        /// The answer, parsed: an object, array, string or number. On
-        /// failure, what Frigate said, parsed if it was JSON.
         #[qproperty(QVariant, result)]
-        /// The last answer was a success (2xx).
         #[qproperty(bool, ok)]
-        /// Its HTTP status; 0 when there was no answer.
         #[qproperty(i32, status)]
-        /// A request is on its way.
         #[qproperty(bool, loading)]
-        /// Why the last request failed, for showing; "" on success.
         #[qproperty(QString, error)]
         type FrigateRequest = super::FrigateRequestRust;
 
         #[cxx_name = "setPath"]
         fn set_path(self: Pin<&mut Self>, path: QString);
 
-        /// Send `method` to `path` with `body`, now.
         #[qinvokable]
         fn send(self: Pin<&mut Self>);
 
-        /// Send a one-off request, as `send` with these instead of the
-        /// properties: for actions (delete this, mark that).
         #[qinvokable]
         #[cxx_name = "sendTo"]
         fn send_to(self: Pin<&mut Self>, method: &QString, path: &QString, body: &QVariant);
 
-        /// The answer came: `result` and `ok` are set.
         #[qsignal]
         fn finished(self: Pin<&mut Self>, ok: bool, result: QVariant);
 
@@ -77,32 +49,22 @@ pub mod qobject {
         #[qproperty(QString, method)]
         #[qproperty(QString, path)]
         #[qproperty(QVariant, body)]
-        /// An answer is coming in.
         #[qproperty(bool, running)]
-        /// The latest line, parsed.
         #[qproperty(QVariant, last)]
-        /// The last answer came to its end.
         #[qproperty(bool, ok)]
-        /// When it did not: what Frigate said, parsed if it was JSON.
         #[qproperty(QVariant, result)]
-        /// ... and why, for showing.
         #[qproperty(QString, error)]
         type FrigateStream = super::FrigateStreamRust;
 
-        /// Send the request; each line of the answer comes as `line`.
         #[qinvokable]
         fn start(self: Pin<&mut Self>);
 
-        /// Stop reading at the next line; `finished` follows, not ok.
         #[qinvokable]
         fn stop(self: Pin<&mut Self>);
 
-        /// A line of the answer, parsed.
         #[qsignal]
         fn line(self: Pin<&mut Self>, value: QVariant);
 
-        /// The answer ended. When the request was refused, `result` is
-        /// what Frigate said, parsed if it was JSON; `error` is for showing.
         #[qsignal]
         fn finished(self: Pin<&mut Self>, ok: bool, result: QVariant, error: QString);
 
@@ -111,23 +73,17 @@ pub mod qobject {
     extern "RustQt" {
         #[qobject]
         #[qml_element]
-        /// The path on Frigate.
         #[qproperty(QString, path)]
-        /// Where to save it: a file:// URL or path; the cache when empty.
         #[qproperty(QString, dest)]
         #[qproperty(bool, running)]
-        /// The last download was saved.
         #[qproperty(bool, ok)]
-        /// Where: the local file:// URL.
         #[qproperty(QString, url)]
-        /// Why it was not, for showing.
         #[qproperty(QString, error)]
         type FrigateDownload = super::FrigateDownloadRust;
 
         #[qinvokable]
         fn start(self: Pin<&mut Self>);
 
-        /// Saved (`url` is the local file:// URL) or not (`url` says why).
         #[qsignal]
         fn finished(self: Pin<&mut Self>, ok: bool, url: QString);
     }
@@ -160,8 +116,7 @@ pub struct FrigateRequestRust {
     status: i32,
     loading: bool,
     error: QString,
-    /// Bumped by each request, so only the latest one's answer is kept.
-    sent: u64,
+    latest_sent: u64,
 }
 
 fn method_or_get(method: &QString) -> String {
@@ -171,8 +126,7 @@ fn method_or_get(method: &QString) -> String {
     }
 }
 
-/// An answer's text as a value: parsed JSON, else the text itself.
-fn parse(text: &str) -> Value {
+fn json_or_text(text: &str) -> Value {
     if text.trim().is_empty() {
         return Value::Null;
     }
@@ -187,15 +141,16 @@ impl qobject::FrigateRequest {
         self.as_mut().rust_mut().path = path;
         self.as_mut().path_changed();
         if self.rust().auto {
-            // Next time round the event loop, when every property a QML
-            // declaration sets is set.
-            let qt_thread = self.qt_thread();
-            let _ = qt_thread.queue(|this| {
-                if this.rust().auto && !this.rust().path.is_empty() {
-                    this.send();
-                }
-            });
+            self.send_once_qml_has_set_every_property();
         }
+    }
+
+    fn send_once_qml_has_set_every_property(&self) {
+        let _ = self.qt_thread().queue(|this| {
+            if this.rust().auto && !this.rust().path.is_empty() {
+                this.send();
+            }
+        });
     }
 
     pub fn send(self: Pin<&mut Self>) {
@@ -209,8 +164,8 @@ impl qobject::FrigateRequest {
         let method = method_or_get(method);
         let path = path.to_string();
         let body = from_variant(body);
-        self.as_mut().rust_mut().sent += 1;
-        let sent = self.rust().sent;
+        self.as_mut().rust_mut().latest_sent += 1;
+        let sent = self.rust().latest_sent;
         self.as_mut().set_loading(true);
         let qt_thread = self.qt_thread();
         std::thread::spawn(move || {
@@ -226,10 +181,11 @@ impl qobject::FrigateRequest {
                     m => m,
                 }
             };
-            let value = parse(&text);
+            let value = json_or_text(&text);
             let _ = qt_thread.queue(move |mut this| {
-                if this.rust().sent != sent {
-                    return; // a newer request is on its way
+                let newer_one_sent = this.rust().latest_sent != sent;
+                if newer_one_sent {
+                    return;
                 }
                 let result = to_variant(&value);
                 this.as_mut().set_status(status);
@@ -253,14 +209,21 @@ pub struct FrigateStreamRust {
     ok: bool,
     result: QVariant,
     error: QString,
-    stop: Option<Arc<AtomicBool>>,
+    stop_at_next_line: Option<Arc<AtomicBool>>,
 }
 
 impl qobject::FrigateStream {
+    fn is_reading(&self, stream: &Arc<AtomicBool>) -> bool {
+        self.rust()
+            .stop_at_next_line
+            .as_ref()
+            .is_some_and(|s| Arc::ptr_eq(s, stream))
+    }
+
     pub fn start(mut self: Pin<&mut Self>) {
         self.as_mut().stop();
         let stop = Arc::new(AtomicBool::new(false));
-        self.as_mut().rust_mut().stop = Some(stop.clone());
+        self.as_mut().rust_mut().stop_at_next_line = Some(stop.clone());
         let method = method_or_get(self.method());
         let path = self.path().to_string();
         let body = from_variant(self.body());
@@ -279,18 +242,14 @@ impl qobject::FrigateStream {
                 } else {
                     frigate::error_message(&text)
                 };
-                let value = parse(&text);
+                let value = json_or_text(&text);
                 let _ = qt_thread.queue(move |mut this| {
-                    if !this
-                        .rust()
-                        .stop
-                        .as_ref()
-                        .is_some_and(|s| Arc::ptr_eq(s, &current))
-                    {
-                        return; // stopped, and another started
+                    let another_started = !this.is_reading(&current);
+                    if another_started {
+                        return;
                     }
                     let (result, error) = (to_variant(&value), QString::from(error.as_str()));
-                    this.as_mut().rust_mut().stop = None;
+                    this.as_mut().rust_mut().stop_at_next_line = None;
                     this.as_mut().set_ok(ok);
                     this.as_mut().set_result(result.clone());
                     this.as_mut().set_error(error.clone());
@@ -302,7 +261,7 @@ impl qobject::FrigateStream {
                 return finish(false, "Not connected.".to_owned());
             };
             let body = (!body.is_null()).then(|| body.to_string());
-            let wait = Some(std::time::Duration::from_secs(300));
+            let wait = Some(session::GENERATIVE_AI_WAIT);
             let mut r = match s.send_waiting(
                 &method,
                 &path,
@@ -337,12 +296,7 @@ impl qobject::FrigateStream {
                 };
                 let current = stop.clone();
                 let _ = qt_thread.queue(move |mut this| {
-                    if this
-                        .rust()
-                        .stop
-                        .as_ref()
-                        .is_some_and(|s| Arc::ptr_eq(s, &current))
-                    {
+                    if this.is_reading(&current) {
                         let value = to_variant(&value);
                         this.as_mut().set_last(value.clone());
                         this.as_mut().line(value);
@@ -354,8 +308,7 @@ impl qobject::FrigateStream {
     }
 
     pub fn stop(self: Pin<&mut Self>) {
-        if let Some(stop) = &self.rust().stop {
-            // It finishes, not ok, at its next line.
+        if let Some(stop) = &self.rust().stop_at_next_line {
             stop.store(true, Ordering::Relaxed);
         }
     }
@@ -371,7 +324,6 @@ pub struct FrigateDownloadRust {
     error: QString,
 }
 
-/// A cache file named after the path, so a repeat download is free.
 pub fn cache_file(path: &str) -> PathBuf {
     let name: String = path
         .chars()
@@ -386,23 +338,21 @@ pub fn cache_file(path: &str) -> PathBuf {
     cache_dir().join(name)
 }
 
-/// Download `path` with `get` to `dest`, or when that is "" to a cache file
-/// (at once, if it is there already): whether it worked, and the file's URL
-/// or what went wrong.
 pub fn download(
     path: &str,
-    dest: &str,
-    get: impl FnOnce(&Session, &Path) -> Result<(), BoxError>,
+    dest_or_empty_for_cache: &str,
+    fetch: impl FnOnce(&Session, &Path) -> Result<(), BoxError>,
 ) -> (bool, String) {
-    let dest = if dest.is_empty() {
+    let dest = if dest_or_empty_for_cache.is_empty() {
         cache_file(path)
     } else {
+        let dest = dest_or_empty_for_cache;
         PathBuf::from(dest.strip_prefix("file://").unwrap_or(dest))
     };
     let result = match session::current() {
         None => Err("Not connected.".into()),
         Some(_) if dest.starts_with(cache_dir()) && dest.exists() => Ok(()),
-        Some(s) => get(&s, &dest),
+        Some(s) => fetch(&s, &dest),
     };
     match result {
         Ok(()) => (true, format!("file://{}", dest.display())),
@@ -441,15 +391,15 @@ mod tests {
 
     #[test]
     fn answers_parse_as_json_or_text() {
-        assert_eq!(parse(""), Value::Null);
-        assert_eq!(parse(r#"{"a": 1}"#), serde_json::json!({"a": 1}));
-        assert_eq!(parse("plain"), Value::String("plain".into()));
+        assert_eq!(json_or_text(""), Value::Null);
+        assert_eq!(json_or_text(r#"{"a": 1}"#), serde_json::json!({"a": 1}));
+        assert_eq!(json_or_text("plain"), Value::String("plain".into()));
         assert_eq!(method_or_get(&QString::from(" post ")), "POST");
         assert_eq!(method_or_get(&QString::default()), "GET");
     }
 
     #[test]
-    fn cache_files_are_named_after_the_path() {
+    fn cache_files_are_named_after_the_path_to_be_found_again() {
         let f = cache_file("/api/events/1.2/snapshot.jpg?x=1");
         assert_eq!(
             f.file_name().unwrap().to_str().unwrap(),

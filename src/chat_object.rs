@@ -1,15 +1,8 @@
-//! `FrigateChat`: a conversation with Frigate's generative AI (Ask).
-//!
-//! Frigate runs the conversation: it calls its own tools (search, camera
-//! status, recaps, a VLM watch) and streams the answer back as
-//! newline-delimited JSON. The whole conversation, its system prompt and tool
-//! calls included, comes back with each turn and is sent again with the
-//! next, as Frigate's web UI does. QML shows `rows`.
-
-// cxx-qt's bridge needs `unsafe extern "C++"` and generates unsafe FFI glue,
-// and it takes no attribute on the bridge module, so the crate's
-// `unsafe_code = "deny"` is lifted for this file only.
-#![allow(unsafe_code, clippy::multiple_unsafe_ops_per_block)]
+#![allow(
+    unsafe_code,
+    clippy::multiple_unsafe_ops_per_block,
+    reason = "cxx-qt generates unsafe FFI glue and its bridge module takes no attribute"
+)]
 
 #[cxx_qt::bridge]
 pub mod qobject {
@@ -23,34 +16,22 @@ pub mod qobject {
     extern "RustQt" {
         #[qobject]
         #[qml_element]
-        /// The conversation as rows to show: {kind: "user", text, attached}
-        /// (a tracked object's id, or ""), {kind: "tools", names, found} (the
-        /// tracked objects they found), {kind: "answer", text}, and while an
-        /// answer comes in {kind: "thinking", text} and {kind: "waiting"}.
         #[qproperty(QVariant, rows)]
-        /// An answer is coming in.
         #[qproperty(bool, busy)]
-        /// Nothing has been asked yet.
         #[qproperty(bool, empty)]
-        /// Why the last question got no answer, for showing.
         #[qproperty(QString, error)]
-        /// A tracked object to ask about with the next question, or "".
         #[qproperty(QString, attachment)]
         type FrigateChat = super::FrigateChatRust;
 
-        /// Ask a question, with `attachment` if there is one.
         #[qinvokable]
         fn ask(self: Pin<&mut Self>, text: &QString);
 
-        /// Stop the answer coming in.
         #[qinvokable]
         fn stop(self: Pin<&mut Self>);
 
-        /// Start a new conversation.
         #[qinvokable]
         fn clear(self: Pin<&mut Self>);
 
-        /// An answer finished (or failed): scroll to it.
         #[qsignal]
         fn answered(self: Pin<&mut Self>);
     }
@@ -79,19 +60,15 @@ pub struct FrigateChatRust {
     empty: bool,
     error: QString,
     attachment: QString,
-    /// The conversation so far.
     chain: Vec<Value>,
-    /// While an answer comes in: the conversation Frigate sent back so far,
-    /// the answer's text and its reasoning, and whether it failed.
-    streaming: Vec<Value>,
-    text: String,
-    reasoning: String,
+    chain_while_answering: Vec<Value>,
+    answer_so_far: String,
+    reasoning_so_far: String,
     failed: bool,
     stop: Option<Arc<AtomicBool>>,
 }
 
-/// Only what Frigate's request takes from each message.
-fn wire(messages: &[Value]) -> Vec<Value> {
+fn only_what_the_request_takes(messages: &[Value]) -> Vec<Value> {
     messages
         .iter()
         .map(|m| {
@@ -106,25 +83,21 @@ fn wire(messages: &[Value]) -> Vec<Value> {
         .collect()
 }
 
-const ATTACHED: &str = "[attached_event:";
+const FRIGATE_ATTACHMENT_PREFIX: &str = "[attached_event:";
 
-/// "[`attached_event:ID`]\n\ntext" as (text, ID).
 pub(crate) fn split_attached(text: &str) -> (&str, &str) {
-    text.strip_prefix(ATTACHED)
+    text.strip_prefix(FRIGATE_ATTACHMENT_PREFIX)
         .and_then(|rest| rest.split_once("]\n\n"))
         .map_or((text, ""), |(id, text)| (text, id))
 }
 
-/// A row of the conversation as QML shows it (`kind` says which).
 #[derive(Serialize, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Row {
-    /// A question, and the tracked object attached to it (an id, or "").
     User {
         text: String,
         attached: String,
     },
-    /// The tools Frigate used, and the tracked objects they found.
     Tools {
         names: Vec<String>,
         found: Vec<String>,
@@ -132,7 +105,6 @@ pub enum Row {
     Answer {
         text: String,
     },
-    /// Frigate's reasoning, while it has no answer yet.
     Thinking {
         text: String,
     },
@@ -141,8 +113,6 @@ pub enum Row {
     },
 }
 
-/// The tracked objects a tool call found: `search_objects` answers with a
-/// list of them, `find_similar_objects` with {anchor, results}.
 fn found_objects(calls: &[model::ToolCall], responses: &BTreeMap<&str, &Value>) -> Vec<String> {
     let mut ids: Vec<String> = Vec::new();
     for call in calls {
@@ -153,9 +123,9 @@ fn found_objects(calls: &[model::ToolCall], responses: &BTreeMap<&str, &Value>) 
             Value::String(s) => serde_json::from_str(s).unwrap_or(Value::Null),
             v => (*v).clone(),
         };
-        let found: Vec<model::Found> = match call.tool() {
+        let found: Vec<model::FoundObject> = match call.tool() {
             "search_objects" => model::list(&parsed),
-            "find_similar_objects" => model::from_value::<model::Similar>(&parsed).results,
+            "find_similar_objects" => model::from_value::<model::SimilarObjects>(&parsed).results,
             _ => Vec::new(),
         };
         for f in found {
@@ -167,8 +137,6 @@ fn found_objects(calls: &[model::ToolCall], responses: &BTreeMap<&str, &Value>) 
     ids
 }
 
-/// The conversation as rows: what was asked, the tools Frigate used and
-/// what they found, and the answers. System and tool messages stay out.
 pub fn rows(chain: &[Value], busy: bool, text: &str, reasoning: &str) -> Vec<Row> {
     let chain: Vec<model::ChatMessage> = chain.iter().map(model::from_value).collect();
     let responses: BTreeMap<&str, &Value> = chain
@@ -223,14 +191,15 @@ pub fn rows(chain: &[Value], busy: bool, text: &str, reasoning: &str) -> Vec<Row
     out
 }
 
-/// The conversation to keep once an answer is done: Frigate's, if it ended
-/// with the answer, else Frigate's with the streamed text as the answer.
-fn finished_chain(streaming: &[Value], text: &str) -> Option<Vec<Value>> {
-    if streaming.last().is_some_and(|m| m["role"] == "assistant") {
-        Some(streaming.to_vec())
-    } else if !text.is_empty() {
-        let mut chain = streaming.to_vec();
-        chain.push(json!({"role": "assistant", "content": text}));
+fn finished_chain(from_frigate: &[Value], streamed_answer: &str) -> Option<Vec<Value>> {
+    if from_frigate
+        .last()
+        .is_some_and(|m| m["role"] == "assistant")
+    {
+        Some(from_frigate.to_vec())
+    } else if !streamed_answer.is_empty() {
+        let mut chain = from_frigate.to_vec();
+        chain.push(json!({"role": "assistant", "content": streamed_answer}));
         Some(chain)
     } else {
         None
@@ -246,8 +215,12 @@ impl cxx_qt::Initialize for qobject::FrigateChat {
 impl qobject::FrigateChat {
     fn show(mut self: Pin<&mut Self>) {
         let r = self.rust();
-        let chain = if r.busy { &r.streaming } else { &r.chain };
-        let rows = rows(chain, r.busy, &r.text, &r.reasoning);
+        let chain = if r.busy {
+            &r.chain_while_answering
+        } else {
+            &r.chain
+        };
+        let rows = rows(chain, r.busy, &r.answer_so_far, &r.reasoning_so_far);
         let empty = r.chain.is_empty() && !r.busy;
         let rows = serde_json::to_value(rows).unwrap_or_default();
         self.as_mut().set_rows(to_variant(&rows));
@@ -261,19 +234,19 @@ impl qobject::FrigateChat {
         }
         let attachment = self.attachment().to_string();
         if !attachment.is_empty() {
-            // Frigate's own convention: the model fetches the object itself.
-            text = format!("{ATTACHED}{attachment}]\n\n{text}");
+            text = format!("{FRIGATE_ATTACHMENT_PREFIX}{attachment}]\n\n{text}");
             self.as_mut().set_attachment(QString::default());
         }
         let mut messages = self.rust().chain.clone();
         messages.push(json!({"role": "user", "content": text}));
-        let body = json!({"messages": wire(&messages), "stream": true}).to_string();
+        let body =
+            json!({"messages": only_what_the_request_takes(&messages), "stream": true}).to_string();
         let stop = Arc::new(AtomicBool::new(false));
         {
             let mut r = self.as_mut().rust_mut();
-            r.streaming = messages;
-            r.text.clear();
-            r.reasoning.clear();
+            r.chain_while_answering = messages;
+            r.answer_so_far.clear();
+            r.reasoning_so_far.clear();
             r.failed = false;
             r.stop = Some(stop.clone());
         }
@@ -289,7 +262,7 @@ impl qobject::FrigateChat {
             let Some(s) = session::current() else {
                 return done(Some("Not connected.".into()));
             };
-            let wait = Some(std::time::Duration::from_secs(300));
+            let wait = Some(session::GENERATIVE_AI_WAIT);
             let mut r = match s.send_waiting(
                 "POST",
                 "/api/chat/completion",
@@ -331,10 +304,10 @@ impl qobject::FrigateChat {
     fn chunk(mut self: Pin<&mut Self>, chunk: Value) {
         let delta = chunk["delta"].as_str().unwrap_or("");
         match chunk["type"].as_str() {
-            Some("content") => self.as_mut().rust_mut().text.push_str(delta),
-            Some("reasoning") => self.as_mut().rust_mut().reasoning.push_str(delta),
+            Some("content") => self.as_mut().rust_mut().answer_so_far.push_str(delta),
+            Some("reasoning") => self.as_mut().rust_mut().reasoning_so_far.push_str(delta),
             Some("messages") if chunk["messages"].is_array() => {
-                self.as_mut().rust_mut().streaming = frigate::items(&chunk["messages"]);
+                self.as_mut().rust_mut().chain_while_answering = frigate::items(&chunk["messages"]);
             }
             Some("error") => {
                 let message = chunk["error"]
@@ -357,13 +330,13 @@ impl qobject::FrigateChat {
         {
             let mut r = self.as_mut().rust_mut();
             if !r.failed {
-                if let Some(chain) = finished_chain(&r.streaming, &r.text) {
+                if let Some(chain) = finished_chain(&r.chain_while_answering, &r.answer_so_far) {
                     r.chain = chain;
                 }
             }
-            r.streaming.clear();
-            r.text.clear();
-            r.reasoning.clear();
+            r.chain_while_answering.clear();
+            r.answer_so_far.clear();
+            r.reasoning_so_far.clear();
             r.stop = None;
         }
         self.as_mut().set_busy(false);
@@ -390,7 +363,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rows_from_a_conversation() {
+    fn rows_leave_out_system_and_tool_messages() {
         let chain = vec![
             json!({"role": "system", "content": "be helpful"}),
             json!({"role": "user", "content": "[attached_event:ev1]\n\nwho is this?"}),
@@ -401,10 +374,9 @@ mod tests {
             json!({"role": "tool", "tool_call_id": "c2", "content": {"results": [{"id": "b"}, {"id": "c"}]}}),
             json!({"role": "assistant", "content": "A visitor."}),
         ];
-        // What QML receives.
-        let shown = |r: Vec<Row>| serde_json::to_value(r).unwrap();
+        let as_qml_gets_them = |r: Vec<Row>| serde_json::to_value(r).unwrap();
         assert_eq!(
-            shown(rows(&chain, false, "", "")),
+            as_qml_gets_them(rows(&chain, false, "", "")),
             json!([
                 {"kind": "user", "text": "who is this?", "attached": "ev1"},
                 {"kind": "tools", "names": ["search_objects", "find_similar_objects"],
@@ -414,7 +386,7 @@ mod tests {
         );
         let waiting = rows(&chain[..2], true, "", "hmm");
         assert_eq!(
-            shown(waiting.into_iter().skip(1).collect()),
+            as_qml_gets_them(waiting.into_iter().skip(1).collect()),
             json!([
                 {"kind": "thinking", "text": "hmm"},
                 {"kind": "waiting", "text": ""}
@@ -423,8 +395,26 @@ mod tests {
     }
 
     #[test]
+    fn reasoning_shows_only_until_the_answer_starts() {
+        let answering = rows(&[], true, "A visi", "hmm");
+        let text = "A visi".to_owned();
+        assert_eq!(answering, [Row::Answer { text }]);
+    }
+
+    #[test]
+    fn frigates_own_answer_is_kept_over_the_streamed_one() {
+        let ended = [
+            json!({"role": "user", "content": "hi"}),
+            json!({"role": "assistant", "content": "Hello."}),
+        ];
+        assert_eq!(finished_chain(&ended, "Hel").unwrap(), ended);
+    }
+
+    #[test]
     fn what_is_sent_and_kept() {
-        let w = wire(&[json!({"role": "tool", "content": "x", "tool_call_id": "c", "extra": 1})]);
+        let w = only_what_the_request_takes(&[
+            json!({"role": "tool", "content": "x", "tool_call_id": "c", "extra": 1}),
+        ]);
         assert_eq!(
             w,
             [json!({"role": "tool", "content": "x", "tool_call_id": "c"})]
