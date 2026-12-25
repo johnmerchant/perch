@@ -754,7 +754,7 @@ impl History {
         ];
         for (values, color, dashes) in &series {
             for run in runs(values, x, y) {
-                body += &line(&points(&run), color, dashes);
+                body += &line(&outline(&run), color, dashes);
             }
         }
         svg_url(&svg(&body, width, height))
@@ -810,7 +810,7 @@ fn runs(
         .collect()
 }
 
-fn points(run: &[(f64, f64)]) -> String {
+fn outline(run: &[(f64, f64)]) -> String {
     let all: Vec<String> = run.iter().map(|(x, y)| format!("{x:.1},{y:.1}")).collect();
     all.join(" ")
 }
@@ -862,13 +862,13 @@ pub fn chart_svg(values: &[Option<f64>], max: f64, width: f64, height: f64, colo
     };
     let mut body = String::new();
     for run in runs(values, x, y) {
-        let top = points(&run);
+        let edge = outline(&run);
         let (first, last) = (run[0].0, run[run.len() - 1].0);
         let _ = write!(
             body,
-            "<polygon points=\"{first:.1},{height:.1} {top} {last:.1},{height:.1}\" fill=\"{color}\" fill-opacity=\"0.18\" stroke=\"none\"/>"
+            "<polygon points=\"{first:.1},{height:.1} {edge} {last:.1},{height:.1}\" fill=\"{color}\" fill-opacity=\"0.18\" stroke=\"none\"/>"
         );
-        body += &line(&top, color, "");
+        body += &line(&edge, color, "");
     }
     if body.is_empty() {
         return String::new();
