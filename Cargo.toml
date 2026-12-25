@@ -33,7 +33,7 @@ rustix = { version = "1.1", features = ["event", "fs", "process"] }
 nix = { version = "0.32", default-features = false, features = ["socket", "event", "poll"] }
 # WebRTC, to speak through cameras (src/talk.rs): only the protocol, with
 # no threads or async runtime, and OpenSSL for its cryptography.
-str0m = { version = "0.24", default-features = false, features = ["openssl"] }
+str0m = { version = "0.26", default-features = false, features = ["openssl"] }
 log = "0.4"
 # The system's libdbus, which keyring already uses: KRunner (src/krunner.rs),
 # the portal that hands dragged files to sandboxed apps (src/drag_object.rs),
