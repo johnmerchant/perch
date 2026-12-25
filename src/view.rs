@@ -1,70 +1,45 @@
-//! What a camera's picture says about the camera: frozen, black, covered,
-//! or no longer pointing where it did. A picture is reduced to `W` by `H`
-//! greys and how colourful it is, and compared with what the same camera
-//! showed before: structure (each place against its surroundings), never
-//! brightness, and infrared pictures only with infrared ones.
-//!
-//! What is normal is learned, by the hour of the day, so that a camera with
-//! no infrared may go dark every night. `watch` decides how long something
-//! must last before anyone is told.
-
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 
 pub const W: usize = 48;
 pub const H: usize = 27;
 
-/// Rows left out at the top and bottom, where cameras write the time and
-/// their name: that text stays when the lens is covered.
-const MARGIN: usize = 3;
-/// Mean colourfulness (largest less smallest of red, green and blue) below
-/// which a picture is infrared. JPEG leaves an infrared picture about 1.
-const INFRARED: f32 = 4.0;
-/// Black: this dark on average, and with next to nothing brighter than
-/// `DARK_LIGHTS` (a lamp in view means the lens is clear).
-const DARK_MEAN: f32 = 20.0;
-const DARK_LIGHTS: u8 = 40;
-/// Covered: this share or less of the camera's usual detail, overall and in
-/// the most detailed part. Fog hides the distance but not what is near.
-const COVERED: f32 = 0.15;
-const COVERED_BEST: f32 = 0.25;
-/// Below this much detail a picture can't be compared with another.
-const LEAST_DETAIL: f32 = 1.5;
-/// How alike two pictures are, from -1 to 1. The same view in other light
-/// scores above `SAME`; other views score about 0.
-const SAME: f32 = 0.4;
-const OTHER: f32 = 0.25;
-/// The share of the view's parts that still match, for the same reasons: a
-/// lorry parked in front hides some of them, a turned camera all.
-const PARTS_SAME: f32 = 0.35;
-const PARTS_OTHER: f32 = 0.2;
-/// A turned camera: the old view found this well, to one side...
-const FOUND: f32 = 0.55;
-/// ... and this much better than where it should be.
-const FOUND_BY: f32 = 0.25;
-/// Two pictures in a row must be this alike before the view they show is
-/// taken for a new one: rain, snow and headlights are not.
-const STEADY: f32 = 0.5;
-/// A new view is the usual one after this long (seconds).
-const ACCEPT_AFTER: f64 = 86_400.0;
-/// Views remembered in each kind of light.
-const VIEWS: usize = 6;
+const ROWS_OF_CAMERA_TEXT: usize = 3;
+const INFRARED_BELOW_COLOURFULNESS: f32 = 4.0;
+const DARK_BELOW_MEAN: f32 = 20.0;
+const LAMP_ABOVE: u8 = 40;
+const GREYS_OF_A_LAMP: usize = 6;
+const COVERED_SHARE_OF_USUAL_DETAIL: f32 = 0.15;
+const COVERED_SHARE_OF_USUAL_BEST_PART: f32 = 0.25;
+const LEAST_COMPARABLE_DETAIL: f32 = 1.5;
+const SAME_VIEW_LIKENESS: f32 = 0.4;
+const OTHER_VIEW_LIKENESS: f32 = 0.25;
+const SAME_VIEW_MATCHING_PARTS: f32 = 0.35;
+const OTHER_VIEW_MATCHING_PARTS: f32 = 0.2;
+const BACK_IN_PLACE_MATCHING_PARTS: f32 = 0.5;
+const TURNED_VIEW_LIKENESS: f32 = 0.55;
+const TURNED_VIEW_BEATS_IN_PLACE_BY: f32 = 0.25;
+const STEADY_VIEW_LIKENESS: f32 = 0.5;
+const ACCEPT_NEW_VIEW_AFTER_SECONDS: f64 = 86_400.0;
+const VIEWS_KEPT_PER_LIGHT: usize = 6;
+const SAME_FILE_COUNTS_WITHIN_SECONDS: f64 = 3600.0;
+const MIDDAY_HOURS: std::ops::Range<usize> = 10..16;
+const SUDDEN_WITHIN_SECONDS: f64 = 600.0;
+const WELL_LIT_ABOVE_MEAN: f32 = 40.0;
+const FOLLOW_BY_ONE_IN: u8 = 8;
+const POLE_SHAKE: isize = 1;
+const FURTHEST_ACROSS_SHARING_HALF: isize = 20;
+const FURTHEST_DOWN_SHARING_HALF: isize = 8;
 
-/// A camera's picture, made tiny.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Picture {
-    /// `W * H` greys.
     pub grey: Vec<u8>,
-    /// Mean colourfulness.
     pub colour: f32,
-    /// Where it came from: only pictures made alike can be told identical.
     pub source: String,
-    /// A hash of the file.
     pub hash: u64,
 }
 
 impl Picture {
-    /// From a picture's file as Frigate sent it.
     pub fn read(bytes: &[u8], source: &str) -> Option<Picture> {
         use cxx_qt_lib::{AspectRatioMode, QImage, TransformationMode};
         use std::hash::{Hash, Hasher};
@@ -86,67 +61,79 @@ impl Picture {
                 let c = tiny.pixel_color(x, y);
                 let (r, g, b) = (c.red(), c.green(), c.blue());
                 grey.push(u8::try_from((r * 299 + g * 587 + b * 114) / 1000).unwrap_or(u8::MAX));
-                colour += small(r.max(g).max(b) - r.min(g).min(b));
+                let colourfulness = r.max(g).max(b) - r.min(g).min(b);
+                colour += small_as_f32(colourfulness);
             }
         }
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         bytes.hash(&mut hasher);
         Some(Picture {
             grey,
-            colour: colour / small(width * height),
+            colour: colour / small_as_f32(width * height),
             source: format!("{source} {}", image.height()),
             hash: hasher.finish(),
         })
     }
 
     fn infrared(&self) -> bool {
-        self.colour < INFRARED
+        self.colour < INFRARED_BELOW_COLOURFULNESS
     }
 
-    /// The part looked at: without the margins.
-    fn middle(&self) -> &[u8] {
-        self.grey.get(MARGIN * W..(H - MARGIN) * W).unwrap_or(&[])
+    fn light(&self) -> usize {
+        if self.infrared() {
+            IN_INFRARED
+        } else {
+            IN_COLOUR
+        }
+    }
+
+    fn without_camera_text(&self) -> &[u8] {
+        self.grey
+            .get(ROWS_OF_CAMERA_TEXT * W..(H - ROWS_OF_CAMERA_TEXT) * W)
+            .unwrap_or(&[])
     }
 
     fn mean(&self) -> f32 {
-        let m = self.middle();
-        m.iter().map(|v| f32::from(*v)).sum::<f32>() / count(m.len())
+        let m = self.without_camera_text();
+        m.iter().map(|v| f32::from(*v)).sum::<f32>() / count_or_one(m.len())
     }
 
     fn dark(&self) -> bool {
-        let lights = self.middle().iter().filter(|v| **v > DARK_LIGHTS).count();
-        self.mean() < DARK_MEAN && lights < 6
+        let lights = self
+            .without_camera_text()
+            .iter()
+            .filter(|v| **v > LAMP_ABOVE)
+            .count();
+        self.mean() < DARK_BELOW_MEAN && lights < GREYS_OF_A_LAMP
     }
 }
 
-/// Small whole numbers, exactly.
-fn small(n: i32) -> f32 {
+fn small_as_f32(n: i32) -> f32 {
     f32::from(i16::try_from(n).unwrap_or(i16::MAX))
 }
-fn count(n: usize) -> f32 {
+fn count_or_one(n: usize) -> f32 {
     f32::from(u16::try_from(n).unwrap_or(u16::MAX)).max(1.0)
 }
 
-/// The parts a picture is judged by: 6 by 3, of 8 by 7 greys.
-const PARTS: usize = 18;
+const PART_WIDTH: usize = 8;
+const PART_HEIGHT: usize = 7;
+const PARTS_ACROSS: usize = 6;
+const PARTS_DOWN: usize = 3;
+const PARTS: usize = PARTS_ACROSS * PARTS_DOWN;
 fn part(x: usize, y: usize) -> usize {
-    ((y - MARGIN) / 7).min(2) * 6 + x / 8
+    ((y - ROWS_OF_CAMERA_TEXT) / PART_HEIGHT).min(PARTS_DOWN - 1) * PARTS_ACROSS + x / PART_WIDTH
 }
 
-/// How much there is to see: overall and in the most detailed part, as each
-/// grey's mean difference from its neighbours. Smooth light (a hand lit by
-/// infrared) has none.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Detail {
     all: f32,
-    best: f32,
+    best_part: f32,
 }
 
 impl Detail {
-    /// An eighth of the way to `now`.
     fn follow(&mut self, now: Detail) {
-        self.all += (now.all - self.all) / 8.0;
-        self.best += (now.best - self.best) / 8.0;
+        self.all += (now.all - self.all) / f32::from(FOLLOW_BY_ONE_IN);
+        self.best_part += (now.best_part - self.best_part) / f32::from(FOLLOW_BY_ONE_IN);
     }
 }
 
@@ -154,35 +141,35 @@ fn detail(grey: &[u8]) -> Detail {
     let at = |x: usize, y: usize| grey.get(y * W + x).map_or(0.0, |v| f32::from(*v));
     let mut sums = [0.0_f32; PARTS];
     let mut counts = [0.0_f32; PARTS];
-    for y in MARGIN..H - MARGIN {
+    for y in ROWS_OF_CAMERA_TEXT..H - ROWS_OF_CAMERA_TEXT {
         for x in 1..W - 1 {
-            let d = (at(x, y) * 4.0 - at(x - 1, y) - at(x + 1, y) - at(x, y - 1) - at(x, y + 1))
-                .abs()
-                / 4.0;
-            sums[part(x, y)] += d;
+            let from_neighbours =
+                (at(x, y) * 4.0 - at(x - 1, y) - at(x + 1, y) - at(x, y - 1) - at(x, y + 1)).abs()
+                    / 4.0;
+            sums[part(x, y)] += from_neighbours;
             counts[part(x, y)] += 1.0;
         }
     }
-    let best = sums
+    let best_part = sums
         .iter()
         .zip(counts)
         .map(|(s, n)| s / n.max(1.0))
         .fold(0.0, f32::max);
     Detail {
         all: sums.iter().sum::<f32>() / counts.iter().sum::<f32>().max(1.0),
-        best,
+        best_part,
     }
 }
 
-/// Each grey against its surroundings (5 by 5): light and shade over a wide
-/// area, and how strong the light is, drop out.
 fn structure(grey: &[u8]) -> Vec<f32> {
+    const AROUND: usize = 2;
+    const NOISE_ON_A_FLAT_WALL: f32 = 4.0;
     let mut out = Vec::with_capacity(W * H);
     for y in 0..H {
         for x in 0..W {
             let (mut sum, mut squares, mut n) = (0.0, 0.0, 0.0);
-            for v in y.saturating_sub(2)..(y + 3).min(H) {
-                for u in x.saturating_sub(2)..(x + 3).min(W) {
+            for v in y.saturating_sub(AROUND)..(y + AROUND + 1).min(H) {
+                for u in x.saturating_sub(AROUND)..(x + AROUND + 1).min(W) {
                     let g = grey.get(v * W + u).map_or(0.0, |g| f32::from(*g));
                     sum += g;
                     squares += g * g;
@@ -192,24 +179,27 @@ fn structure(grey: &[u8]) -> Vec<f32> {
             let mean: f32 = sum / n;
             let spread = (squares / n - mean * mean).max(0.0).sqrt();
             let own = grey.get(y * W + x).map_or(0.0, |g| f32::from(*g));
-            // The 4 keeps noise on a flat wall from looking like detail.
-            out.push((own - mean) / (spread + 4.0));
+            out.push((own - mean) / (spread + NOISE_ON_A_FLAT_WALL));
         }
     }
     out
 }
 
-/// How alike two structures are where they overlap with `usual` moved by
-/// `dx`, `dy`: overall, and the share of the parts with anything in them that
-/// match.
-fn alike(now: &[f32], usual: &[f32], dx: isize, dy: isize) -> (f32, f32) {
+#[derive(Clone, Copy, Debug)]
+struct Likeness {
+    overall: f32,
+    matching_parts: f32,
+}
+
+fn likeness_moved_by(now: &[f32], usual: &[f32], dx: isize, dy: isize) -> Likeness {
+    const EMPTY_BELOW_SHARE_OF_FULLEST: f32 = 0.2;
     let mut both = [0.0_f32; PARTS];
     let mut new = [0.0_f32; PARTS];
     let mut old = [0.0_f32; PARTS];
-    for y in MARGIN..H - MARGIN {
+    for y in ROWS_OF_CAMERA_TEXT..H - ROWS_OF_CAMERA_TEXT {
         let Some(v) = y
             .checked_add_signed(dy)
-            .filter(|v| (MARGIN..H - MARGIN).contains(v))
+            .filter(|v| (ROWS_OF_CAMERA_TEXT..H - ROWS_OF_CAMERA_TEXT).contains(v))
         else {
             continue;
         };
@@ -225,59 +215,60 @@ fn alike(now: &[f32], usual: &[f32], dx: isize, dy: isize) -> (f32, f32) {
         }
     }
     let score = |both: f32, new: f32, old: f32| both / (new * old).sqrt().max(1e-3);
-    let all = score(both.iter().sum(), new.iter().sum(), old.iter().sum());
-    // Parts with nothing in the usual view say nothing.
-    let most = old.iter().copied().fold(0.0, f32::max);
+    let overall = score(both.iter().sum(), new.iter().sum(), old.iter().sum());
+    let fullest = old.iter().copied().fold(0.0, f32::max);
     let (mut same, mut parts) = (0.0, 0.0);
     for i in 0..PARTS {
-        if old[i] > most * 0.2 {
+        let has_something_usually = old[i] > fullest * EMPTY_BELOW_SHARE_OF_FULLEST;
+        if has_something_usually {
             parts += 1.0;
-            if score(both[i], new[i], old[i]) > SAME {
+            if score(both[i], new[i], old[i]) > SAME_VIEW_LIKENESS {
                 same += 1.0;
             }
         }
     }
-    (all, same / f32::max(parts, 1.0))
+    Likeness {
+        overall,
+        matching_parts: same / f32::max(parts, 1.0),
+    }
 }
 
-/// `alike` where it should be, give or take the shaking of a pole.
-fn in_place(a: &[f32], b: &[f32]) -> (f32, f32) {
-    let mut best = (-1.0_f32, 0.0_f32);
-    for dy in -1..=1 {
-        for dx in -1..=1 {
-            let (all, parts) = alike(a, b, dx, dy);
-            best = (best.0.max(all), best.1.max(parts));
+fn likeness_in_place(now: &[f32], usual: &[f32]) -> Likeness {
+    let mut best = Likeness {
+        overall: -1.0,
+        matching_parts: 0.0,
+    };
+    for dy in -POLE_SHAKE..=POLE_SHAKE {
+        for dx in -POLE_SHAKE..=POLE_SHAKE {
+            let here = likeness_moved_by(now, usual, dx, dy);
+            best.overall = best.overall.max(here.overall);
+            best.matching_parts = best.matching_parts.max(here.matching_parts);
         }
     }
     best
 }
 
-/// How well `b`'s view is found in `a` off to a side, sharing at least half
-/// of it.
-fn elsewhere(a: &[f32], b: &[f32]) -> f32 {
+fn likeness_to_one_side(now: &[f32], usual: &[f32]) -> f32 {
     let mut best = -1.0_f32;
-    for dy in -8..=8_isize {
-        for dx in -20..=20_isize {
+    for dy in -FURTHEST_DOWN_SHARING_HALF..=FURTHEST_DOWN_SHARING_HALF {
+        for dx in -FURTHEST_ACROSS_SHARING_HALF..=FURTHEST_ACROSS_SHARING_HALF {
             if dx.abs() > 2 || dy.abs() > 2 {
-                best = best.max(alike(a, b, dx, dy).0);
+                best = best.max(likeness_moved_by(now, usual, dx, dy).overall);
             }
         }
     }
     best
 }
 
-/// A verdict on one picture: None when it can't say.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Seen {
     pub frozen: Option<bool>,
     pub dark: Option<bool>,
     pub covered: Option<bool>,
     pub moved: Option<bool>,
-    /// A changed view has become the usual one: forget that it moved.
     pub accepted: bool,
 }
 
-/// When a picture was taken: seconds, and the local day and hour.
 #[derive(Clone, Copy, Debug)]
 pub struct When {
     pub time: f64,
@@ -285,11 +276,9 @@ pub struct When {
     pub hour: usize,
 }
 
-/// What to look for, besides a frozen picture.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Look {
     pub covered: bool,
-    /// Not for a camera that turns (PTZ).
     pub moved: bool,
 }
 
@@ -297,55 +286,57 @@ pub struct Look {
 struct Usual {
     grey: Vec<u8>,
     structure: Vec<f32>,
-    matched: f64,
+    matched_at: f64,
 }
 
-/// What one camera usually shows.
+type ByLight<T> = [T; 2];
+const IN_COLOUR: usize = 0;
+const IN_INFRARED: usize = 1;
+
+type LastEightDays = u8;
+const TODAY: LastEightDays = 1;
+
 #[derive(Clone, Debug, Default)]
 pub struct Camera {
-    /// Views in colour, and in infrared.
-    views: [Vec<Usual>; 2],
-    /// Usual detail in each.
-    detail: [Option<Detail>; 2],
-    /// By hour of the day, the days (today the lowest bit, a week back) it
-    /// was light, and dark.
-    light: [u8; 24],
-    dark: [u8; 24],
+    views: ByLight<Vec<Usual>>,
+    detail: ByLight<Option<Detail>>,
+    light_at_hour: [LastEightDays; 24],
+    dark_at_hour: [LastEightDays; 24],
     day: i64,
-    // Not kept between runs:
+    moved_since: Option<f64>,
+    not_saved: NotSaved,
+}
+
+#[derive(Clone, Debug, Default)]
+struct NotSaved {
     last: Option<(Picture, f64)>,
     files: BTreeMap<String, (u64, f64)>,
-    /// It went dark when it should not have.
-    blacked_out: bool,
-    moved_since: Option<f64>,
+    wrongly_dark: bool,
 }
 
 impl Camera {
     fn new_day(&mut self, day: i64) {
         let passed = u32::try_from((day - self.day).clamp(0, 8)).unwrap_or(8);
         if passed > 0 {
-            for d in self.light.iter_mut().chain(&mut self.dark) {
+            for d in self.light_at_hour.iter_mut().chain(&mut self.dark_at_hour) {
                 *d = d.checked_shl(passed).unwrap_or(0);
             }
             self.day = day;
         }
     }
 
-    /// On an earlier day of the last week, was it always light around this
-    /// hour? The hours beside it too, as dusk moves from day to day.
-    fn usually_light(&self, hour: usize) -> bool {
-        [23, 0, 1].iter().all(|k| {
+    fn always_light_around(&self, hour: usize) -> bool {
+        let hours_dusk_may_move_by = [23, 0, 1];
+        hours_dusk_may_move_by.iter().all(|k| {
             let h = (hour + k) % 24;
-            self.light[h] & !1 != 0 && self.dark[h] & !1 == 0
+            self.light_at_hour[h] & !TODAY != 0 && self.dark_at_hour[h] & !TODAY == 0
         })
     }
 
-    /// It has been watched at this hour on an earlier day.
-    fn known_hour(&self, hour: usize) -> bool {
-        (self.light[hour % 24] | self.dark[hour % 24]) & !1 != 0
+    fn watched_before_today_at(&self, hour: usize) -> bool {
+        (self.light_at_hour[hour % 24] | self.dark_at_hour[hour % 24]) & !TODAY != 0
     }
 
-    /// Look at a new picture.
     pub fn look(&mut self, p: Picture, when: When, what: Look) -> Seen {
         if p.grey.len() != W * H {
             return Seen::default();
@@ -354,54 +345,52 @@ impl Camera {
         let hour = when.hour % 24;
         let mut seen = Seen::default();
         let dark = p.dark();
-        // Sensors are never still: the same file again, minutes later, is
-        // the same frame. (Of a blank picture little noise is left.)
-        if !dark && detail(&p.grey).all >= LEAST_DETAIL {
-            if let Some((hash, _)) = self.files.get(&p.source) {
+        let has_sensor_noise = !dark && detail(&p.grey).all >= LEAST_COMPARABLE_DETAIL;
+        if has_sensor_noise {
+            if let Some((hash, _)) = self.not_saved.files.get(&p.source) {
                 seen.frozen = Some(*hash == p.hash);
             }
-            self.files.retain(|_, (_, at)| when.time - *at < 3600.0);
-            self.files.insert(p.source.clone(), (p.hash, when.time));
+            self.not_saved
+                .files
+                .retain(|_, (_, at)| when.time - *at < SAME_FILE_COUNTS_WITHIN_SECONDS);
+            self.not_saved
+                .files
+                .insert(p.source.clone(), (p.hash, when.time));
         }
         if what == Look::default() {
             return seen;
         }
         if dark {
-            // At night with no infrared, dark is as it should be. Told
-            // apart by what this camera did at this hour before, or, on
-            // its first day, by going dark all at once around midday.
-            let sudden = (10..16).contains(&hour)
-                && self
-                    .last
-                    .as_ref()
-                    .is_some_and(|(l, at)| when.time - at < 600.0 && l.mean() > 40.0);
-            if self.blacked_out || sudden || self.usually_light(hour) {
-                self.blacked_out = true;
+            let suddenly_at_midday = MIDDAY_HOURS.contains(&hour)
+                && self.not_saved.last.as_ref().is_some_and(|(l, at)| {
+                    when.time - at < SUDDEN_WITHIN_SECONDS && l.mean() > WELL_LIT_ABOVE_MEAN
+                });
+            if self.not_saved.wrongly_dark || suddenly_at_midday || self.always_light_around(hour) {
+                self.not_saved.wrongly_dark = true;
                 seen.dark = Some(true);
             } else {
-                self.dark[hour] |= 1;
+                self.dark_at_hour[hour] |= TODAY;
             }
         } else {
-            self.blacked_out = false;
-            self.light[hour] |= 1;
+            self.not_saved.wrongly_dark = false;
+            self.light_at_hour[hour] |= TODAY;
             seen.dark = Some(false);
-            self.look_closer(&p, when, what, &mut seen);
+            self.look_for_covered_or_moved(&p, when, what, &mut seen);
         }
-        self.last = Some((p, when.time));
+        self.not_saved.last = Some((p, when.time));
         seen
     }
 
-    /// Covered, or moved: for a picture that is not black.
-    fn look_closer(&mut self, p: &Picture, when: When, what: Look, seen: &mut Seen) {
-        let mode = usize::from(p.infrared());
+    fn look_for_covered_or_moved(&mut self, p: &Picture, when: When, what: Look, seen: &mut Seen) {
+        let mode = p.light();
         let now = detail(&p.grey);
-        // In light it has not been seen in, against the other: a covered
-        // camera loses its colours too.
-        if let Some(usual) = self.detail[mode].or(self.detail[1 - mode]) {
-            let blank = now.all < usual.all * COVERED && now.best < usual.best * COVERED_BEST;
-            seen.covered = Some(blank && usual.all >= LEAST_DETAIL);
+        let usual_in_other_light = self.detail[1 - mode];
+        if let Some(usual) = self.detail[mode].or(usual_in_other_light) {
+            let blank = now.all < usual.all * COVERED_SHARE_OF_USUAL_DETAIL
+                && now.best_part < usual.best_part * COVERED_SHARE_OF_USUAL_BEST_PART;
+            seen.covered = Some(blank && usual.all >= LEAST_COMPARABLE_DETAIL);
         }
-        if seen.covered == Some(true) || now.all < LEAST_DETAIL {
+        if seen.covered == Some(true) || now.all < LEAST_COMPARABLE_DETAIL {
             return;
         }
         if !what.moved {
@@ -413,66 +402,64 @@ impl Camera {
         let best = known
             .iter()
             .enumerate()
-            .map(|(i, u)| (i, in_place(&shown, &u.structure)))
-            .max_by(|a, b| a.1 .0.total_cmp(&b.1 .0));
-        let Some((nearest, (same, parts))) = best else {
-            // The first picture in this light. While moved, the change of
-            // light says nothing.
+            .map(|(i, u)| (i, likeness_in_place(&shown, &u.structure)))
+            .max_by(|a, b| a.1.overall.total_cmp(&b.1.overall));
+        let Some((nearest, likeness)) = best else {
             if self.moved_since.is_none() {
                 self.remember(mode, p, shown, now, when.time);
             }
             return;
         };
+        let same = likeness.overall;
         let parts = known
             .iter()
-            .map(|u| in_place(&shown, &u.structure).1)
-            .fold(parts, f32::max);
-        // Back from having moved takes more than a chance likeness.
-        let mostly = match self.moved_since {
-            None => parts >= PARTS_SAME,
-            Some(_) => parts >= 0.5 && same >= OTHER,
+            .map(|u| likeness_in_place(&shown, &u.structure).matching_parts)
+            .fold(likeness.matching_parts, f32::max);
+        let enough_parts_match = match self.moved_since {
+            None => parts >= SAME_VIEW_MATCHING_PARTS,
+            Some(_) => parts >= BACK_IN_PLACE_MATCHING_PARTS && same >= OTHER_VIEW_LIKENESS,
         };
-        if same >= SAME || mostly {
+        if same >= SAME_VIEW_LIKENESS || enough_parts_match {
             seen.moved = Some(false);
             self.moved_since = None;
-            if same >= SAME {
+            if same >= SAME_VIEW_LIKENESS {
                 self.follow(mode, nearest, p, now, when.time);
             }
             return;
         }
-        // Not the usual view. Is it a steady one?
-        let steady = self.last.as_ref().is_some_and(|(l, _)| {
-            l.infrared() == p.infrared() && in_place(&shown, &structure(&l.grey)).0 >= STEADY
+        let steady = self.not_saved.last.as_ref().is_some_and(|(l, _)| {
+            l.infrared() == p.infrared()
+                && likeness_in_place(&shown, &structure(&l.grey)).overall >= STEADY_VIEW_LIKENESS
         });
         if !steady {
             return;
         }
-        // Once moved, the slow search has nothing to add.
-        let turned = self.moved_since.is_some()
-            || known.iter().any(|u| {
-                let found = elsewhere(&shown, &u.structure);
-                found >= FOUND && found - same >= FOUND_BY
-            });
-        let changed = same < OTHER && parts <= PARTS_OTHER;
-        if turned || (changed && self.known_hour(when.hour)) {
+        let found_by_slow_search = || {
+            known.iter().any(|u| {
+                let found = likeness_to_one_side(&shown, &u.structure);
+                found >= TURNED_VIEW_LIKENESS && found - same >= TURNED_VIEW_BEATS_IN_PLACE_BY
+            })
+        };
+        let turned = self.moved_since.is_some() || found_by_slow_search();
+        let changed = same < OTHER_VIEW_LIKENESS && parts <= OTHER_VIEW_MATCHING_PARTS;
+        if turned || (changed && self.watched_before_today_at(when.hour)) {
             let since = *self.moved_since.get_or_insert(when.time);
-            if when.time - since >= ACCEPT_AFTER {
+            if when.time - since >= ACCEPT_NEW_VIEW_AFTER_SECONDS {
                 self.accept(p, when.time);
                 seen.accepted = true;
             } else {
                 seen.moved = Some(true);
             }
         } else if changed {
-            // An hour it was never watched at: street lamps, say. Learn it.
             self.remember(mode, p, shown, now, when.time);
         }
     }
 
     fn remember(&mut self, mode: usize, p: &Picture, shown: Vec<f32>, now: Detail, time: f64) {
         let views = &mut self.views[mode];
-        if views.len() >= VIEWS {
-            let oldest =
-                (0..views.len()).min_by(|a, b| views[*a].matched.total_cmp(&views[*b].matched));
+        if views.len() >= VIEWS_KEPT_PER_LIGHT {
+            let oldest = (0..views.len())
+                .min_by(|a, b| views[*a].matched_at.total_cmp(&views[*b].matched_at));
             if let Some(i) = oldest {
                 views.remove(i);
             }
@@ -480,47 +467,50 @@ impl Camera {
         views.push(Usual {
             grey: p.grey.clone(),
             structure: shown,
-            matched: time,
+            matched_at: time,
         });
         self.detail[mode].get_or_insert(now);
     }
 
-    /// Let a usual view follow the light and the seasons, an eighth at a
-    /// time.
     fn follow(&mut self, mode: usize, i: usize, p: &Picture, now: Detail, time: f64) {
         let Some(view) = self.views[mode].get_mut(i) else {
             return;
         };
         for (u, g) in view.grey.iter_mut().zip(&p.grey) {
-            let v = (u16::from(*u) * 7 + u16::from(*g) + 4) / 8;
+            let n = u16::from(FOLLOW_BY_ONE_IN);
+            let v = (u16::from(*u) * (n - 1) + u16::from(*g) + n / 2) / n;
             *u = u8::try_from(v).unwrap_or(u8::MAX);
         }
         view.structure = structure(&view.grey);
-        view.matched = time;
+        view.matched_at = time;
         self.detail[mode].get_or_insert(now).follow(now);
     }
 
-    /// The view it has now is the usual one.
     fn accept(&mut self, p: &Picture, time: f64) {
         self.views = Default::default();
         self.detail = Default::default();
         self.moved_since = None;
         let shown = structure(&p.grey);
-        self.remember(usize::from(p.infrared()), p, shown, detail(&p.grey), time);
+        self.remember(p.light(), p, shown, detail(&p.grey), time);
+    }
+
+    fn learn_from_the_next_picture(&mut self) {
+        self.views = Default::default();
+        self.moved_since = None;
     }
 
     fn to_json(&self) -> Value {
         let views = |i: usize| -> Vec<Value> {
             self.views[i]
                 .iter()
-                .map(|u| json!({"grey": hex(&u.grey), "matched": u.matched}))
+                .map(|u| json!({"grey": hex(&u.grey), "matched": u.matched_at}))
                 .collect()
         };
-        let detail = |i: usize| self.detail[i].map(|d| json!([d.all, d.best]));
+        let detail = |i: usize| self.detail[i].map(|d| json!([d.all, d.best_part]));
         json!({
-            "colour": views(0), "infrared": views(1),
-            "detail": [detail(0), detail(1)],
-            "light": self.light, "dark": self.dark, "day": self.day,
+            "colour": views(IN_COLOUR), "infrared": views(IN_INFRARED),
+            "detail": [detail(IN_COLOUR), detail(IN_INFRARED)],
+            "light": self.light_at_hour, "dark": self.dark_at_hour, "day": self.day,
             "movedSince": self.moved_since,
         })
     }
@@ -536,17 +526,17 @@ impl Camera {
                     Some(Usual {
                         structure: structure(&grey),
                         grey,
-                        matched: u["matched"].as_f64()?,
+                        matched_at: u["matched"].as_f64()?,
                     })
                 })
-                .take(VIEWS)
+                .take(VIEWS_KEPT_PER_LIGHT)
                 .collect()
         };
-        #[allow(clippy::cast_possible_truncation)] // Figures of about 1 to 50.
+        #[allow(clippy::cast_possible_truncation, reason = "figures of about 1 to 50")]
         let detail = |i: usize| {
             Some(Detail {
                 all: v["detail"][i][0].as_f64()? as f32,
-                best: v["detail"][i][1].as_f64()? as f32,
+                best_part: v["detail"][i][1].as_f64()? as f32,
             })
         };
         let hours = |key: &str| {
@@ -558,9 +548,9 @@ impl Camera {
         };
         Camera {
             views: [views("colour"), views("infrared")],
-            detail: [detail(0), detail(1)],
-            light: hours("light"),
-            dark: hours("dark"),
+            detail: [detail(IN_COLOUR), detail(IN_INFRARED)],
+            light_at_hour: hours("light"),
+            dark_at_hour: hours("dark"),
             day: v["day"].as_i64().unwrap_or(0),
             moved_since: v["movedSince"].as_f64(),
             ..Camera::default()
@@ -583,7 +573,6 @@ fn unhex(s: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
-/// Every camera's usual view, kept in a file between runs.
 #[derive(Default)]
 pub struct Views(BTreeMap<String, Camera>);
 
@@ -615,15 +604,12 @@ impl Views {
             .look(p, when, what)
     }
 
-    /// The user says the view `camera` has now is right.
     pub fn accept(&mut self, camera: &str) {
         if let Some(c) = self.0.get_mut(camera) {
-            if let Some((p, at)) = c.last.clone() {
+            if let Some((p, at)) = c.not_saved.last.clone() {
                 c.accept(&p, at);
             } else {
-                // Not seen since Perch started: learn from the next one.
-                c.views = Default::default();
-                c.moved_since = None;
+                c.learn_from_the_next_picture();
             }
         }
     }
@@ -633,28 +619,21 @@ impl Views {
 pub mod tests {
     use super::*;
 
-    /// The world a made-up camera looks at: a street with a house, trees,
-    /// a fence and a path, much wider than the picture.
     pub struct Scene {
         seed: u64,
     }
 
-    /// The light and the weather for one picture.
     #[derive(Clone, Copy)]
     pub struct Light {
-        /// How far the camera is turned (greys right, and down).
         pub turn: (i32, i32),
         pub level: f32,
         pub infrared: bool,
-        /// Where the sun's shadows fall.
         pub shadow: i32,
         pub fog: f32,
         pub rain: bool,
         pub headlights: bool,
-        /// Something large parked over this share of the picture's width.
-        pub parked: f32,
-        /// Only lamps: how a street looks at night with no infrared.
-        pub lamps: bool,
+        pub share_hidden_by_a_lorry: f32,
+        pub only_lamps: bool,
     }
 
     pub const DAY: Light = Light {
@@ -665,8 +644,8 @@ pub mod tests {
         fog: 0.0,
         rain: false,
         headlights: false,
-        parked: 0.0,
-        lamps: false,
+        share_hidden_by_a_lorry: 0.0,
+        only_lamps: false,
     };
     pub const NIGHT: Light = Light {
         infrared: true,
@@ -674,13 +653,14 @@ pub mod tests {
         ..DAY
     };
 
+    const INFRARED_COLOUR_AFTER_JPEG: f32 = 1.0;
+
     fn mix(mut n: u64) -> u64 {
         n = (n ^ (n >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
         n = (n ^ (n >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
         n ^ (n >> 31)
     }
-    /// From 0 to 1, always the same for the same place.
-    fn noise(seed: u64, x: i32, y: i32) -> f32 {
+    fn noise_from_0_to_1(seed: u64, x: i32, y: i32) -> f32 {
         let n = mix(seed
             ^ mix(u64::from(x.unsigned_abs()) * 2 + u64::from(x < 0))
             ^ mix(u64::from(y.unsigned_abs()) * 131 + 7 + u64::from(y < 0)));
@@ -692,27 +672,25 @@ pub mod tests {
             Scene { seed }
         }
 
-        /// What is at a place: how light it is, by day and in infrared
-        /// (leaves are dark by day and bright in infrared).
-        fn at(&self, x: i32, y: i32, light: Light) -> f32 {
+        fn brightness_at(&self, x: i32, y: i32, light: Light) -> f32 {
+            const BOX: i32 = 5;
             let s = self.seed;
-            // Objects: boxes of 5 by 5 with edges, each its own brightness.
-            let (bx, by) = (x.div_euclid(5), y.div_euclid(5));
-            let kind = noise(s, bx, by);
-            let mut v = 50.0 + 150.0 * noise(s ^ 1, bx, by);
-            if kind < 0.4 {
-                // Leaves: fine texture.
-                let leaf = noise(s ^ 2, x, y);
+            let (bx, by) = (x.div_euclid(BOX), y.div_euclid(BOX));
+            let is_leaves = noise_from_0_to_1(s, bx, by) < 0.4;
+            let is_edge_of_box = x.rem_euclid(BOX) == 0;
+            let mut v = 50.0 + 150.0 * noise_from_0_to_1(s ^ 1, bx, by);
+            if is_leaves {
+                let leaf = noise_from_0_to_1(s ^ 2, x, y);
                 v = if light.infrared {
                     150.0 + 90.0 * leaf
                 } else {
                     40.0 + 70.0 * leaf
                 };
-            } else if x.rem_euclid(5) == 0 {
+            } else if is_edge_of_box {
                 v *= 0.6;
             }
-            // The sun's shadow: a band that moves over the day.
-            if !light.infrared && (x + y / 2 + light.shadow).rem_euclid(40) < 9 {
+            let in_shadow = (x + y / 2 + light.shadow).rem_euclid(40) < 9;
+            if !light.infrared && in_shadow {
                 v *= 0.55;
             }
             v
@@ -723,35 +701,43 @@ pub mod tests {
             for y in 0..27 {
                 for x in 0..48 {
                     let (u, v) = (x + light.turn.0, y + light.turn.1);
-                    let mut g = self.at(u, v, light);
-                    if light.lamps {
-                        let lamp = noise(self.seed ^ 9, u.div_euclid(6), v.div_euclid(6)) > 0.8;
+                    let mut g = self.brightness_at(u, v, light);
+                    if light.only_lamps {
+                        let lamp =
+                            noise_from_0_to_1(self.seed ^ 9, u.div_euclid(6), v.div_euclid(6))
+                                > 0.8;
                         g *= if lamp { 0.9 } else { 0.12 };
                     }
                     if light.infrared {
-                        // Infrared falls off away from the middle.
-                        let far = (small(x - 24) / 24.0).powi(2) + (small(y - 13) / 13.0).powi(2);
-                        g *= 1.0 - 0.3 * far;
+                        let from_middle = (small_as_f32(x - 24) / 24.0).powi(2)
+                            + (small_as_f32(y - 13) / 13.0).powi(2);
+                        g *= 1.0 - 0.3 * from_middle;
                     }
-                    if small(x) < 48.0 * light.parked {
-                        g = 120.0 + 10.0 * noise(77, x / 12, y / 9);
+                    if small_as_f32(x) < 48.0 * light.share_hidden_by_a_lorry {
+                        g = 120.0 + 10.0 * noise_from_0_to_1(77, x / 12, y / 9);
                     }
                     g *= light.level;
-                    g += (200.0 - g) * light.fog * if y < 20 { 1.0 } else { 0.85 };
-                    if light.rain && noise(frame ^ 0xAA, x, y / 4) > 0.9 {
+                    let is_near = y >= 20;
+                    g += (200.0 - g) * light.fog * if is_near { 0.85 } else { 1.0 };
+                    if light.rain && noise_from_0_to_1(frame ^ 0xAA, x, y / 4) > 0.9 {
                         g += 45.0;
                     }
                     if light.headlights {
-                        let far = (small(x - 30).powi(2) + small(y - 15).powi(2)).sqrt();
+                        let far =
+                            (small_as_f32(x - 30).powi(2) + small_as_f32(y - 15).powi(2)).sqrt();
                         g += (260.0 - far * 9.0).max(0.0);
                     }
-                    g += (noise(frame, x, y) - 0.5) * 5.0;
+                    g += (noise_from_0_to_1(frame, x, y) - 0.5) * 5.0;
                     grey.push(small_u8(g));
                 }
             }
             Picture {
                 grey,
-                colour: if light.infrared { 1.0 } else { 25.0 },
+                colour: if light.infrared {
+                    INFRARED_COLOUR_AFTER_JPEG
+                } else {
+                    25.0
+                },
                 source: "test".into(),
                 hash: frame,
             }
@@ -764,20 +750,18 @@ pub mod tests {
         v
     }
 
-    /// Nothing but `level` and noise.
     pub fn blank(level: f32, frame: u64) -> Picture {
         let grey = (0..27 * 48)
-            .map(|i| small_u8(level + (noise(frame, i % 48, i / 48) - 0.5) * 5.0))
+            .map(|i| small_u8(level + (noise_from_0_to_1(frame, i % 48, i / 48) - 0.5) * 5.0))
             .collect();
         Picture {
             grey,
-            colour: 1.0,
+            colour: INFRARED_COLOUR_AFTER_JPEG,
             source: "test".into(),
             hash: frame,
         }
     }
 
-    /// A camera, watched every three minutes from `hour` on day 10.
     pub struct Watched {
         pub camera: Camera,
         minute: u32,
@@ -785,9 +769,10 @@ pub mod tests {
     }
     impl Watched {
         pub fn from(hour: u32) -> Watched {
+            const DAY_TEN: u32 = 10 * 1440;
             Watched {
                 camera: Camera::default(),
-                minute: 10 * 1440 + hour * 60,
+                minute: DAY_TEN + hour * 60,
                 frame: 1000,
             }
         }
@@ -802,7 +787,8 @@ pub mod tests {
             self.minute % 1440 / 60
         }
         pub fn look(&mut self, p: impl Fn(u64) -> Picture) -> Seen {
-            self.look_after(3, p)
+            const MINUTES_BETWEEN_LOOKS: u32 = 3;
+            self.look_after(MINUTES_BETWEEN_LOOKS, p)
         }
         fn look_after(&mut self, minutes: u32, p: impl Fn(u64) -> Picture) -> Seen {
             self.minute += minutes;
@@ -817,25 +803,25 @@ pub mod tests {
                 },
             )
         }
-        /// `n` pictures, and every verdict.
         pub fn see(&mut self, n: usize, scene: &Scene, light: Light) -> Vec<Seen> {
             (0..n)
                 .map(|_| self.look(|f| scene.picture(light, f)))
                 .collect()
         }
-        /// Days of ordinary light: infrared from 18 to 6, or lamps, or
-        /// nothing at all. (A picture every quarter of an hour, for speed.)
         pub fn days(&mut self, n: usize, scene: &Scene, night: Option<Light>) -> Vec<Seen> {
-            (0..n * 96)
+            const MINUTES_BETWEEN_LOOKS: u32 = 15;
+            const LOOKS_A_DAY: usize = 96;
+            (0..n * LOOKS_A_DAY)
                 .map(|_| {
                     let hour = self.hour();
                     let shadow = i32::try_from(hour).unwrap() * 3;
-                    let light = if (6..18).contains(&hour) {
+                    let is_daytime = (6..18).contains(&hour);
+                    let light = if is_daytime {
                         Some(Light { shadow, ..DAY })
                     } else {
                         night
                     };
-                    self.look_after(15, |f| {
+                    self.look_after(MINUTES_BETWEEN_LOOKS, |f| {
                         light.map_or_else(|| blank(6.0, f), |l| scene.picture(l, f))
                     })
                 })
@@ -859,7 +845,10 @@ pub mod tests {
 
     #[test]
     fn ordinary_days_say_nothing() {
-        let lamps = Light { lamps: true, ..DAY };
+        let lamps = Light {
+            only_lamps: true,
+            ..DAY
+        };
         for seed in SEEDS {
             for night in [Some(NIGHT), Some(lamps), None] {
                 let mut w = Watched::from(9);
@@ -870,6 +859,14 @@ pub mod tests {
 
     #[test]
     fn weather_and_visitors_say_nothing() {
+        let half_hidden_by_a_lorry = Light {
+            share_hidden_by_a_lorry: 0.5,
+            ..DAY
+        };
+        let pole_in_the_wind = Light {
+            turn: (1, 1),
+            ..DAY
+        };
         for seed in SEEDS {
             let scene = Scene::new(seed);
             let mut w = Watched::from(9);
@@ -880,7 +877,7 @@ pub mod tests {
                 Light { fog: 0.8, ..DAY },
                 Light { level: 0.4, ..DAY },
                 Light { shadow: 20, ..DAY },
-                Light { parked: 0.5, ..DAY },
+                half_hidden_by_a_lorry,
                 Light {
                     rain: true,
                     ..NIGHT
@@ -893,11 +890,7 @@ pub mod tests {
                     headlights: true,
                     ..DAY
                 },
-                // A pole in the wind.
-                Light {
-                    turn: (1, 1),
-                    ..DAY
-                },
+                pole_in_the_wind,
             ] {
                 quiet(&w.see(20, &scene, light));
                 quiet(&w.see(3, &scene, DAY));
@@ -917,11 +910,13 @@ pub mod tests {
                     seen[1..].iter().all(|s| s.moved == Some(true)),
                     "{seed} {turn:?} {seen:?}"
                 );
-                // Through the evening, with infrared, and back to day.
-                let seen = w.see(40, &scene, Light { turn, ..NIGHT });
-                assert!(seen.iter().all(|s| s.moved != Some(false)), "{turn:?}");
-                let seen = w.see(3, &scene, DAY);
-                assert_eq!(seen[2].moved, Some(false), "{turn:?}");
+                let through_the_night = w.see(40, &scene, Light { turn, ..NIGHT });
+                assert!(
+                    through_the_night.iter().all(|s| s.moved != Some(false)),
+                    "{turn:?}"
+                );
+                let returned = w.see(3, &scene, DAY);
+                assert_eq!(returned[2].moved, Some(false), "{turn:?}");
             }
         }
     }
@@ -967,23 +962,28 @@ pub mod tests {
     }
 
     #[test]
-    fn black_by_day_is_a_fault_and_by_night_it_depends() {
+    fn black_all_at_once_at_noon_is_a_fault_on_the_first_day() {
         let scene = Scene::new(4);
-        // On its first day, at noon.
         let mut w = Watched::from(12);
         w.see(3, &scene, DAY);
         for _ in 0..3 {
             assert_eq!(w.look(|f| blank(5.0, f)).dark, Some(true));
         }
         assert_eq!(w.see(1, &scene, DAY)[0].dark, Some(false));
+    }
 
-        // With infrared, black at night is a fault too.
+    #[test]
+    fn black_at_night_is_a_fault_with_infrared() {
+        let scene = Scene::new(4);
         let mut w = Watched::from(22);
         w.days(2, &scene, Some(NIGHT));
         assert_eq!(w.hour(), 22);
         assert_eq!(w.look(|f| blank(5.0, f)).dark, Some(true));
+    }
 
-        // Without, it is not; but in the morning it is.
+    #[test]
+    fn black_without_infrared_is_a_fault_from_morning_until_light_returns() {
+        let scene = Scene::new(4);
         let mut w = Watched::from(22);
         w.days(2, &scene, None);
         assert_eq!(w.look(|f| blank(5.0, f)).dark, None);
@@ -992,8 +992,8 @@ pub mod tests {
         }
         assert_eq!(w.hour(), 8);
         assert_eq!(w.look(|f| blank(5.0, f)).dark, Some(true));
-        // And it stays one through the next night.
-        for _ in 0..(14 * 20) {
+        let looks_through_the_next_night = 14 * 20;
+        for _ in 0..looks_through_the_next_night {
             assert_eq!(w.look(|f| blank(5.0, f)).dark, Some(true));
         }
     }
@@ -1003,8 +1003,8 @@ pub mod tests {
         let scene = Scene::new(5);
         let mut w = Watched::from(9);
         w.days(3, &scene, None);
-        // The first dark picture comes before 18 for once.
-        while w.hour() != 17 {
+        let earlier_than_any_dusk_yet = 17;
+        while w.hour() != earlier_than_any_dusk_yet {
             w.see(1, &scene, DAY);
         }
         for _ in 0..20 {
@@ -1013,7 +1013,7 @@ pub mod tests {
     }
 
     #[test]
-    fn a_covered_lens_is_noticed() {
+    fn a_covered_lens_is_noticed_even_bright_as_it_is_smooth() {
         for seed in SEEDS {
             let scene = Scene::new(seed);
             let mut w = Watched::from(9);
@@ -1023,32 +1023,31 @@ pub mod tests {
                 assert_eq!(seen.covered, Some(true), "{seed} {level}");
                 assert_eq!(seen.moved, None);
             }
-            // A hand lit by the camera's own infrared: bright, and smooth.
-            let seen = w.look(|f| {
+            let a_hand_lit_by_infrared = |f| {
                 let mut p = blank(0.0, f);
                 for (i, g) in p.grey.iter_mut().enumerate() {
-                    let x = small(i32::try_from(i % W).unwrap() - 24);
+                    let x = small_as_f32(i32::try_from(i % W).unwrap() - 24);
                     *g = small_u8(230.0 - x * x / 5.0);
                 }
                 p
-            });
+            };
+            let seen = w.look(a_hand_lit_by_infrared);
             assert_eq!(seen.covered, Some(true), "{seed}");
             assert_eq!(w.see(1, &scene, DAY)[0].covered, Some(false));
         }
     }
 
     #[test]
-    fn the_same_file_again_is_frozen() {
+    fn the_same_file_again_from_the_same_source_is_frozen() {
         let scene = Scene::new(6);
         let mut w = Watched::from(9);
         w.see(2, &scene, DAY);
         let still = scene.picture(DAY, 5);
         assert_eq!(w.look(|_| still.clone()).frozen, Some(false));
         assert_eq!(w.look(|_| still.clone()).frozen, Some(true));
-        // The same from elsewhere (another size) is not compared with it.
-        let mut other = still.clone();
-        other.source = "elsewhere".into();
-        assert_eq!(w.look(|_| other.clone()).frozen, None);
+        let mut from_another_source = still.clone();
+        from_another_source.source = "another".into();
+        assert_eq!(w.look(|_| from_another_source.clone()).frozen, None);
         assert_eq!(w.look(|_| still.clone()).frozen, Some(true));
         assert_eq!(w.see(1, &scene, DAY)[0].frozen, Some(false));
     }
@@ -1061,15 +1060,11 @@ pub mod tests {
         let views = Views(BTreeMap::from([("a".to_owned(), w.camera.clone())]));
         let mut back = Views::parse(&views.to_json());
         w.camera = back.0.remove("a").unwrap();
-        // Moved while Perch was not running.
-        let seen = w.see(
-            3,
-            &scene,
-            Light {
-                turn: (203, 9),
-                ..DAY
-            },
-        );
+        let moved_while_perch_was_not_running = Light {
+            turn: (203, 9),
+            ..DAY
+        };
+        let seen = w.see(3, &scene, moved_while_perch_was_not_running);
         assert_eq!(seen[2].moved, Some(true));
         assert!(Views::parse("nonsense").0.is_empty());
         assert_eq!(
@@ -1078,11 +1073,152 @@ pub mod tests {
         );
     }
 
-    /// How far apart the scores are, for choosing the thresholds:
-    /// `cargo test scores -- --ignored --nocapture`.
+    fn first_day_with(scene: &Scene) -> Watched {
+        let mut w = Watched::from(9);
+        quiet(&w.see(10, scene, DAY));
+        w
+    }
+
+    #[test]
+    fn text_the_camera_writes_does_not_hide_a_covered_lens() {
+        let mut w = first_day_with(&Scene::new(1));
+        let seen = w.look(|f| {
+            let mut p = blank(130.0, f);
+            for (i, g) in p.grey.iter_mut().enumerate() {
+                let (x, y) = (i % W, i / W);
+                if !(2..H - 2).contains(&y) && x % 2 == 0 {
+                    *g = 255;
+                }
+            }
+            p
+        });
+        assert_eq!(seen.covered, Some(true));
+    }
+
+    #[test]
+    fn a_covered_camera_never_seen_in_infrared_loses_its_colours_too() {
+        let mut w = first_day_with(&Scene::new(1));
+        assert!(w.camera.detail[IN_INFRARED].is_none());
+        let covered = w.look(|f| blank(130.0, f));
+        assert_eq!(covered.covered, Some(true));
+    }
+
+    #[test]
+    fn a_lamp_in_view_means_the_lens_is_clear() {
+        let mut p = blank(5.0, 1);
+        assert!(p.dark());
+        let middle = W * H / 2;
+        p.grey[middle..middle + GREYS_OF_A_LAMP].fill(200);
+        assert!(!p.dark());
+    }
+
+    #[test]
+    fn fog_hides_the_distance_but_not_what_is_near() {
+        for seed in SEEDS {
+            let scene = Scene::new(seed);
+            let fog = Light { fog: 0.8, ..DAY };
+            let seen = first_day_with(&scene).see(5, &scene, fog);
+            assert!(seen.iter().all(|s| s.covered == Some(false)), "{seed}");
+        }
+    }
+
+    #[test]
+    fn a_blank_picture_has_too_little_noise_to_be_called_frozen() {
+        let mut w = first_day_with(&Scene::new(1));
+        let mut still = blank(130.0, 1);
+        still.grey.fill(130);
+        w.look(|_| still.clone());
+        assert_eq!(w.look(|_| still.clone()).frozen, None);
+    }
+
+    #[test]
+    fn a_new_view_must_be_seen_twice_running() {
+        for seed in SEEDS {
+            let scene = Scene::new(seed);
+            let turned = Light {
+                turn: (9, 2),
+                ..DAY
+            };
+            let seen = first_day_with(&scene).see(2, &scene, turned);
+            assert_eq!(seen[0].moved, None, "{seed}");
+            assert_eq!(seen[1].moved, Some(true), "{seed}");
+        }
+    }
+
+    #[test]
+    fn the_first_infrared_while_moved_is_not_learned() {
+        let scene = Scene::new(1);
+        let mut w = first_day_with(&scene);
+        let turn = (9, 2);
+        w.see(3, &scene, Light { turn, ..DAY });
+        let seen = w.see(3, &scene, Light { turn, ..NIGHT });
+        assert!(seen.iter().all(|s| s.moved.is_none()));
+        assert_eq!(w.camera.views[IN_INFRARED], Vec::new());
+    }
+
+    #[test]
+    fn a_new_view_at_an_hour_never_watched_is_learned() {
+        for seed in SEEDS {
+            let scene = Scene::new(seed);
+            let another_view = Light {
+                turn: (203, 92),
+                ..DAY
+            };
+            let mut w = first_day_with(&scene);
+            quiet(&w.see(2, &scene, another_view));
+            assert_eq!(w.camera.views[IN_COLOUR].len(), 2, "{seed}");
+        }
+    }
+
+    #[test]
+    fn a_lorry_hides_some_parts_and_a_turn_changes_them_all() {
+        for seed in SEEDS {
+            let scene = Scene::new(seed);
+            let usual = structure(&scene.picture(DAY, 1).grey);
+            let likeness =
+                |light| likeness_in_place(&structure(&scene.picture(light, 2).grey), &usual);
+            let lorry = likeness(Light {
+                share_hidden_by_a_lorry: 0.5,
+                ..DAY
+            });
+            let turned = likeness(Light {
+                turn: (203, 92),
+                ..DAY
+            });
+            assert!(
+                lorry.matching_parts >= SAME_VIEW_MATCHING_PARTS,
+                "{seed} {lorry:?}"
+            );
+            assert!(
+                turned.matching_parts <= OTHER_VIEW_MATCHING_PARTS,
+                "{seed} {turned:?}"
+            );
+            assert!(turned.overall < OTHER_VIEW_LIKENESS, "{seed} {turned:?}");
+        }
+    }
+
+    #[test]
+    fn the_same_view_in_other_light_is_alike() {
+        for seed in SEEDS {
+            let scene = Scene::new(seed);
+            let usual = structure(&scene.picture(DAY, 1).grey);
+            let evening = Light {
+                shadow: 24,
+                level: 0.5,
+                ..DAY
+            };
+            let now = structure(&scene.picture(evening, 2).grey);
+            let likeness = likeness_in_place(&now, &usual);
+            assert!(
+                likeness.overall >= SAME_VIEW_LIKENESS,
+                "{seed} {likeness:?}"
+            );
+        }
+    }
+
     #[test]
     #[ignore = "prints figures"]
-    fn scores() {
+    fn scores_for_choosing_the_thresholds() {
         for (name, light) in [
             ("noon", Light { shadow: 9, ..DAY }),
             (
@@ -1102,7 +1238,13 @@ pub mod tests {
                     ..DAY
                 },
             ),
-            ("half hidden", Light { parked: 0.5, ..DAY }),
+            (
+                "half hidden",
+                Light {
+                    share_hidden_by_a_lorry: 0.5,
+                    ..DAY
+                },
+            ),
             ("infrared", NIGHT),
             (
                 "turned 5",
@@ -1133,10 +1275,10 @@ pub mod tests {
                 let usual = scene.picture(DAY, 1);
                 let now = scene.picture(light, 2);
                 let (a, b) = (structure(&now.grey), structure(&usual.grey));
-                let s = in_place(&a, &b);
-                same.push(s.0);
-                parts.push(s.1);
-                found.push(elsewhere(&a, &b));
+                let s = likeness_in_place(&a, &b);
+                same.push(s.overall);
+                parts.push(s.matching_parts);
+                found.push(likeness_to_one_side(&a, &b));
                 kept.push(detail(&now.grey).all / detail(&usual.grey).all);
             }
             let span = |v: &[f32]| {

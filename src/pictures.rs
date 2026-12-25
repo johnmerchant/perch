@@ -1,9 +1,3 @@
-//! The cameras' pictures for the health watch: every few minutes one small
-//! picture of each camera, taken from those Perch fetched anyway (for the
-//! tray, or the Live grid) when there is a fresh one, and otherwise asked
-//! of Frigate if the user wants the checks that need them. `view` judges
-//! them. Runs on the health thread; holds nothing while no check wants it.
-
 use crate::session::Session;
 use crate::view::{Look, Picture, Seen, Views, When};
 use crate::{client_object, frigate, tray};
@@ -12,37 +6,24 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
 
-/// Between looks at the cameras.
-const EVERY: Duration = Duration::from_secs(180);
-/// A picture fetched for something else is fresh for this long.
-const FRESH: Duration = Duration::from_secs(90);
-/// How often what is usual is written down.
-const SAVE_EVERY: Duration = Duration::from_secs(3600);
-/// Tall enough to judge (see `view`): 5 KB or so of JPEG.
-const HEIGHT: u32 = 108;
-/// More than any latest picture takes.
-pub const LARGEST: u64 = 16 << 20;
-/// Frigate sends this with a stand-in for a camera it gets no frames from.
-pub const OFFLINE_HEADER: &str = "x-frigate-offline";
+const LOOK_EVERY: Duration = Duration::from_secs(180);
+const FRESH_FOR: Duration = Duration::from_secs(90);
+const SAVE_USUAL_VIEWS_EVERY: Duration = Duration::from_secs(3600);
+const HEIGHT_ENOUGH_TO_JUDGE: u32 = 108;
+pub const LARGEST_PICTURE_BYTES: u64 = 16 << 20;
+pub const STAND_IN_FOR_OFFLINE_HEADER: &str = "x-frigate-offline";
 
-/// What the health thread is to look at.
 #[derive(Clone, Debug, Default)]
 pub struct Plan {
-    /// Some check wants pictures; without, what was learned is put away.
     pub wanted: bool,
-    /// The cameras to look at, and what for.
     pub cameras: Vec<(String, Look)>,
-    /// Frigate may be asked for pictures.
     pub fetch: bool,
-    /// Cameras whose new view the user has accepted, not dealt with yet.
     pub accepted: Vec<String>,
 }
 
-/// Pictures from the Live grid, by camera, for those wanted.
 type Offers = BTreeMap<String, Option<(Instant, Vec<u8>)>>;
 static OFFERS: Mutex<Offers> = Mutex::new(BTreeMap::new());
 
-/// The camera whose latest picture `path` asks for, if one is wanted.
 pub fn wanted(path: &str) -> Option<String> {
     let (camera, file) = path.strip_prefix("/api/")?.split_once('/')?;
     if !file.starts_with("latest.") {
@@ -50,7 +31,7 @@ pub fn wanted(path: &str) -> Option<String> {
     }
     let camera = crate::proxy::percent_decode(camera);
     match crate::sync::lock(&OFFERS).get(&camera)? {
-        Some((at, _)) if at.elapsed() < FRESH / 2 => None,
+        Some((offered_at, _)) if offered_at.elapsed() < FRESH_FOR / 2 => None,
         _ => Some(camera),
     }
 }
@@ -61,20 +42,16 @@ pub fn offer(camera: &str, bytes: &[u8]) {
     }
 }
 
-/// One server's cameras, as they usually look.
 pub struct Album {
     views: Views,
-    /// None until there is something worth keeping.
     saved: Option<Instant>,
     file: PathBuf,
     looked: Option<Instant>,
-    begun: SystemTime,
-    /// The tray pictures already looked at.
-    used: HashMap<String, SystemTime>,
+    opened_at: SystemTime,
+    tray_pictures_used: HashMap<String, SystemTime>,
 }
 
 impl Album {
-    /// What was usual when Perch last watched the server `key`.
     pub fn open(key: &str) -> Album {
         use std::hash::{Hash, Hasher};
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -87,8 +64,8 @@ impl Album {
             saved: None,
             file,
             looked: None,
-            begun: SystemTime::now(),
-            used: HashMap::new(),
+            opened_at: SystemTime::now(),
+            tray_pictures_used: HashMap::new(),
         }
     }
 
@@ -97,9 +74,8 @@ impl Album {
         self.saved = None;
     }
 
-    /// Look at the cameras, if it is time to.
     pub fn look(&mut self, plan: &Plan, session: &Session) -> Vec<(String, Seen)> {
-        if self.looked.is_some_and(|t| t.elapsed() < EVERY) {
+        if self.looked.is_some_and(|t| t.elapsed() < LOOK_EVERY) {
             return Vec::new();
         }
         self.looked = Some(Instant::now());
@@ -109,17 +85,19 @@ impl Album {
                 .fetched_already(camera)
                 .or_else(|| plan.fetch.then(|| fetch(session, camera)).flatten());
             if let Some(p) = picture {
-                out.push((camera.clone(), self.views.look(camera, p, now(), *what)));
+                out.push((
+                    camera.clone(),
+                    self.views.look(camera, p, now_in_local_time(), *what),
+                ));
             }
         }
-        // Ask the grid's pictures to be kept from now on.
-        *crate::sync::lock(&OFFERS) = plan
-            .cameras
-            .iter()
-            .map(|(c, _)| (c.clone(), None))
-            .collect();
-        let usual = plan.cameras.iter().any(|(_, w)| *w != Look::default());
-        if usual && self.saved.is_none_or(|t| t.elapsed() >= SAVE_EVERY) {
+        keep_pictures_the_grid_fetches(plan);
+        let learned_usual_views = plan.cameras.iter().any(|(_, w)| *w != Look::default());
+        if learned_usual_views
+            && self
+                .saved
+                .is_none_or(|t| t.elapsed() >= SAVE_USUAL_VIEWS_EVERY)
+        {
             self.saved = Some(Instant::now());
             if let Err(e) = self.save() {
                 log::warn!("the cameras' usual views were not saved: {e}");
@@ -132,18 +110,18 @@ impl Album {
         let grid = crate::sync::lock(&OFFERS)
             .get_mut(camera)
             .and_then(Option::take);
-        if let Some((_, bytes)) = grid.filter(|(at, _)| at.elapsed() < FRESH) {
+        if let Some((_, bytes)) = grid.filter(|(at, _)| at.elapsed() < FRESH_FOR) {
             if let Some(p) = Picture::read(&bytes, "grid") {
                 return Some(p);
             }
         }
         let path = tray::snapshot_path(camera);
         let made = std::fs::metadata(&path).ok()?.modified().ok()?;
-        let fresh = made > self.begun && made.elapsed().is_ok_and(|age| age < FRESH);
-        if !fresh || self.used.get(camera) == Some(&made) {
+        let fresh = made > self.opened_at && made.elapsed().is_ok_and(|age| age < FRESH_FOR);
+        if !fresh || self.tray_pictures_used.get(camera) == Some(&made) {
             return None;
         }
-        self.used.insert(camera.to_owned(), made);
+        self.tray_pictures_used.insert(camera.to_owned(), made);
         Picture::read(&std::fs::read(&path).ok()?, "tray")
     }
 
@@ -160,34 +138,42 @@ impl Album {
 impl Drop for Album {
     fn drop(&mut self) {
         crate::sync::lock(&OFFERS).clear();
-        if self.saved.is_some() {
+        let has_views_worth_keeping = self.saved.is_some();
+        if has_views_worth_keeping {
             let _ = self.save();
         }
     }
 }
 
+fn keep_pictures_the_grid_fetches(plan: &Plan) {
+    *crate::sync::lock(&OFFERS) = plan
+        .cameras
+        .iter()
+        .map(|(c, _)| (c.clone(), None))
+        .collect();
+}
+
 fn fetch(session: &Session, camera: &str) -> Option<Picture> {
     let path = format!(
-        "/api/{}/latest.jpg?height={HEIGHT}",
+        "/api/{}/latest.jpg?height={HEIGHT_ENOUGH_TO_JUDGE}",
         frigate::encode(camera)
     );
     let wait = Some(Duration::from_secs(10));
     let mut r = session.send_waiting("GET", &path, None, &[], wait).ok()?;
-    if !r.status().is_success() || r.headers().contains_key(OFFLINE_HEADER) {
+    if !r.status().is_success() || r.headers().contains_key(STAND_IN_FOR_OFFLINE_HEADER) {
         return None;
     }
     let bytes = r
         .body_mut()
         .with_config()
-        .limit(LARGEST)
+        .limit(LARGEST_PICTURE_BYTES)
         .read_to_vec()
         .ok()?;
     Picture::read(&bytes, "own")
 }
 
-/// Now, with the day and the hour here.
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-fn now() -> When {
+fn now_in_local_time() -> When {
     let time = SystemTime::now()
         .duration_since(SystemTime::UNIX_EPOCH)
         .map_or(0.0, |d| d.as_secs_f64());
@@ -204,7 +190,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn keeps_only_the_pictures_wanted() {
+    fn keeps_only_the_pictures_wanted_and_one_is_enough_for_a_while() {
         assert_eq!(wanted("/api/front/latest.webp?h=360&t=1"), None);
         crate::sync::lock(&OFFERS).insert("front".into(), None);
         assert_eq!(
@@ -214,7 +200,6 @@ mod tests {
         assert_eq!(wanted("/api/back/latest.webp"), None);
         assert_eq!(wanted("/api/front/start/1/end/2/clip.mp4"), None);
         assert_eq!(wanted("/api/events"), None);
-        // One is enough for a while.
         offer("front", b"picture");
         assert_eq!(wanted("/api/front/latest.webp"), None);
         crate::sync::lock(&OFFERS).clear();
