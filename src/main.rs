@@ -50,6 +50,8 @@ mod power_object;
 mod preroll;
 mod preroll_object;
 mod proxy;
+#[cfg(test)]
+mod qml_parts;
 mod recorded;
 mod recorded_object;
 mod recording;
