@@ -82,6 +82,13 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.3.4" date="2026-12-25">
+      <description>
+        <ul>
+          <li>Newer libraries, among them the one that sends sound in two-way talk.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.3.3" date="2026-12-24">
       <description>
         <ul>
