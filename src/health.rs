@@ -585,7 +585,7 @@ pub struct Sample {
     pub detector: Option<f64>,
     pub gpu: Option<f64>,
     /// Each one's own: "detector:coral", "gpu:intel-vaapi" and
-    /// "enrichment:face_recognition"; and "frames", all cameras' a second.
+    /// `"enrichment:face_recognition"`; and "frames", all cameras' a second.
     pub each: BTreeMap<String, f64>,
 }
 
@@ -1208,7 +1208,7 @@ mod tests {
             h.to_value()["enrichment:face_recognition"],
             json!([null, 10.0, 20.0])
         );
-        assert!(enrichments(&json!({}), &h).is_empty());
+        assert_eq!(enrichments(&json!({}), &h), Vec::<Value>::new());
     }
 
     #[test]

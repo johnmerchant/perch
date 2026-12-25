@@ -146,7 +146,7 @@ impl qobject::RecordedTime {
     fn take(mut self: Pin<&mut Self>, days: Result<Value, String>, summary: Result<Value, String>) {
         self.as_mut().set_loading(false);
         let error = days.as_ref().err().or(summary.as_ref().err());
-        let error = error.map_or_else(QString::default, |e| QString::from(e));
+        let error = error.map_or_else(QString::default, QString::from);
         self.as_mut().set_error(error);
         let (rows, some, all) = recorded::days(&days.unwrap_or_default());
         let latest = rows.first().and_then(|r| r["day"].as_str()).unwrap_or("");

@@ -160,7 +160,7 @@ mod tests {
         );
         assert_eq!(zone("/etc/adjtime"), None);
         assert_eq!(zone("/usr/share/zoneinfo/a&b=c"), None);
-        assert!(!time_zone().is_empty());
+        assert_ne!(time_zone(), "");
     }
 
     #[test]
