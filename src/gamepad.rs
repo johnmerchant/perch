@@ -1,17 +1,3 @@
-//! Moving a PTZ camera with a gamepad or joystick: which stick, trigger and
-//! button does what, and the thread that reads the device while a camera's
-//! page wants it.
-//!
-//! It reads the kernel's joystick devices (`/dev/input/js*`), whose events
-//! are eight plain bytes with every axis already scaled, so it needs no
-//! library and no ioctl. What each axis and button is comes from the
-//! device's capabilities in sysfs. The device is only read, never grabbed.
-//!
-//! Frigate moves a camera at one fixed speed, in one direction at a time,
-//! until told to stop. So a stick gives its stronger direction, and every
-//! way of letting go (the stick at rest, the device unplugged, the page or
-//! window left) sends `STOP`.
-
 use crate::sync::lock;
 use nix::poll::{poll, PollFd, PollFlags, PollTimeout};
 use nix::sys::eventfd::{EfdFlags, EventFd};
@@ -23,22 +9,15 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-/// Wait this long between one move and the next, so a stick rolled around
-/// does not queue up commands Frigate carries out one by one. Stopping
-/// never waits.
-const BETWEEN_MOVES: Duration = Duration::from_millis(250);
-/// Stop a move after this long without anything from the device: its
-/// battery may be flat, or something is lying on it.
-const SILENT: Duration = Duration::from_secs(30);
-/// Look for a gamepad this often while there is none.
-const LOOK_EVERY: Duration = Duration::from_secs(2);
-/// A direction keeps going down to this much of the dead zone, and until
-/// another is this much stronger, so it does not flicker at the edge.
-const KEEP: f32 = 0.75;
-const STRONGER: f32 = 1.3;
+const MIN_BETWEEN_MOVES: Duration = Duration::from_millis(250);
+const STOP_WHEN_SILENT_FOR: Duration = Duration::from_secs(30);
+const LOOK_FOR_A_DEVICE_EVERY: Duration = Duration::from_secs(2);
+const KEEP_MOVING_ABOVE_DEAD_ZONE_SHARE: f32 = 0.75;
+const SWITCH_WHEN_STRONGER_BY: f32 = 1.3;
 
-/// The kernel's codes (linux/input-event-codes.h).
-mod code {
+use linux_input_event_codes as code;
+
+mod linux_input_event_codes {
     pub const X: usize = 0x00;
     pub const Y: usize = 0x01;
     pub const Z: usize = 0x02;
@@ -50,8 +29,8 @@ mod code {
     pub const HAT_X: usize = 0x10;
     pub const HAT_Y: usize = 0x11;
     pub const MISC: usize = 0x100;
-    /// The first joystick button (its trigger), and the four after it.
-    pub const JOYSTICK: usize = 0x120;
+    pub const JOYSTICK_TRIGGER: usize = 0x120;
+    pub const PAST_THE_JOYSTICK_PRESETS: usize = JOYSTICK_TRIGGER + 5;
     pub const SOUTH: usize = 0x130;
     pub const EAST: usize = 0x131;
     pub const NORTH: usize = 0x133;
@@ -62,15 +41,13 @@ mod code {
     pub const RIGHT_TRIGGER: usize = 0x139;
     pub const SELECT: usize = 0x13a;
     pub const START: usize = 0x13b;
-    /// Past the last gamepad button.
-    pub const DIGI: usize = 0x140;
+    pub const PAST_THE_GAMEPAD_BUTTONS: usize = 0x140;
     pub const DPAD_UP: usize = 0x220;
     pub const DPAD_DOWN: usize = 0x221;
     pub const DPAD_LEFT: usize = 0x222;
     pub const DPAD_RIGHT: usize = 0x223;
 }
 
-/// What an axis moves; `Trigger`s rest at one end, the rest in the middle.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Axis {
     Pan,
@@ -83,13 +60,11 @@ enum Axis {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Button {
-    /// The preset at this place in the camera's list.
     Preset(usize),
     NextPreset,
     PreviousPreset,
     Stop,
-    /// Moves while held.
-    Hold(Move),
+    MoveWhileHeld(Move),
     Unused,
 }
 
@@ -116,18 +91,16 @@ impl Move {
     }
 }
 
-/// What a device's axes and buttons do, in the order its events number them.
 #[derive(Debug, PartialEq)]
 pub struct Layout {
     axes: Vec<Axis>,
     buttons: Vec<Button>,
 }
 
-/// The bits set in a sysfs capability bitmap: hexadecimal words, the
-/// highest first.
-fn bits(bitmap: &str) -> Vec<usize> {
+fn set_bits(bitmap: &str) -> Vec<usize> {
     let mut set = Vec::new();
-    for (i, word) in bitmap.split_whitespace().rev().enumerate() {
+    let lowest_word_first = bitmap.split_whitespace().rev();
+    for (i, word) in lowest_word_first.enumerate() {
         let word = u64::from_str_radix(word, 16).unwrap_or(0);
         for bit in 0..64 {
             if word >> bit & 1 == 1 {
@@ -139,29 +112,32 @@ fn bits(bitmap: &str) -> Vec<usize> {
 }
 
 impl Layout {
-    /// From a device's `capabilities/abs` and `capabilities/key`; none if
-    /// it is no gamepad or joystick (a stick, and a button of one).
     pub fn new(abs: &str, key: &str) -> Option<Self> {
-        let abs = bits(abs);
-        let key = bits(key);
+        let abs = set_bits(abs);
+        let key = set_bits(key);
         let has = |c| abs.contains(&c);
         if !has(code::X)
             || !has(code::Y)
-            || !key.iter().any(|k| (code::JOYSTICK..code::DIGI).contains(k))
+            || !key
+                .iter()
+                .any(|k| (code::JOYSTICK_TRIGGER..code::PAST_THE_GAMEPAD_BUTTONS).contains(k))
         {
             return None;
         }
-        // Where the triggers and the second stick are differs: Z and RZ are
-        // the triggers beside a second stick on RX and RY, unless the
-        // triggers are GAS and BRAKE; without RX and RY they are the
-        // second stick (or a joystick's twist).
-        let (zoom, zoom_in, zoom_out) = if has(code::GAS) && has(code::BRAKE) {
-            let stick = if has(code::RY) { code::RY } else { code::RZ };
+        let triggers_on_gas_and_brake = has(code::GAS) && has(code::BRAKE);
+        let triggers_beside_a_second_stick = has(code::RX) && has(code::RY);
+        let second_stick_or_twist = code::RZ;
+        let (zoom, zoom_in, zoom_out) = if triggers_on_gas_and_brake {
+            let stick = if has(code::RY) {
+                code::RY
+            } else {
+                second_stick_or_twist
+            };
             (stick, Some(code::GAS), Some(code::BRAKE))
-        } else if has(code::RX) && has(code::RY) {
+        } else if triggers_beside_a_second_stick {
             (code::RY, Some(code::RZ), Some(code::Z))
         } else {
-            (code::RZ, None, None)
+            (second_stick_or_twist, None, None)
         };
         let axes = abs
             .iter()
@@ -174,9 +150,8 @@ impl Layout {
                 _ => Axis::Unused,
             })
             .collect();
-        // Triggers that are axes too also press a button: once is enough.
-        let digital = !zoom_in.is_some_and(has);
-        let gamepad = key.contains(&code::SOUTH);
+        let triggers_are_only_buttons = !zoom_in.is_some_and(has);
+        let joystick = !key.contains(&code::SOUTH);
         let button = |k: usize| match k {
             code::SOUTH => Button::Preset(0),
             code::EAST => Button::Preset(1),
@@ -184,57 +159,55 @@ impl Layout {
             code::NORTH => Button::Preset(3),
             code::LEFT_SHOULDER => Button::PreviousPreset,
             code::RIGHT_SHOULDER => Button::NextPreset,
-            code::LEFT_TRIGGER if digital => Button::Hold(Move::ZoomOut),
-            code::RIGHT_TRIGGER if digital => Button::Hold(Move::ZoomIn),
+            code::LEFT_TRIGGER if triggers_are_only_buttons => Button::MoveWhileHeld(Move::ZoomOut),
+            code::RIGHT_TRIGGER if triggers_are_only_buttons => Button::MoveWhileHeld(Move::ZoomIn),
             code::SELECT | code::START => Button::Stop,
-            code::DPAD_UP => Button::Hold(Move::Up),
-            code::DPAD_DOWN => Button::Hold(Move::Down),
-            code::DPAD_LEFT => Button::Hold(Move::Left),
-            code::DPAD_RIGHT => Button::Hold(Move::Right),
-            // A joystick: its trigger stops, the next four are presets.
-            code::JOYSTICK if !gamepad => Button::Stop,
-            k if !gamepad && (1..5).contains(&k.wrapping_sub(code::JOYSTICK)) => {
-                Button::Preset(k - code::JOYSTICK - 1)
+            code::DPAD_UP => Button::MoveWhileHeld(Move::Up),
+            code::DPAD_DOWN => Button::MoveWhileHeld(Move::Down),
+            code::DPAD_LEFT => Button::MoveWhileHeld(Move::Left),
+            code::DPAD_RIGHT => Button::MoveWhileHeld(Move::Right),
+            code::JOYSTICK_TRIGGER if joystick => Button::Stop,
+            k if joystick
+                && (code::JOYSTICK_TRIGGER + 1..code::PAST_THE_JOYSTICK_PRESETS).contains(&k) =>
+            {
+                Button::Preset(k - code::JOYSTICK_TRIGGER - 1)
             }
             _ => Button::Unused,
         };
-        // The kernel numbers the buttons from the first joystick one up,
-        // then the ones before it.
-        let first = key.iter().filter(|&&k| k >= code::JOYSTICK);
-        let rest = key
+        let numbered_first = key.iter().filter(|&&k| k >= code::JOYSTICK_TRIGGER);
+        let numbered_after = key
             .iter()
-            .filter(|k| (code::MISC..code::JOYSTICK).contains(k));
+            .filter(|k| (code::MISC..code::JOYSTICK_TRIGGER).contains(k));
         Some(Self {
             axes,
-            buttons: first.chain(rest).map(|&k| button(k)).collect(),
+            buttons: numbered_first
+                .chain(numbered_after)
+                .map(|&k| button(k))
+                .collect(),
         })
     }
 }
 
-/// The user's choices, and the camera's presets by name.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Options {
     pub invert_pan: bool,
     pub invert_tilt: bool,
-    /// Percent of a stick's travel that does nothing.
-    pub dead_zone: i32,
+    pub dead_zone_percent: i32,
     pub presets: Vec<String>,
 }
 
-/// One of the device's events (`struct js_event`).
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Event {
+struct JsEvent {
     axis: bool,
-    /// The state when the device was opened, not a change.
     initial: bool,
     number: usize,
     value: i16,
 }
 
-const EVENT_SIZE: usize = 8;
+const JS_EVENT_SIZE: usize = 8;
 
-impl Event {
-    fn parse(b: [u8; EVENT_SIZE]) -> Option<Self> {
+impl JsEvent {
+    fn parse(b: [u8; JS_EVENT_SIZE]) -> Option<Self> {
         let [_, _, _, _, low, high, kind, number] = b;
         let axis = match kind & 0x7f {
             1 => false,
@@ -250,30 +223,22 @@ impl Event {
     }
 }
 
-/// One axis or button that moves the camera.
 #[derive(Clone, Copy, Default)]
 struct Input {
     value: f32,
-    /// The device has said where it is.
     heard: bool,
-    /// It has been at rest since the device was opened (or the camera was
-    /// stopped or sent to a preset): until then it moves nothing, so a
-    /// stick already held, or stuck, does not.
     armed: bool,
 }
 
-/// Turns the device's events into Frigate's PTZ commands.
 struct Driver {
     layout: Layout,
     options: Options,
     axes: Vec<Input>,
     buttons: Vec<Input>,
-    /// What the camera was last told, and when it was last told to move.
     moving: Option<Move>,
-    moved_at: Option<Instant>,
+    last_move_at: Option<Instant>,
     heard_at: Instant,
-    /// The preset last gone to with the shoulder buttons.
-    preset: Option<usize>,
+    last_preset: Option<usize>,
 }
 
 impl Driver {
@@ -284,19 +249,18 @@ impl Driver {
             layout,
             options,
             moving: None,
-            moved_at: None,
+            last_move_at: None,
             heard_at: now,
-            preset: None,
+            last_preset: None,
         }
     }
 
     fn dead_zone(&self) -> f32 {
-        let percent = i16::try_from(self.options.dead_zone.clamp(5, 90)).unwrap_or(30);
+        let percent = i16::try_from(self.options.dead_zone_percent.clamp(5, 90)).unwrap_or(30);
         f32::from(percent) / 100.0
     }
 
-    /// An event, and the commands it calls for.
-    fn event(&mut self, e: Event, now: Instant) -> Vec<String> {
+    fn event(&mut self, e: JsEvent, now: Instant) -> Vec<String> {
         self.heard_at = now;
         if e.axis {
             let Some(&axis) = self.layout.axes.get(e.number) else {
@@ -324,7 +288,7 @@ impl Driver {
             input.heard = true;
             input.armed |= !pressed;
         }
-        if let Button::Hold(_) = button {
+        if let Button::MoveWhileHeld(_) = button {
             return self.steer(now);
         }
         if e.initial || !pressed {
@@ -333,17 +297,18 @@ impl Driver {
         let count = self.options.presets.len();
         match button {
             Button::Stop => {
-                self.rest();
-                // Even when it moves for some other reason.
+                self.forget_move_until_inputs_rest();
                 vec!["STOP".to_owned()]
             }
             Button::Preset(n) => self.go_to(n),
             Button::NextPreset if count > 0 => {
-                let n = self.preset.map_or(0, |p| (p + 1) % count);
+                let n = self.last_preset.map_or(0, |p| (p + 1) % count);
                 self.go_to(n)
             }
             Button::PreviousPreset if count > 0 => {
-                let n = self.preset.map_or(count - 1, |p| (p + count - 1) % count);
+                let n = self
+                    .last_preset
+                    .map_or(count - 1, |p| (p + count - 1) % count);
                 self.go_to(n)
             }
             _ => Vec::new(),
@@ -354,15 +319,13 @@ impl Driver {
         let Some(name) = self.options.presets.get(n).cloned() else {
             return Vec::new();
         };
-        self.preset = Some(n);
+        self.last_preset = Some(n);
         let mut commands = self.halt();
         commands.push(format!("preset_{name}"));
         commands
     }
 
-    /// Forget the move, and take nothing from the sticks until each has
-    /// been at rest.
-    fn rest(&mut self) {
+    fn forget_move_until_inputs_rest(&mut self) {
         self.moving = None;
         let dead_zone = self.dead_zone();
         for input in self.axes.iter_mut().chain(&mut self.buttons) {
@@ -370,10 +333,9 @@ impl Driver {
         }
     }
 
-    /// Stop the camera, if it was told to move.
     fn halt(&mut self) -> Vec<String> {
         let moving = self.moving.is_some();
-        self.rest();
+        self.forget_move_until_inputs_rest();
         if moving {
             vec!["STOP".to_owned()]
         } else {
@@ -381,9 +343,13 @@ impl Driver {
         }
     }
 
-    /// Where the sticks and held buttons point, if past the dead zone.
+    fn stop_then_use(&mut self, options: Options) -> Vec<String> {
+        let commands = self.halt();
+        self.options = options;
+        commands
+    }
+
     fn wanted(&self) -> Option<Move> {
-        // How far each way, by the strongest input for it.
         let mut strength = [
             (Move::Left, 0.0f32),
             (Move::Right, 0.0),
@@ -399,16 +365,22 @@ impl Driver {
                 }
             }
         };
-        let way = |value: f32, invert: bool, less: Move, more: Move| {
+        let way = |value: f32, invert: bool, if_negative: Move, if_positive: Move| {
             let value = if invert { -value } else { value };
-            (if value < 0.0 { less } else { more }, value.abs())
+            (
+                if value < 0.0 {
+                    if_negative
+                } else {
+                    if_positive
+                },
+                value.abs(),
+            )
         };
         for (axis, input) in self.layout.axes.iter().zip(&self.axes) {
             if !input.armed {
                 continue;
             }
             let v = input.value;
-            // Up and away are negative.
             let (m, v) = match axis {
                 Axis::Pan => way(v, self.options.invert_pan, Move::Left, Move::Right),
                 Axis::Tilt => way(v, self.options.invert_tilt, Move::Up, Move::Down),
@@ -420,7 +392,7 @@ impl Driver {
             push(m, v);
         }
         for (button, input) in self.layout.buttons.iter().zip(&self.buttons) {
-            if let Button::Hold(m) = button {
+            if let Button::MoveWhileHeld(m) = button {
                 if input.armed {
                     let (m, v) = match m {
                         Move::Left => way(-input.value, self.options.invert_pan, *m, Move::Right),
@@ -439,14 +411,15 @@ impl Driver {
                 .fold((Move::Left, 0.0), |a, b| if b.1 > a.1 { b } else { a });
         if let Some(moving) = self.moving {
             let now = strength.iter().find(|s| s.0 == moving).map_or(0.0, |s| s.1);
-            if now >= self.dead_zone() * KEEP && most < now * STRONGER {
+            if now >= self.dead_zone() * KEEP_MOVING_ABOVE_DEAD_ZONE_SHARE
+                && most < now * SWITCH_WHEN_STRONGER_BY
+            {
                 return Some(moving);
             }
         }
         (most >= self.dead_zone()).then_some(strongest)
     }
 
-    /// Bring the camera in line with the sticks.
     fn steer(&mut self, now: Instant) -> Vec<String> {
         let wanted = self.wanted();
         if wanted == self.moving {
@@ -460,30 +433,30 @@ impl Driver {
             if self.next_move_in(now).is_zero() {
                 commands.push(m.command().to_owned());
                 self.moving = Some(m);
-                self.moved_at = Some(now);
+                self.last_move_at = Some(now);
             }
         }
         commands
     }
 
     fn next_move_in(&self, now: Instant) -> Duration {
-        self.moved_at.map_or(Duration::ZERO, |at| {
-            BETWEEN_MOVES.saturating_sub(now.saturating_duration_since(at))
+        self.last_move_at.map_or(Duration::ZERO, |at| {
+            MIN_BETWEEN_MOVES.saturating_sub(now.saturating_duration_since(at))
         })
     }
 
-    /// Time has passed: a move that had to wait, or a device gone silent.
     fn tick(&mut self, now: Instant) -> Vec<String> {
-        if self.moving.is_some() && now.saturating_duration_since(self.heard_at) >= SILENT {
+        if self.moving.is_some()
+            && now.saturating_duration_since(self.heard_at) >= STOP_WHEN_SILENT_FOR
+        {
             return self.halt();
         }
         self.steer(now)
     }
 
-    /// How long until `tick` has something to do, if nothing happens.
-    fn wait(&self, now: Instant) -> Option<Duration> {
+    fn until_next_tick(&self, now: Instant) -> Option<Duration> {
         if self.moving.is_some() {
-            Some(SILENT.saturating_sub(now.saturating_duration_since(self.heard_at)))
+            Some(STOP_WHEN_SILENT_FOR.saturating_sub(now.saturating_duration_since(self.heard_at)))
         } else if self.wanted().is_some() {
             Some(self.next_move_in(now))
         } else {
@@ -492,54 +465,55 @@ impl Driver {
     }
 }
 
-/// What the camera's page says about the device.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Status {
-    /// None is plugged in.
     Missing,
-    /// One is, but this user may not read it.
     Denied,
-    /// This one is in use.
     Ready(String),
 }
 
-/// Tells a reading thread to use other options, or to end.
+#[derive(Clone)]
+struct Wanted {
+    options: Options,
+    ended: bool,
+}
+
 pub struct Control {
     wake: EventFd,
-    state: Mutex<(Options, bool)>,
+    wanted: Mutex<Wanted>,
 }
 
 impl Control {
     pub fn new(options: Options) -> nix::Result<Self> {
         Ok(Self {
             wake: EventFd::from_flags(EfdFlags::EFD_CLOEXEC | EfdFlags::EFD_NONBLOCK)?,
-            state: Mutex::new((options, false)),
+            wanted: Mutex::new(Wanted {
+                options,
+                ended: false,
+            }),
         })
     }
 
     pub fn set_options(&self, options: Options) {
-        lock(&self.state).0 = options;
+        lock(&self.wanted).options = options;
         let _ = self.wake.write(1);
     }
 
-    /// Stop the camera, let go of the device and end.
     pub fn end(&self) {
-        lock(&self.state).1 = true;
+        lock(&self.wanted).ended = true;
         let _ = self.wake.write(1);
     }
 }
 
-/// Where the devices are: `/`, or a tree standing in for it
-/// (`PERCH_INPUT_ROOT`), for tests without a device.
 pub fn root() -> PathBuf {
     std::env::var_os("PERCH_INPUT_ROOT").map_or_else(|| PathBuf::from("/"), PathBuf::from)
 }
 
-/// Open the first gamepad or joystick there is. By number: a sandbox may
-/// let Perch open them but not list the directory.
+const TRIED_AS_A_SANDBOX_MAY_FORBID_LISTING: std::ops::Range<u32> = 0..32;
+
 fn open(root: &Path) -> Result<(File, Layout, String), Status> {
     let mut status = Status::Missing;
-    for n in 0..32 {
+    for n in TRIED_AS_A_SANDBOX_MAY_FORBID_LISTING {
         let sys = root.join(format!("sys/class/input/js{n}/device"));
         let read = |name: &str| std::fs::read_to_string(sys.join(name)).unwrap_or_default();
         let Some(layout) = Layout::new(&read("capabilities/abs"), &read("capabilities/key")) else {
@@ -558,33 +532,32 @@ fn open(root: &Path) -> Result<(File, Layout, String), Status> {
     Err(status)
 }
 
-/// Wait for the control, the device (if any) or `most` to pass; none for
-/// as long as it takes.
+const PAUSE_RATHER_THAN_SPIN: Duration = Duration::from_millis(100);
+
 fn wait(control: &Control, device: Option<&File>, most: Option<Duration>) {
-    // A millisecond over, so what was waited for is due.
     let most = most.map_or(PollTimeout::NONE, |d| {
-        PollTimeout::try_from(d + Duration::from_millis(1)).unwrap_or(PollTimeout::MAX)
+        let surely_due = d + Duration::from_millis(1);
+        PollTimeout::try_from(surely_due).unwrap_or(PollTimeout::MAX)
     });
     let mut fds = vec![PollFd::new(control.wake.as_fd(), PollFlags::POLLIN)];
     if let Some(device) = device {
         fds.push(PollFd::new(device.as_fd(), PollFlags::POLLIN));
     }
     if poll(&mut fds, most).is_err_and(|e| e != nix::errno::Errno::EINTR) {
-        std::thread::sleep(Duration::from_millis(100)); // rather than spin
+        std::thread::sleep(PAUSE_RATHER_THAN_SPIN);
     }
     let _ = control.wake.read();
 }
 
-/// The device's events since the last read; an error once it is gone.
-fn read(device: &mut File) -> std::io::Result<Vec<Event>> {
-    let mut buffer = [0; EVENT_SIZE * 64];
+fn read(device: &mut File) -> std::io::Result<Vec<JsEvent>> {
+    let mut buffer = [0; JS_EVENT_SIZE * 64];
     match device.read(&mut buffer) {
         Ok(0) => Err(ErrorKind::UnexpectedEof.into()),
         Ok(n) => Ok(buffer[..n]
             .as_chunks()
             .0
             .iter()
-            .filter_map(|b| Event::parse(*b))
+            .filter_map(|b| JsEvent::parse(*b))
             .collect()),
         Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::Interrupted) => {
             Ok(Vec::new())
@@ -593,8 +566,6 @@ fn read(device: &mut File) -> std::io::Result<Vec<Event>> {
     }
 }
 
-/// Read a gamepad until told to end, sending the camera's commands and
-/// saying which device is in use. Waits for one to be plugged in.
 pub fn run(root: &Path, control: &Control, send: impl Fn(&str), say: impl Fn(Status)) {
     let mut said = None;
     let mut say = |status: Status| {
@@ -610,8 +581,8 @@ pub fn run(root: &Path, control: &Control, send: impl Fn(&str), say: impl Fn(Sta
     };
     let mut open_device: Option<(File, Driver)> = None;
     loop {
-        let (options, end) = lock(&control.state).clone();
-        if end {
+        let Wanted { options, ended } = lock(&control.wanted).clone();
+        if ended {
             if let Some((_, driver)) = &mut open_device {
                 send_all(driver.halt());
             }
@@ -626,17 +597,19 @@ pub fn run(root: &Path, control: &Control, send: impl Fn(&str), say: impl Fn(Sta
                 }
                 Err(status) => {
                     say(status);
-                    wait(control, None, Some(LOOK_EVERY));
+                    wait(control, None, Some(LOOK_FOR_A_DEVICE_EVERY));
                 }
             }
             continue;
         };
         if driver.options != options {
-            // Not mid-move: an axis may now mean the other way.
-            send_all(driver.halt());
-            driver.options = options;
+            send_all(driver.stop_then_use(options));
         }
-        wait(control, Some(device), driver.wait(Instant::now()));
+        wait(
+            control,
+            Some(device),
+            driver.until_next_tick(Instant::now()),
+        );
         let commands = match read(device) {
             Ok(events) => {
                 let now = Instant::now();
@@ -657,7 +630,7 @@ pub fn run(root: &Path, control: &Control, send: impl Fn(&str), say: impl Fn(Sta
         };
         send_all(commands);
         if open_device.is_none() {
-            wait(control, None, Some(LOOK_EVERY));
+            wait(control, None, Some(LOOK_FOR_A_DEVICE_EVERY));
         }
     }
 }
@@ -668,41 +641,36 @@ mod tests {
     use std::io::Write;
     use std::sync::{mpsc, Arc};
 
-    /// A common gamepad's: X, Y, Z, RX, RY, RZ and a hat; eleven buttons.
     const PAD_ABS: &str = "3003f";
     const PAD_KEY: &str = "7cdb000000000000 0 0 0 0";
-    /// Bluetooth ones often have the triggers on GAS and BRAKE, and the
-    /// second stick on Z and RZ.
-    const GAS_ABS: &str = "30627";
-    /// A joystick: X, Y, RZ (twist), THROTTLE and a hat; twelve buttons.
-    const STICK_ABS: &str = "30063";
-    const STICK_KEY: &str = "fff00000000 0 0 0 0";
+    const PAD_WITH_GAS_AND_BRAKE_ABS: &str = "30627";
+    const JOYSTICK_ABS: &str = "30063";
+    const JOYSTICK_KEY: &str = "fff00000000 0 0 0 0";
 
-    fn driver(abs: &str, key: &str) -> (Driver, Instant) {
+    fn driver_at_rest(abs: &str, key: &str) -> (Driver, Instant) {
         let now = Instant::now();
         let options = Options {
-            dead_zone: 30,
+            dead_zone_percent: 30,
             presets: ["gate", "street", "drive"].map(str::to_owned).to_vec(),
             ..Options::default()
         };
         let mut d = Driver::new(Layout::new(abs, key).unwrap(), options, now);
-        // What the kernel says first: everything at rest.
         for number in 0..d.axes.len() {
             let trigger = matches!(
                 d.layout.axes[number],
                 Axis::ZoomInTrigger | Axis::ZoomOutTrigger
             );
             let value = if trigger { -32767 } else { 0 };
-            assert_eq!(d.event(axis(number, value), now), NOTHING);
+            assert_eq!(d.event(axis(number, value), now), NO_COMMANDS);
         }
         for number in 0..d.buttons.len() {
-            assert_eq!(d.event(button(number, false), now), NOTHING);
+            assert_eq!(d.event(button(number, false), now), NO_COMMANDS);
         }
         (d, now)
     }
 
-    fn axis(number: usize, value: i16) -> Event {
-        Event {
+    fn axis(number: usize, value: i16) -> JsEvent {
+        JsEvent {
             axis: true,
             initial: false,
             number,
@@ -710,8 +678,8 @@ mod tests {
         }
     }
 
-    fn button(number: usize, pressed: bool) -> Event {
-        Event {
+    fn button(number: usize, pressed: bool) -> JsEvent {
+        JsEvent {
             axis: false,
             initial: false,
             number,
@@ -720,14 +688,17 @@ mod tests {
     }
 
     const LATER: Duration = Duration::from_secs(1);
-    /// No commands.
-    const NOTHING: [&str; 0] = [];
+    const NO_COMMANDS: [&str; 0] = [];
 
     #[test]
-    fn reads_capabilities() {
-        assert_eq!(bits("3 0"), [64, 65]);
-        assert_eq!(bits("8000000000000001"), [0, 63]);
-        assert_eq!(bits("nonsense"), Vec::<usize>::new());
+    fn capability_words_come_highest_first() {
+        assert_eq!(set_bits("3 0"), [64, 65]);
+        assert_eq!(set_bits("8000000000000001"), [0, 63]);
+        assert_eq!(set_bits("nonsense"), Vec::<usize>::new());
+    }
+
+    #[test]
+    fn a_gamepad_has_triggers_on_z_and_rz_beside_a_second_stick() {
         let pad = Layout::new(PAD_ABS, PAD_KEY).unwrap();
         assert_eq!(
             pad.axes,
@@ -745,7 +716,11 @@ mod tests {
         assert_eq!(pad.buttons.len(), 11);
         assert_eq!(pad.buttons[0], Button::Preset(0));
         assert_eq!(pad.buttons[6], Button::Stop);
-        let gas = Layout::new(GAS_ABS, PAD_KEY).unwrap();
+    }
+
+    #[test]
+    fn triggers_on_gas_and_brake_leave_z_and_rz_to_the_second_stick() {
+        let gas = Layout::new(PAD_WITH_GAS_AND_BRAKE_ABS, PAD_KEY).unwrap();
         assert_eq!(
             gas.axes,
             [
@@ -759,13 +734,28 @@ mod tests {
                 Axis::Tilt
             ]
         );
-        let stick = Layout::new(STICK_ABS, STICK_KEY).unwrap();
+    }
+
+    #[test]
+    fn a_joystick_zooms_by_twist_stops_by_trigger_and_has_four_presets() {
+        let stick = Layout::new(JOYSTICK_ABS, JOYSTICK_KEY).unwrap();
         assert_eq!(stick.axes[2], Axis::Zoom);
         assert_eq!(stick.axes[3], Axis::Unused);
         assert_eq!(stick.buttons[0], Button::Stop);
         assert_eq!(stick.buttons[1], Button::Preset(0));
+        assert_eq!(stick.buttons[4], Button::Preset(3));
         assert_eq!(stick.buttons[5], Button::Unused);
-        // A mouse, a keyboard, nothing.
+    }
+
+    #[test]
+    fn the_kernel_numbers_buttons_below_the_joystick_ones_last() {
+        let misc_and_south = "1000000000001 0 0 0 0";
+        let pad = Layout::new("3", misc_and_south).unwrap();
+        assert_eq!(pad.buttons, [Button::Preset(0), Button::Unused]);
+    }
+
+    #[test]
+    fn a_mouse_a_keyboard_and_nothing_are_no_gamepad() {
         assert_eq!(Layout::new("3", "1f0000 0 0 0 0"), None);
         assert_eq!(Layout::new("0", "fffffffffffffffe"), None);
         assert_eq!(Layout::new("", ""), None);
@@ -774,41 +764,60 @@ mod tests {
     #[test]
     fn parses_events() {
         let [low, high] = (-32767i16).to_ne_bytes();
-        let e = Event::parse([1, 2, 3, 4, low, high, 0x82, 5]).unwrap();
+        let e = JsEvent::parse([1, 2, 3, 4, low, high, 0x82, 5]).unwrap();
         assert!(e.axis && e.initial);
         assert_eq!((e.number, e.value), (5, -32767));
-        assert_eq!(Event::parse([0; 8]), None);
+        assert_eq!(JsEvent::parse([0; 8]), None);
     }
 
     #[test]
     fn moves_while_the_stick_is_held_and_stops_at_rest() {
-        let (mut d, t) = driver(PAD_ABS, PAD_KEY);
-        assert_eq!(d.event(axis(0, 8000), t), NOTHING, "in the dead zone");
+        let (mut d, t) = driver_at_rest(PAD_ABS, PAD_KEY);
+        assert_eq!(d.event(axis(0, 8000), t), NO_COMMANDS, "in the dead zone");
         assert_eq!(d.event(axis(0, -20000), t), ["MOVE_LEFT"]);
-        assert_eq!(d.event(axis(0, -32767), t), NOTHING, "once is enough");
-        // A little less than the dead zone does not flicker.
-        assert_eq!(d.event(axis(0, -9000), t), NOTHING);
+        assert_eq!(d.event(axis(0, -32767), t), NO_COMMANDS, "once is enough");
+        assert_eq!(d.event(axis(0, -9000), t), NO_COMMANDS, "no flicker");
         assert_eq!(d.event(axis(0, -1000), t), ["STOP"]);
-        assert_eq!(d.halt(), NOTHING, "already stopped");
+        assert_eq!(d.halt(), NO_COMMANDS, "already stopped");
     }
 
     #[test]
-    fn one_direction_at_a_time() {
-        let (mut d, t) = driver(PAD_ABS, PAD_KEY);
+    fn the_much_stronger_direction_takes_over_and_gives_back() {
+        let (mut d, t) = driver_at_rest(PAD_ABS, PAD_KEY);
         assert_eq!(d.event(axis(1, -20000), t), ["MOVE_UP"]);
-        assert_eq!(d.event(axis(0, 21000), t), NOTHING, "not much stronger");
-        // Much stronger: the other way, once some time has passed.
+        assert_eq!(d.event(axis(0, 21000), t), NO_COMMANDS, "not much stronger");
         assert_eq!(d.event(axis(0, 32767), t), ["STOP"]);
-        assert!(!d.wait(t).unwrap().is_zero());
+        assert!(!d.until_next_tick(t).unwrap().is_zero());
         assert_eq!(d.tick(t + LATER), ["MOVE_RIGHT"]);
         assert_eq!(d.event(axis(0, 0), t + LATER), ["STOP"]);
-        // The first is still held.
         assert_eq!(d.tick(t + LATER * 2), ["MOVE_UP"]);
     }
 
     #[test]
+    fn moves_wait_for_each_other_but_a_stop_never_waits() {
+        let (mut d, t) = driver_at_rest(PAD_ABS, PAD_KEY);
+        assert_eq!(d.event(axis(0, 32767), t), ["MOVE_RIGHT"]);
+        assert_eq!(d.event(axis(0, 0), t), ["STOP"]);
+        assert_eq!(d.event(axis(0, 32767), t), NO_COMMANDS);
+        assert_eq!(d.until_next_tick(t), Some(MIN_BETWEEN_MOVES));
+        assert_eq!(d.tick(t + MIN_BETWEEN_MOVES), ["MOVE_RIGHT"]);
+    }
+
+    #[test]
+    fn new_options_stop_a_move_before_an_axis_means_the_other_way() {
+        let (mut d, t) = driver_at_rest(PAD_ABS, PAD_KEY);
+        assert_eq!(d.event(axis(0, 32767), t), ["MOVE_RIGHT"]);
+        let inverted = Options {
+            invert_pan: true,
+            ..d.options.clone()
+        };
+        assert_eq!(d.stop_then_use(inverted), ["STOP"]);
+        assert_eq!(d.tick(t + LATER), NO_COMMANDS);
+    }
+
+    #[test]
     fn zooms_with_triggers_or_the_second_stick() {
-        let (mut d, t) = driver(PAD_ABS, PAD_KEY);
+        let (mut d, t) = driver_at_rest(PAD_ABS, PAD_KEY);
         assert_eq!(d.event(axis(5, 20000), t), ["ZOOM_IN"]);
         assert_eq!(d.event(axis(5, -32767), t), ["STOP"]);
         assert_eq!(d.event(axis(2, 20000), t + LATER), ["ZOOM_OUT"]);
@@ -819,7 +828,7 @@ mod tests {
 
     #[test]
     fn inverts_axes() {
-        let (mut d, t) = driver(PAD_ABS, PAD_KEY);
+        let (mut d, t) = driver_at_rest(PAD_ABS, PAD_KEY);
         d.options.invert_pan = true;
         d.options.invert_tilt = true;
         assert_eq!(d.event(axis(6, -32767), t), ["MOVE_RIGHT"]);
@@ -828,21 +837,31 @@ mod tests {
     }
 
     #[test]
-    fn presets_and_stop() {
-        let (mut d, t) = driver(PAD_ABS, PAD_KEY);
+    fn preset_buttons_go_to_presets_and_shoulders_step_from_the_last() {
+        let (mut d, t) = driver_at_rest(PAD_ABS, PAD_KEY);
         assert_eq!(d.event(button(1, true), t), ["preset_street"]);
-        assert_eq!(d.event(button(1, false), t), NOTHING);
+        assert_eq!(d.event(button(1, false), t), NO_COMMANDS);
         assert_eq!(d.event(button(3, true), t).len(), 1);
-        assert_eq!(d.event(button(2, true), t), NOTHING, "no fourth preset");
-        // Shoulders step through them from the last one.
+        assert_eq!(d.event(button(2, true), t), NO_COMMANDS, "no fourth preset");
         assert_eq!(d.event(button(5, true), t), ["preset_gate"]);
         assert_eq!(d.event(button(4, true), t), ["preset_drive"]);
-        // A preset or stop takes over from a held stick until it is let go.
+    }
+
+    #[test]
+    fn the_stop_button_stops_a_camera_something_else_moved() {
+        let (mut d, t) = driver_at_rest(PAD_ABS, PAD_KEY);
+        assert_eq!(d.moving, None);
+        assert_eq!(d.event(button(7, true), t), ["STOP"]);
+    }
+
+    #[test]
+    fn a_preset_or_stop_takes_over_from_a_held_stick_until_it_is_let_go() {
+        let (mut d, t) = driver_at_rest(PAD_ABS, PAD_KEY);
         assert_eq!(d.event(axis(0, 32767), t), ["MOVE_RIGHT"]);
         assert_eq!(d.event(button(0, true), t), ["STOP", "preset_gate"]);
-        assert_eq!(d.event(axis(0, 32000), t + LATER), NOTHING);
+        assert_eq!(d.event(axis(0, 32000), t + LATER), NO_COMMANDS);
         assert_eq!(d.event(button(7, true), t + LATER), ["STOP"]);
-        assert_eq!(d.event(axis(0, 0), t + LATER), NOTHING);
+        assert_eq!(d.event(axis(0, 0), t + LATER), NO_COMMANDS);
         assert_eq!(d.event(axis(0, 32000), t + LATER), ["MOVE_RIGHT"]);
     }
 
@@ -851,20 +870,24 @@ mod tests {
         let now = Instant::now();
         let layout = Layout::new(PAD_ABS, PAD_KEY).unwrap();
         let mut d = Driver::new(layout, Options::default(), now);
-        let held = Event {
+        let held = JsEvent {
             initial: true,
             ..axis(0, 32767)
         };
-        assert_eq!(d.event(held, now), NOTHING);
-        assert_eq!(d.event(axis(0, 30000), now), NOTHING);
-        assert_eq!(d.event(axis(0, 0), now), NOTHING);
+        assert_eq!(d.event(held, now), NO_COMMANDS);
+        assert_eq!(d.event(axis(0, 30000), now), NO_COMMANDS);
+        assert_eq!(d.event(axis(0, 0), now), NO_COMMANDS);
         assert_eq!(d.event(axis(0, 30000), now), ["MOVE_RIGHT"]);
-        // A button held when it was opened is not a press.
-        let held = Event {
+    }
+
+    #[test]
+    fn a_button_held_when_opened_is_not_a_press() {
+        let (mut d, now) = driver_at_rest(PAD_ABS, PAD_KEY);
+        let held = JsEvent {
             initial: true,
             ..button(7, true)
         };
-        assert_eq!(d.event(held, now), NOTHING);
+        assert_eq!(d.event(held, now), NO_COMMANDS);
     }
 
     #[test]
@@ -875,28 +898,25 @@ mod tests {
             Options::default(),
             now,
         );
-        // The presets arrive before the device has said where it is.
-        assert_eq!(d.halt(), NOTHING);
-        assert_eq!(d.event(axis(0, 32000), now), NOTHING);
-        assert_eq!(d.event(axis(0, 0), now), NOTHING);
+        assert_eq!(d.halt(), NO_COMMANDS);
+        assert_eq!(d.event(axis(0, 32000), now), NO_COMMANDS);
+        assert_eq!(d.event(axis(0, 0), now), NO_COMMANDS);
         assert_eq!(d.event(axis(0, 32000), now), ["MOVE_RIGHT"]);
     }
 
     #[test]
     fn a_silent_device_stops_the_camera() {
-        let (mut d, t) = driver(PAD_ABS, PAD_KEY);
+        let (mut d, t) = driver_at_rest(PAD_ABS, PAD_KEY);
         assert_eq!(d.event(axis(0, 32767), t), ["MOVE_RIGHT"]);
-        assert_eq!(d.wait(t), Some(SILENT));
-        assert_eq!(d.tick(t + SILENT / 2), NOTHING);
-        assert_eq!(d.tick(t + SILENT), ["STOP"]);
-        assert_eq!(d.tick(t + SILENT * 2), NOTHING);
-        assert_eq!(d.wait(t + SILENT * 2), None);
+        assert_eq!(d.until_next_tick(t), Some(STOP_WHEN_SILENT_FOR));
+        assert_eq!(d.tick(t + STOP_WHEN_SILENT_FOR / 2), NO_COMMANDS);
+        assert_eq!(d.tick(t + STOP_WHEN_SILENT_FOR), ["STOP"]);
+        assert_eq!(d.tick(t + STOP_WHEN_SILENT_FOR * 2), NO_COMMANDS);
+        assert_eq!(d.until_next_tick(t + STOP_WHEN_SILENT_FOR * 2), None);
     }
 
-    /// Whatever the device says, the camera is only told to move after a
-    /// stop, and `halt` always leaves it stopped.
     #[test]
-    fn random_events_never_leave_it_moving() {
+    fn random_events_only_move_a_stopped_camera_and_halt_always_stops_it() {
         let mut seed = 7u32;
         let mut next = || {
             seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
@@ -904,10 +924,10 @@ mod tests {
         };
         for (abs, key) in [
             (PAD_ABS, PAD_KEY),
-            (GAS_ABS, PAD_KEY),
-            (STICK_ABS, STICK_KEY),
+            (PAD_WITH_GAS_AND_BRAKE_ABS, PAD_KEY),
+            (JOYSTICK_ABS, JOYSTICK_KEY),
         ] {
-            let (mut d, mut now) = driver(abs, key);
+            let (mut d, mut now) = driver_at_rest(abs, key);
             let mut moving = false;
             let mut check = |commands: Vec<String>| {
                 for c in commands {
@@ -928,7 +948,7 @@ mod tests {
                 let [kind, number, ..] = next().to_le_bytes();
                 let kind = [1, 2, 2, 2, 0x81, 0x82][usize::from(kind) % 6];
                 let raw = [0, 0, 0, 0, low, high, kind, number % 16];
-                let commands = d.event(Event::parse(raw).unwrap(), now);
+                let commands = d.event(JsEvent::parse(raw).unwrap(), now);
                 check(commands);
                 if next().is_multiple_of(50) {
                     let commands = d.halt();
@@ -938,8 +958,7 @@ mod tests {
         }
     }
 
-    /// A stand-in for /dev and /sys with one gamepad, its events a pipe.
-    fn fake(name: &str) -> PathBuf {
+    fn device_tree_with_a_pipe_as_gamepad(name: &str) -> PathBuf {
         let root = std::env::temp_dir().join(format!("perch-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let sys = root.join("sys/class/input/js0/device");
@@ -963,11 +982,11 @@ mod tests {
 
     #[test]
     fn the_thread_stops_the_camera_when_unplugged_and_when_ended() {
-        let root = fake("gamepad");
+        let root = device_tree_with_a_pipe_as_gamepad("gamepad");
         let device = root.join("dev/input/js0");
-        // Read and write: opening does not wait for the other end.
-        let plug = || File::options().read(true).write(true).open(&device);
-        let mut pipe = plug().unwrap();
+        let plug_without_waiting_for_a_reader =
+            || File::options().read(true).write(true).open(&device);
+        let mut pipe = plug_without_waiting_for_a_reader().unwrap();
         let control = Arc::new(Control::new(Options::default()).unwrap());
         let (sent, commands) = mpsc::channel();
         let (say, statuses) = mpsc::channel();
@@ -991,8 +1010,7 @@ mod tests {
         drop(pipe);
         assert_eq!(commands.recv_timeout(wait).unwrap(), "STOP");
         assert_eq!(statuses.recv_timeout(wait).unwrap(), Status::Missing);
-        // Plugged in again, then the page is left.
-        let mut pipe = plug().unwrap();
+        let mut pipe = plug_without_waiting_for_a_reader().unwrap();
         assert_eq!(statuses.recv_timeout(wait).unwrap(), ready);
         write(&mut pipe, 1, 0);
         write(&mut pipe, 1, 32767);
@@ -1001,5 +1019,20 @@ mod tests {
         assert_eq!(commands.recv_timeout(wait).unwrap(), "STOP");
         thread.join().unwrap();
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_device_opens_where_a_sandbox_forbids_listing_them() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = device_tree_with_a_pipe_as_gamepad("gamepad-unlisted");
+        let devices = root.join("dev/input");
+        let set_mode = |mode| {
+            std::fs::set_permissions(&devices, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        set_mode(0o300);
+        let opened = open(&root).map(|(_, _, name)| name);
+        set_mode(0o700);
+        let _ = std::fs::remove_dir_all(&root);
+        assert_eq!(opened.unwrap(), "Test Pad");
     }
 }
