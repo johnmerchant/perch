@@ -1,15 +1,3 @@
-//! System-wide keyboard shortcuts, which the user assigns in their desktop's
-//! settings; Perch suggests no keys of its own. Two services do this:
-//!
-//! - Plasma's (`org.kde.kglobalaccel`), which lists Perch's actions in
-//!   System Settings with no questions asked;
-//! - the desktop portal (`org.freedesktop.portal.GlobalShortcuts`), in a
-//!   sandbox and on other desktops, which asks the user about new ones.
-//!
-//! Both are spoken to over D-Bus (see `bus`), on one thread that sleeps until
-//! the bus or Perch has something for it. There is no thread, and no
-//! connection, while shortcuts are off.
-
 use crate::bus::{is_signal, wait, At, Bus, ITSELF};
 use dbus::arg::{PropMap, RefArg, Variant};
 use dbus::{Message, Path};
@@ -18,15 +6,11 @@ use std::os::unix::net::UnixStream;
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
-/// Perch's name to the shortcut services: its desktop file's.
-const APP: &str = "dev.johnmerchant.Perch";
+const DESKTOP_FILE_ID: &str = "dev.johnmerchant.Perch";
 
-/// Something a key can do.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Action {
-    /// Kept with the user's key: never change one.
     pub id: String,
-    /// Shown in the settings.
     pub name: String,
 }
 
@@ -34,8 +18,6 @@ const SHOW_HIDE: &str = "show-hide";
 const PAUSE: &str = "pause-notifications";
 const CAMERA: &str = "camera-";
 
-/// Perch's actions: showing its window, pausing, and each camera's pop-up,
-/// from (camera, name) pairs.
 pub fn actions(show: &str, pause: &str, cameras: &[(String, String)]) -> Vec<Action> {
     let action = |id: &str, name: &str| Action {
         id: id.to_owned(),
@@ -51,8 +33,7 @@ pub fn actions(show: &str, pause: &str, cameras: &[(String, String)]) -> Vec<Act
     all
 }
 
-/// An action as a tray command (`instance::COMMANDS`) and its argument.
-pub fn command(id: &str) -> Option<(&'static str, &str)> {
+pub fn tray_command(id: &str) -> Option<(&'static str, &str)> {
     match id {
         SHOW_HIDE => Some(("toggle", "")),
         PAUSE => Some(("pausetoggle", "")),
@@ -62,37 +43,34 @@ pub fn command(id: &str) -> Option<(&'static str, &str)> {
 
 #[derive(Debug, PartialEq)]
 pub enum Told {
-    /// Who looks after the keys now.
     Service(Service),
-    /// An action's key was pressed; with a token to raise a window, or "".
-    Pressed { id: String, token: String },
+    Pressed {
+        id: String,
+        activation_token: String,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Service {
     Plasma,
     Portal,
-    /// Nobody: this desktop has no global shortcuts.
-    None,
+    NoneOnThisDesktop,
 }
 
-/// The thread that keeps the actions registered.
 pub struct Shortcuts {
     wanted: Arc<Mutex<Vec<Action>>>,
-    /// Closed, it tells the thread to stop.
-    wake: UnixStream,
+    thread_runs_while_open: UnixStream,
     done: mpsc::Receiver<()>,
 }
 
 impl Shortcuts {
-    /// Register `actions` on the session bus, or the one at `address`.
     pub fn start(
         address: Option<String>,
         sandboxed: bool,
         actions: Vec<Action>,
         tell: impl Fn(Told) + Send + 'static,
     ) -> std::io::Result<Self> {
-        let (wake, woken) = UnixStream::pair()?;
+        let (thread_runs_while_open, woken) = UnixStream::pair()?;
         let wanted = Arc::new(Mutex::new(actions));
         let (finished, done) = mpsc::channel::<()>();
         let shared = Arc::clone(&wanted);
@@ -101,29 +79,31 @@ impl Shortcuts {
             .spawn(move || {
                 if let Err(e) = run(address, sandboxed, &shared, &woken, &tell) {
                     log::warn!("global shortcuts: {e}");
-                    tell(Told::Service(Service::None));
+                    tell(Told::Service(Service::NoneOnThisDesktop));
                 }
                 drop(finished);
             })?;
-        Ok(Self { wanted, wake, done })
+        Ok(Self {
+            wanted,
+            thread_runs_while_open,
+            done,
+        })
     }
 
     pub fn set(&self, actions: Vec<Action>) {
         *crate::sync::lock(&self.wanted) = actions;
-        let _ = (&self.wake).write_all(&[1]);
+        let _ = (&self.thread_runs_while_open).write_all(&[1]);
     }
 
-    /// Give the keys back, keeping what the user assigned for next time.
-    pub fn stop(self) {
-        drop(self.wake);
-        // Not long: the thread only sends its goodbyes.
-        let _ = self.done.recv_timeout(Duration::from_millis(500));
+    pub fn give_keys_back(self) {
+        const GOODBYES_WITHIN: Duration = Duration::from_millis(500);
+        drop(self.thread_runs_while_open);
+        let _ = self.done.recv_timeout(GOODBYES_WITHIN);
     }
 }
 
 type Fault = Box<dyn std::error::Error + Send + Sync>;
 
-/// One of the two services, with Perch's actions registered.
 enum Keys {
     Plasma(Plasma),
     Portal(Portal),
@@ -154,12 +134,12 @@ fn run(
             Keys::Plasma(p) => p.sync(&bus, &actions)?,
             Keys::Portal(p) => p.sync(&bus, &actions)?,
         }
-        // Calls above may have read signals too: all of them, then wait.
-        bus.read_write(Some(Duration::ZERO))
+        let without_waiting = Some(Duration::ZERO);
+        bus.read_write(without_waiting)
             .map_err(|()| "the session bus went away")?;
-        let mut heard = false;
+        let mut calls_or_bus_brought_signals = false;
         while let Some(message) = bus.pop_message() {
-            heard = true;
+            calls_or_bus_brought_signals = true;
             let pressed = match &mut keys {
                 Keys::Plasma(p) => p.hear(&message),
                 Keys::Portal(p) => p.hear(&bus, &message)?,
@@ -168,7 +148,7 @@ fn run(
                 tell(pressed);
             }
         }
-        if !heard && !wait(woken, &[&bus], None) {
+        if !calls_or_bus_brought_signals && !wait(woken, &[&bus], None) {
             match &mut keys {
                 Keys::Plasma(p) => p.release(&bus),
                 Keys::Portal(p) => p.close(&bus),
@@ -179,11 +159,7 @@ fn run(
     }
 }
 
-/// How long a service may take to answer; none of these calls waits for the
-/// user.
-const PATIENCE: Duration = Duration::from_secs(5);
-
-// ---- Plasma -----------------------------------------------------------------
+const SERVICE_ANSWERS_WITHIN: Duration = Duration::from_secs(5);
 
 const PLASMA: &str = "org.kde.kglobalaccel";
 const PLASMA_ACTIONS: &str = "org.kde.KGlobalAccel";
@@ -193,32 +169,28 @@ const PLASMA_KEYS: At = At {
     path: "/kglobalaccel",
     interface: PLASMA_ACTIONS,
 };
-/// `setShortcutKeys`: the action's owner is here to hear it.
-const SET_PRESENT: u32 = 2;
-/// `setShortcutKeys`: these are the default keys.
-const IS_DEFAULT: u32 = 8;
+const OWNER_IS_PRESENT: u32 = 2;
+const KEYS_ARE_DEFAULTS: u32 = 8;
 
-/// A `QKeySequence` on the bus.
-type KeySequence = (Vec<i32>,);
+type QKeySequence = (Vec<i32>,);
 
 struct Plasma {
     registered: Vec<Action>,
 }
 
-/// An action to Plasma: component, action, and both as shown.
 fn plasma_id(action: &Action) -> Vec<String> {
-    [APP, &action.id, "Perch", &action.name]
+    let (component, component_shown) = (DESKTOP_FILE_ID, "Perch");
+    [component, &action.id, component_shown, &action.name]
         .map(str::to_owned)
         .to_vec()
 }
 
 impl Plasma {
     fn new(bus: &Bus) -> Result<Self, Fault> {
-        // Its object path is made from the component's name.
-        let path = format!("/component/{}", APP.replace('.', "_"));
-        bus.follow(&format!("type='signal',sender='{PLASMA}',interface='{PLASMA_COMPONENT}',path='{path}',member='globalShortcutPressed'"))?;
-        // KWin runs it, and may be restarted.
-        bus.follow(&format!("type='signal',sender='{ITSELF}',interface='{ITSELF}',member='NameOwnerChanged',arg0='{PLASMA}'"))?;
+        let component_path = format!("/component/{}", DESKTOP_FILE_ID.replace('.', "_"));
+        bus.follow(&format!("type='signal',sender='{PLASMA}',interface='{PLASMA_COMPONENT}',path='{component_path}',member='globalShortcutPressed'"))?;
+        let service_restarted = format!("type='signal',sender='{ITSELF}',interface='{ITSELF}',member='NameOwnerChanged',arg0='{PLASMA}'");
+        bus.follow(&service_restarted)?;
         Ok(Self {
             registered: Vec::new(),
         })
@@ -235,30 +207,30 @@ impl Plasma {
             .cloned()
             .collect();
         for action in gone {
-            Self::set_inactive(bus, &action);
+            Self::release_but_keep_assigned(bus, &action);
         }
         for action in wanted.iter().filter(|w| !self.registered.contains(w)) {
             let id = plasma_id(action);
-            bus.call(PLASMA_KEYS.method("doRegister")?.append1(&id), PATIENCE)?;
-            // No keys: Plasma answers with the ones the user assigned, if
-            // any, and uses those.
-            let none = Vec::<KeySequence>::new();
+            bus.call(
+                PLASMA_KEYS.method("doRegister")?.append1(&id),
+                SERVICE_ANSWERS_WITHIN,
+            )?;
+            let no_suggestion = Vec::<QKeySequence>::new();
             let keys = |flags| {
-                Ok::<_, Fault>(
-                    PLASMA_KEYS
-                        .method("setShortcutKeys")?
-                        .append3(&id, &none, flags),
-                )
+                Ok::<_, Fault>(PLASMA_KEYS.method("setShortcutKeys")?.append3(
+                    &id,
+                    &no_suggestion,
+                    flags,
+                ))
             };
-            bus.call(keys(IS_DEFAULT)?, PATIENCE)?;
-            bus.call(keys(SET_PRESENT)?, PATIENCE)?;
+            bus.call(keys(KEYS_ARE_DEFAULTS)?, SERVICE_ANSWERS_WITHIN)?;
+            bus.call(keys(OWNER_IS_PRESENT)?, SERVICE_ANSWERS_WITHIN)?;
         }
         self.registered = wanted.to_vec();
         Ok(())
     }
 
-    /// Give up an action's key, but let Plasma remember it.
-    fn set_inactive(bus: &Bus, action: &Action) {
+    fn release_but_keep_assigned(bus: &Bus, action: &Action) {
         if let Ok(m) = PLASMA_KEYS.method("setInactive") {
             let mut m = m.append1(plasma_id(action));
             m.set_no_reply(true);
@@ -269,15 +241,15 @@ impl Plasma {
 
     fn release(&mut self, bus: &Bus) {
         for action in self.registered.drain(..) {
-            Self::set_inactive(bus, &action);
+            Self::release_but_keep_assigned(bus, &action);
         }
     }
 
     fn hear(&mut self, message: &Message) -> Option<Told> {
         if is_signal(message, ITSELF, "NameOwnerChanged") {
             if let Ok((name, _, owner)) = message.read3::<String, String, String>() {
-                if name == PLASMA && !owner.is_empty() {
-                    // A new one knows nothing of Perch: register again.
+                let new_one_knows_no_actions = name == PLASMA && !owner.is_empty();
+                if new_one_knows_no_actions {
                     self.registered.clear();
                 }
             }
@@ -292,12 +264,10 @@ impl Plasma {
             .any(|a| a.id == id)
             .then_some(Told::Pressed {
                 id,
-                token: String::new(),
+                activation_token: String::new(),
             })
     }
 }
-
-// ---- The portal ---------------------------------------------------------------
 
 const PORTAL: &str = "org.freedesktop.portal.Desktop";
 const PORTAL_PATH: &str = "/org/freedesktop/portal/desktop";
@@ -310,12 +280,9 @@ const PORTAL_KEYS: At = At {
 };
 
 struct Portal {
-    /// The session, once made: it takes one list of actions, once.
-    session: Option<Path<'static>>,
-    /// The actions the session was made for.
-    asked: Vec<Action>,
-    /// The request whose answer is awaited.
-    pending: Option<Path<'static>>,
+    single_use_session: Option<Path<'static>>,
+    session_actions: Vec<Action>,
+    awaited_request: Option<Path<'static>>,
     serial: u32,
 }
 
@@ -331,17 +298,18 @@ fn options(entries: &[(&str, String)]) -> PropMap {
 
 impl Portal {
     fn new(bus: &Bus, sandboxed: bool) -> Result<Self, Fault> {
-        // Say who this is, first of all; in a sandbox the portal knows. An
-        // older portal lacks this and works it out itself.
         if !sandboxed {
             let hello = At {
                 interface: "org.freedesktop.host.portal.Registry",
                 ..PORTAL_KEYS
             }
             .method("Register")?;
-            let _ = bus.call(hello.append2(APP, PropMap::new()), PATIENCE);
+            let _older_portals_lack_it = bus.call(
+                hello.append2(DESKTOP_FILE_ID, PropMap::new()),
+                SERVICE_ANSWERS_WITHIN,
+            );
         }
-        bus.property::<u32>(PORTAL_KEYS, "version", PATIENCE)
+        bus.property::<u32>(PORTAL_KEYS, "version", SERVICE_ANSWERS_WITHIN)
             .map_err(|_| "this desktop has none")?;
         bus.follow(&format!(
             "type='signal',sender='{PORTAL}',interface='{PORTAL_REQUEST}',member='Response'"
@@ -350,9 +318,9 @@ impl Portal {
             "type='signal',sender='{PORTAL}',interface='{PORTAL_SHORTCUTS}',member='Activated'"
         ))?;
         Ok(Self {
-            session: None,
-            asked: Vec::new(),
-            pending: None,
+            single_use_session: None,
+            session_actions: Vec::new(),
+            awaited_request: None,
             serial: 0,
         })
     }
@@ -363,27 +331,26 @@ impl Portal {
     }
 
     fn sync(&mut self, bus: &Bus, wanted: &[Action]) -> Result<(), Fault> {
-        // It asks the user, so not before the cameras are known, nor again
-        // while they are away.
-        if self.pending.is_some()
-            || self.asked == wanted
-            || !wanted.iter().any(|a| a.id.starts_with(CAMERA))
-        {
+        let cameras_are_known = wanted.iter().any(|a| a.id.starts_with(CAMERA));
+        if self.awaited_request.is_some() || self.session_actions == wanted || !cameras_are_known {
             return Ok(());
         }
         self.close(bus);
-        self.asked = wanted.to_vec();
+        self.session_actions = wanted.to_vec();
         let options = options(&[
             ("handle_token", self.token()),
             ("session_handle_token", self.token()),
         ]);
         let m = PORTAL_KEYS.method("CreateSession")?.append1(options);
-        self.pending = bus.call(m, PATIENCE)?.get1::<Path>().map(Path::into_static);
+        self.awaited_request = bus
+            .call(m, SERVICE_ANSWERS_WITHIN)?
+            .get1::<Path>()
+            .map(Path::into_static);
         Ok(())
     }
 
     fn close(&mut self, bus: &Bus) {
-        if let Some(session) = self.session.take() {
+        if let Some(session) = self.single_use_session.take() {
             let at = At {
                 service: PORTAL,
                 path: &session,
@@ -398,8 +365,10 @@ impl Portal {
 
     fn hear(&mut self, bus: &Bus, message: &Message) -> Result<Option<Told>, Fault> {
         if is_signal(message, PORTAL_REQUEST, "Response") {
-            if self.pending.is_some() && message.path().map(Path::into_static) == self.pending {
-                self.pending = None;
+            if self.awaited_request.is_some()
+                && message.path().map(Path::into_static) == self.awaited_request
+            {
+                self.awaited_request = None;
                 self.answered(bus, message)?;
             }
             return Ok(None);
@@ -410,30 +379,32 @@ impl Portal {
         let Ok((session, id, _, options)) = message.read4::<Path, String, u64, PropMap>() else {
             return Ok(None);
         };
-        if Some(&session.into_static()) != self.session.as_ref() {
+        if Some(&session.into_static()) != self.single_use_session.as_ref() {
             return Ok(None);
         }
-        let token = options
+        let activation_token = options
             .get("activation_token")
             .and_then(|t| t.0.as_str())
             .unwrap_or("")
             .to_owned();
         Ok(self
-            .asked
+            .session_actions
             .iter()
             .any(|a| a.id == id)
-            .then_some(Told::Pressed { id, token }))
+            .then_some(Told::Pressed {
+                id,
+                activation_token,
+            }))
     }
 
-    /// The portal answered: to a new session with its name, to the list of
-    /// actions once the user has chosen keys for them (or not).
     fn answered(&mut self, bus: &Bus, message: &Message) -> Result<(), Fault> {
         let (code, results) = message.read2::<u32, PropMap>()?;
-        if code != 0 {
+        let not_assigned = code != 0;
+        if not_assigned {
             log::info!("global shortcuts: not assigned");
             return Ok(());
         }
-        if self.session.is_some() {
+        if self.single_use_session.is_some() {
             return Ok(());
         }
         let Some(session) = results
@@ -445,7 +416,7 @@ impl Portal {
         };
         let session = session.into_static();
         let shortcuts: Vec<(String, PropMap)> = self
-            .asked
+            .session_actions
             .iter()
             .map(|a| (a.id.clone(), options(&[("description", a.name.clone())])))
             .collect();
@@ -456,8 +427,11 @@ impl Portal {
             "",
             options(&[("handle_token", self.token())]),
         ));
-        self.session = Some(session);
-        self.pending = bus.call(m, PATIENCE)?.get1::<Path>().map(Path::into_static);
+        self.single_use_session = Some(session);
+        self.awaited_request = bus
+            .call(m, SERVICE_ANSWERS_WITHIN)?
+            .get1::<Path>()
+            .map(Path::into_static);
         Ok(())
     }
 }
@@ -477,31 +451,41 @@ mod tests {
     }
 
     #[test]
-    fn actions_and_their_commands() {
+    fn action_ids_never_change_since_the_users_keys_are_kept_by_them() {
         let all = cameras(&["front_door", "bad name"]);
         let ids: Vec<&str> = all.iter().map(|a| a.id.as_str()).collect();
         assert_eq!(
             ids,
             ["show-hide", "pause-notifications", "camera-front_door"]
         );
-        assert_eq!(command("show-hide"), Some(("toggle", "")));
-        assert_eq!(command("pause-notifications"), Some(("pausetoggle", "")));
-        assert_eq!(command("camera-front_door"), Some(("popup", "front_door")));
-        assert_eq!(command("other"), None);
-        for (name, argument) in all.iter().filter_map(|a| command(&a.id)) {
+    }
+
+    #[test]
+    fn every_action_is_a_command_the_tray_knows() {
+        let all = cameras(&["front_door", "bad name"]);
+        assert_eq!(tray_command("show-hide"), Some(("toggle", "")));
+        assert_eq!(
+            tray_command("pause-notifications"),
+            Some(("pausetoggle", ""))
+        );
+        assert_eq!(
+            tray_command("camera-front_door"),
+            Some(("popup", "front_door"))
+        );
+        assert_eq!(tray_command("other"), None);
+        for (name, argument) in all.iter().filter_map(|a| tray_command(&a.id)) {
             assert!(crate::instance::COMMANDS.contains(&name));
             assert!(crate::instance::valid_argument(argument));
         }
     }
 
-    /// A session bus of the test's own, never the user's.
-    struct Daemon {
+    struct PrivateSessionBus {
         process: Child,
         address: String,
         _config: tempdir::Dir,
     }
 
-    impl Drop for Daemon {
+    impl Drop for PrivateSessionBus {
         fn drop(&mut self) {
             let _ = self.process.kill();
             let _ = self.process.wait();
@@ -524,9 +508,8 @@ mod tests {
         }
     }
 
-    impl Daemon {
-        /// None where there is no dbus-daemon to run (a package build).
-        fn new(name: &str) -> Option<Self> {
+    impl PrivateSessionBus {
+        fn start_if_installed(name: &str) -> Option<Self> {
             let dir = tempdir::Dir::new(name);
             let config = dir.0.join("bus.conf");
             std::fs::write(
@@ -557,8 +540,6 @@ mod tests {
             })
         }
 
-        /// A service named `name` that answers calls with `answer` (its
-        /// reply and any signals), until the bus goes, and tells of each.
         fn serve(
             &self,
             name: &str,
@@ -603,34 +584,50 @@ mod tests {
         }
     }
 
-    fn pressed(id: &str, token: &str) -> Told {
+    fn pressed(id: &str, activation_token: &str) -> Told {
         Told::Pressed {
             id: id.into(),
-            token: token.into(),
+            activation_token: activation_token.into(),
         }
     }
 
     #[test]
-    fn plasma_registers_hears_keys_and_gives_them_back() {
-        let Some(bus) = Daemon::new("plasma") else {
+    fn a_restarted_plasma_service_is_told_the_actions_again() {
+        let mut plasma = Plasma {
+            registered: cameras(&["front"]),
+        };
+        let owner_changed = |new_owner: &str| {
+            Message::new_signal("/org/freedesktop/DBus", ITSELF, "NameOwnerChanged")
+                .unwrap()
+                .append3(PLASMA, "", new_owner)
+        };
+        assert_eq!(plasma.hear(&owner_changed("")), None);
+        assert_eq!(plasma.registered, cameras(&["front"]));
+        assert_eq!(plasma.hear(&owner_changed(":1.5")), None);
+        assert_eq!(plasma.registered, Vec::new());
+    }
+
+    #[test]
+    fn plasma_gets_no_suggested_keys_and_keys_are_given_back_not_forgotten() {
+        let Some(bus) = PrivateSessionBus::start_if_installed("plasma") else {
             return;
         };
         let calls = bus.serve(PLASMA, |m| {
             let reply = m.method_return();
+            assert_ne!(&*m.member().unwrap(), "unregister");
             if &*m.member().unwrap() != "setShortcutKeys" {
                 return vec![reply];
             }
-            // Perch proposes no keys of its own.
-            let (id, keys, flags) = m.read3::<Vec<String>, Vec<KeySequence>, u32>().unwrap();
-            assert_eq!(keys, Vec::<KeySequence>::new());
-            assert_eq!(id[0], APP);
+            let (id, keys, flags) = m.read3::<Vec<String>, Vec<QKeySequence>, u32>().unwrap();
+            assert_eq!(keys, Vec::<QKeySequence>::new());
+            assert_eq!(id[0], DESKTOP_FILE_ID);
             let mut out = vec![reply.append1(keys)];
-            if flags == SET_PRESENT && id[1].starts_with(CAMERA) {
+            if flags == OWNER_IS_PRESENT && id[1].starts_with(CAMERA) {
                 let path = "/component/dev_johnmerchant_Perch";
                 let signal = |action: &str| {
                     Message::new_signal(path, PLASMA_COMPONENT, "globalShortcutPressed")
                         .unwrap()
-                        .append3(APP, action, 5i64)
+                        .append3(DESKTOP_FILE_ID, action, 5i64)
                 };
                 out.push(signal("not-perchs"));
                 out.push(signal(&id[1]));
@@ -648,18 +645,17 @@ mod tests {
         assert_eq!(told.recv_timeout(SOON), Ok(Told::Service(Service::Plasma)));
         until(&calls, "doRegister show-hide");
         assert_eq!(told.recv_timeout(SOON), Ok(pressed("camera-front", "")));
-        // Another server's cameras: the old one's key is given back, not
-        // forgotten ("unregister").
-        keys.set(cameras(&["yard"]));
+        let another_servers_cameras = cameras(&["yard"]);
+        keys.set(another_servers_cameras);
         until(&calls, "setInactive camera-front");
         assert_eq!(told.recv_timeout(SOON), Ok(pressed("camera-yard", "")));
-        keys.stop();
+        keys.give_keys_back();
         until(&calls, "setInactive camera-yard");
     }
 
     #[test]
-    fn the_portal_asks_once_the_cameras_are_known() {
-        let Some(bus) = Daemon::new("portal") else {
+    fn without_plasma_the_portal_asks_once_the_cameras_are_known() {
+        let Some(bus) = PrivateSessionBus::start_if_installed("portal") else {
             return;
         };
         let session = "/org/freedesktop/portal/desktop/session/1/perch";
@@ -698,7 +694,6 @@ mod tests {
             }
         });
         let (tell, told) = mpsc::channel();
-        // No org.kde.kglobalaccel on this bus.
         let keys = Shortcuts::start(Some(bus.address.clone()), false, cameras(&[]), move |t| {
             drop(tell.send(t));
         })
@@ -711,13 +706,13 @@ mod tests {
         keys.set(cameras(&["yard"]));
         until(&calls, "Close");
         assert_eq!(told.recv_timeout(SOON), Ok(pressed("camera-yard", "tok")));
-        keys.stop();
+        keys.give_keys_back();
         until(&calls, "Close");
     }
 
     #[test]
     fn a_desktop_without_either_says_so() {
-        let Some(bus) = Daemon::new("neither") else {
+        let Some(bus) = PrivateSessionBus::start_if_installed("neither") else {
             return;
         };
         let (tell, told) = mpsc::channel();
@@ -730,7 +725,10 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(told.recv_timeout(SOON), Ok(Told::Service(Service::None)));
-        keys.stop();
+        assert_eq!(
+            told.recv_timeout(SOON),
+            Ok(Told::Service(Service::NoneOnThisDesktop))
+        );
+        keys.give_keys_back();
     }
 }

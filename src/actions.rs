@@ -1,12 +1,3 @@
-//! Acting on alerts: the user's rules, which review item sets one off, and
-//! doing what it says: running a program, or pausing media players.
-//!
-//! What to run comes only from the rule, which only the user writes, in
-//! Perch's own settings. What Frigate says (names, labels, AI text) is
-//! not to be trusted with that: it reaches the program only as environment
-//! variables, never in its arguments, and no shell is involved unless the
-//! user names one as the program.
-
 use crate::bus::{At, Bus};
 use crate::frigate::label_name;
 use crate::model::{Review, ReviewUpdate, Severity, UpdateKind};
@@ -15,42 +6,33 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// At most this many actions at once; more are dropped, not queued.
-const MOST_RUNNING: usize = 4;
-/// How long a program that ran too long has to stop when asked.
-const GRACE: Duration = Duration::from_secs(2);
-/// The most of any one value handed to a program, in characters.
-const LONGEST_VALUE: usize = 2000;
-/// How many (rule, review item) pairs to remember, so none acts twice.
-const REMEMBERED: usize = 500;
+const MOST_RUNNING_AT_ONCE: usize = 4;
+const TIME_TO_STOP_WHEN_ASKED: Duration = Duration::from_secs(2);
+const LONGEST_VALUE_CHARS: usize = 2000;
+const REMEMBERED_ACTS: usize = 500;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(default)]
 pub struct Rule {
     pub on: bool,
     pub name: String,
-    /// "alert", "detection", or "" for both.
     pub severity: String,
-    /// "" for any, as with the next two.
     pub camera: String,
     pub label: String,
     pub zone: String,
-    /// Between these times of day ("22:00"), over midnight when `to` comes
-    /// first; at any time when both are empty.
     pub from: String,
     pub to: String,
-    /// "run" or "pause".
     pub action: String,
     pub program: String,
     pub args: Vec<String>,
-    /// Stop the program after this many seconds.
-    pub timeout: i32,
-    /// Act at most once in this many seconds.
-    pub every: i32,
+    #[serde(rename = "timeout")]
+    pub timeout_seconds: i32,
+    #[serde(rename = "every")]
+    pub least_seconds_between: i32,
 }
 
 impl Default for Rule {
@@ -67,13 +49,12 @@ impl Default for Rule {
             action: "run".into(),
             program: String::new(),
             args: Vec::new(),
-            timeout: 30,
-            every: 10,
+            timeout_seconds: 30,
+            least_seconds_between: 10,
         }
     }
 }
 
-/// The rules in the setting; none when it can't be read.
 pub fn parse(rules: &str) -> Vec<Rule> {
     serde_json::from_str(rules).unwrap_or_default()
 }
@@ -82,20 +63,24 @@ pub fn to_setting(rules: &[Rule]) -> String {
     serde_json::to_string(rules).unwrap_or_else(|_| "[]".into())
 }
 
-/// Minutes since midnight, for "22:00".
-fn minutes(text: &str) -> Option<u32> {
+fn minutes_since_midnight(text: &str) -> Option<u32> {
     time_of_day(text.trim()).map(|(h, m, _)| h * 60 + m)
 }
 
 impl Rule {
     fn window(&self) -> Option<(u32, u32)> {
-        Some((minutes(&self.from)?, minutes(&self.to)?))
+        Some((
+            minutes_since_midnight(&self.from)?,
+            minutes_since_midnight(&self.to)?,
+        ))
     }
 
-    /// What is wrong with it, for the user, if anything.
+    fn asks_for_a_time(&self) -> bool {
+        !(self.from.trim().is_empty() && self.to.trim().is_empty())
+    }
+
     pub fn problem(&self, sandbox: Sandbox) -> Option<String> {
-        let timed = !(self.from.trim().is_empty() && self.to.trim().is_empty());
-        if timed && self.window().is_none() {
+        if self.asks_for_a_time() && self.window().is_none() {
             return Some("Write both times as 22:00, or leave both empty.".into());
         }
         if self.action == "pause" {
@@ -114,8 +99,7 @@ impl Rule {
             .then(|| format!("There is no program {program}."))
     }
 
-    /// Whether a review item sets it off at `minute` of the day.
-    fn matches(&self, item: &Review, minute: u32) -> bool {
+    fn matches(&self, item: &Review, minute_of_day: u32) -> bool {
         let severity = match item.severity {
             Severity::Alert => "alert",
             Severity::Detection => "detection",
@@ -130,10 +114,9 @@ impl Rule {
                     .any(|h| h.strip_suffix("-verified").unwrap_or(h) == want)
         };
         let in_time = match self.window() {
-            Some((from, to)) if from <= to => (from..to).contains(&minute),
-            Some((from, to)) => minute >= from || minute < to,
-            // Half a window, or nonsense, is not "always".
-            None => self.from.trim().is_empty() && self.to.trim().is_empty(),
+            Some((from, to)) if from <= to => (from..to).contains(&minute_of_day),
+            Some((from, to)) => minute_of_day >= from || minute_of_day < to,
+            None => !self.asks_for_a_time(),
         };
         self.on
             && in_time
@@ -143,7 +126,6 @@ impl Rule {
             && any(&self.zone, &[&item.data.zones])
     }
 
-    /// Its name, or what it does.
     pub fn title(&self) -> String {
         if !self.name.trim().is_empty() {
             self.name.trim().to_owned()
@@ -155,7 +137,6 @@ impl Rule {
         }
     }
 
-    /// When it acts, in a line.
     pub fn when(&self) -> String {
         let mut parts = vec![match self.severity.as_str() {
             "alert" => "Alerts".to_owned(),
@@ -174,7 +155,6 @@ impl Rule {
     }
 }
 
-/// The rules as rows for the settings page.
 pub fn rows(rules: &str) -> Vec<Value> {
     parse(rules)
         .iter()
@@ -183,7 +163,6 @@ pub fn rows(rules: &str) -> Vec<Value> {
         .collect()
 }
 
-/// The rules with `change` made to one.
 pub fn changed(rules: &str, key: i32, change: impl FnOnce(&mut Vec<Rule>, usize)) -> String {
     let mut rules = parse(rules);
     if let Some(i) = usize::try_from(key).ok().filter(|i| *i < rules.len()) {
@@ -192,7 +171,6 @@ pub fn changed(rules: &str, key: i32, change: impl FnOnce(&mut Vec<Rule>, usize)
     to_setting(&rules)
 }
 
-/// What confines Perch, if anything does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sandbox {
     None,
@@ -210,8 +188,6 @@ pub fn sandbox() -> Sandbox {
     }
 }
 
-/// The program's file: a full path, one from the home folder (`~/`), or a
-/// name to look for in `PATH`.
 fn find_program(program: &str) -> Option<PathBuf> {
     use std::os::unix::fs::PermissionsExt;
     let runs = |p: &PathBuf| {
@@ -231,20 +207,18 @@ fn find_program(program: &str) -> Option<PathBuf> {
         .find(runs)
 }
 
-/// Frigate's text made fit to hand over: on one line, and not too long.
-fn plain(text: &str) -> String {
+fn one_bounded_line(text: &str) -> String {
     text.chars()
         .map(|c| if c.is_control() { ' ' } else { c })
-        .take(LONGEST_VALUE)
+        .take(LONGEST_VALUE_CHARS)
         .collect()
 }
 
-/// What a program is told about the review item, as environment variables.
 fn environment(rule: &Rule, item: &Review) -> Vec<(&'static str, String)> {
     let meta = item.data.metadata.clone().unwrap_or_default();
     vec![
-        ("PERCH_RULE", plain(&rule.title())),
-        ("PERCH_ID", plain(&item.id)),
+        ("PERCH_RULE", one_bounded_line(&rule.title())),
+        ("PERCH_ID", one_bounded_line(&item.id)),
         (
             "PERCH_SEVERITY",
             match item.severity {
@@ -254,18 +228,31 @@ fn environment(rule: &Rule, item: &Review) -> Vec<(&'static str, String)> {
             }
             .to_owned(),
         ),
-        ("PERCH_CAMERA", plain(&item.camera)),
-        ("PERCH_OBJECTS", plain(&item.data.objects.join(","))),
-        ("PERCH_SOUNDS", plain(&item.data.audio.join(","))),
-        ("PERCH_ZONES", plain(&item.data.zones.join(","))),
+        ("PERCH_CAMERA", one_bounded_line(&item.camera)),
+        (
+            "PERCH_OBJECTS",
+            one_bounded_line(&item.data.objects.join(",")),
+        ),
+        ("PERCH_SOUNDS", one_bounded_line(&item.data.audio.join(","))),
+        ("PERCH_ZONES", one_bounded_line(&item.data.zones.join(","))),
         ("PERCH_START", format!("{:.0}", item.start_time.floor())),
-        ("PERCH_TITLE", plain(&meta.title)),
-        ("PERCH_SUMMARY", plain(&meta.short_summary)),
+        ("PERCH_TITLE", one_bounded_line(&meta.title)),
+        ("PERCH_SUMMARY", one_bounded_line(&meta.short_summary)),
     ]
 }
 
-/// Run a program to its end, or until `timeout`, when it and what it
-/// started are stopped.
+fn stop_group_before_reaping_frees_its_number(child: &mut Child) {
+    let group = i32::try_from(child.id())
+        .ok()
+        .and_then(rustix::process::Pid::from_raw);
+    if let Some(group) = group {
+        let _ = rustix::process::kill_process_group(group, rustix::process::Signal::TERM);
+        std::thread::sleep(TIME_TO_STOP_WHEN_ASKED);
+        let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
+    }
+    let _ = child.wait();
+}
+
 fn run_program(
     program: &str,
     args: &[String],
@@ -273,19 +260,19 @@ fn run_program(
     timeout: Duration,
 ) -> Result<(), String> {
     use std::os::unix::process::CommandExt;
+    const TOKEN_FOR_PERCHS_OWN_WINDOW: &str = "XDG_ACTIVATION_TOKEN";
+    const A_GROUP_OF_ITS_OWN: i32 = 0;
     let file = find_program(program).ok_or_else(|| format!("there is no program {program}"))?;
     let home = std::env::var_os("HOME").map(PathBuf::from);
     let mut command = Command::new(file);
     command
         .args(args)
         .envs(environment)
-        // Meant for Perch's own window.
-        .env_remove("XDG_ACTIVATION_TOKEN")
+        .env_remove(TOKEN_FOR_PERCHS_OWN_WINDOW)
         .current_dir(home.filter(|h| h.is_dir()).unwrap_or_else(|| "/".into()))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        // A group of its own, so all of it can be stopped.
-        .process_group(0);
+        .process_group(A_GROUP_OF_ITS_OWN);
     let mut child = command.spawn().map_err(|e| e.to_string())?;
     let started = Instant::now();
     let mut pause = Duration::from_millis(10);
@@ -302,25 +289,14 @@ fn run_program(
         std::thread::sleep(pause);
         pause = (pause * 2).min(Duration::from_millis(250));
     }
-    // The child is not waited for until both signals are sent, so its
-    // number, and so its group's, cannot have passed to another process.
-    let group = i32::try_from(child.id())
-        .ok()
-        .and_then(rustix::process::Pid::from_raw);
-    if let Some(group) = group {
-        let _ = rustix::process::kill_process_group(group, rustix::process::Signal::TERM);
-        std::thread::sleep(GRACE);
-        let _ = rustix::process::kill_process_group(group, rustix::process::Signal::KILL);
-    }
-    let _ = child.wait();
+    stop_group_before_reaping_frees_its_number(&mut child);
     Err(format!(
         "it was stopped after {} seconds",
         timeout.as_secs()
     ))
 }
 
-/// Pause every media player that is playing, over MPRIS, but Perch's own.
-fn pause_players() -> Result<(), String> {
+fn pause_players_but_perchs_own() -> Result<(), String> {
     const WITHIN: Duration = Duration::from_secs(2);
     let bus = Bus::session().map_err(|e| e.to_string())?;
     let names = bus.names().map_err(|e| e.to_string())?;
@@ -345,7 +321,6 @@ fn pause_players() -> Result<(), String> {
     failed.map_or(Ok(()), Err)
 }
 
-/// How an action went.
 pub struct Outcome {
     pub title: String,
     pub error: Option<String>,
@@ -353,18 +328,16 @@ pub struct Outcome {
 
 type Report = Arc<dyn Fn(Outcome) + Send + Sync>;
 
+type RuleAndItemId = (usize, String);
+
 #[derive(Default)]
 struct State {
     rules: Vec<Rule>,
-    /// Rule numbers and review items that have acted, oldest first.
-    acted: VecDeque<(usize, String)>,
-    /// When each rule last acted.
-    last: HashMap<usize, Instant>,
+    acted_oldest_first: VecDeque<RuleAndItemId>,
+    last_acted: HashMap<usize, Instant>,
     running: usize,
 }
 
-/// Holds the rules and acts on them. No thread but those of the actions
-/// under way.
 pub struct Engine {
     state: Mutex<State>,
     report: Report,
@@ -381,15 +354,11 @@ impl Engine {
     pub fn set_rules(&self, rules: Vec<Rule>) {
         let mut state = crate::sync::lock(&self.state);
         state.rules = rules;
-        state.acted.clear();
-        state.last.clear();
+        state.acted_oldest_first.clear();
+        state.last_acted.clear();
     }
 
-    /// The rules a review update sets off, at `minute` of the day: each
-    /// once for an item, as soon as the item matches (it may gain objects
-    /// and zones, or become an alert, after it starts), and no more often
-    /// than the rule allows.
-    fn due(&self, update: &ReviewUpdate, minute: u32, now: Instant) -> Vec<Rule> {
+    fn due(&self, update: &ReviewUpdate, minute_of_day: u32, now: Instant) -> Vec<Rule> {
         if !matches!(
             update.kind,
             UpdateKind::New | UpdateKind::Update | UpdateKind::End
@@ -399,40 +368,49 @@ impl Engine {
         let item = &update.after;
         let mut state = crate::sync::lock(&self.state);
         let State {
-            rules, acted, last, ..
+            rules,
+            acted_oldest_first,
+            last_acted,
+            ..
         } = &mut *state;
         let mut due = Vec::new();
         for (i, rule) in rules.iter().enumerate() {
-            if !rule.matches(item, minute) || acted.iter().any(|(r, id)| *r == i && *id == item.id)
+            if !rule.matches(item, minute_of_day)
+                || acted_oldest_first
+                    .iter()
+                    .any(|(r, id)| *r == i && *id == item.id)
             {
                 continue;
             }
-            acted.push_back((i, item.id.clone()));
-            if acted.len() > REMEMBERED {
-                acted.pop_front();
+            acted_oldest_first.push_back((i, item.id.clone()));
+            if acted_oldest_first.len() > REMEMBERED_ACTS {
+                acted_oldest_first.pop_front();
             }
-            let every = Duration::from_secs(u64::try_from(rule.every).unwrap_or(0));
-            if last.get(&i).is_some_and(|t| now.duration_since(*t) < every) {
+            let least_between =
+                Duration::from_secs(u64::try_from(rule.least_seconds_between).unwrap_or(0));
+            if last_acted
+                .get(&i)
+                .is_some_and(|t| now.duration_since(*t) < least_between)
+            {
                 log::info!("alert action \"{}\": too soon after the last", rule.title());
                 continue;
             }
-            last.insert(i, now);
+            last_acted.insert(i, now);
             due.push(rule.clone());
         }
         due
     }
 
-    pub fn handle(self: &Arc<Self>, update: &ReviewUpdate, minute: u32) {
-        for rule in self.due(update, minute, Instant::now()) {
+    pub fn handle(self: &Arc<Self>, update: &ReviewUpdate, minute_of_day: u32) {
+        for rule in self.due(update, minute_of_day, Instant::now()) {
             self.act(rule, update.after.clone());
         }
     }
 
-    /// Do what `rule` says about `item`, on a thread of its own.
     pub fn act(self: &Arc<Self>, rule: Rule, item: Review) {
         {
             let mut state = crate::sync::lock(&self.state);
-            if state.running >= MOST_RUNNING {
+            if state.running >= MOST_RUNNING_AT_ONCE {
                 drop(state);
                 self.done(&rule, Err("too many actions are still running".into()));
                 return;
@@ -471,9 +449,10 @@ fn perform(rule: &Rule, item: &Review) -> Result<(), String> {
         return Err(problem);
     }
     if rule.action == "pause" {
-        return pause_players();
+        return pause_players_but_perchs_own();
     }
-    let timeout = Duration::from_secs(u64::try_from(rule.timeout.clamp(1, 3600)).unwrap_or(30));
+    let timeout =
+        Duration::from_secs(u64::try_from(rule.timeout_seconds.clamp(1, 3600)).unwrap_or(30));
     run_program(
         rule.program.trim(),
         &rule.args,
@@ -482,8 +461,7 @@ fn perform(rule: &Rule, item: &Review) -> Result<(), String> {
     )
 }
 
-/// A made-up review item that `rule` would act on, for trying it out.
-pub fn sample(rule: &Rule, now: f64) -> Review {
+pub fn made_up_item(rule: &Rule, now: f64) -> Review {
     let or = |s: &str, other: &str| if s.is_empty() { other } else { s }.to_owned();
     crate::model::from_value(&json!({
         "id": "test",
@@ -518,13 +496,13 @@ mod tests {
         e
     }
 
-    fn matches(rule: &Rule, minute: u32) -> bool {
+    fn matches(rule: &Rule, minute_of_day: u32) -> bool {
         let u = update("new", "a", "alert", &["person-verified"], &["porch"]);
-        rule.matches(&u.after, minute)
+        rule.matches(&u.after, minute_of_day)
     }
 
     #[test]
-    fn rules_match_on_every_part() {
+    fn rules_match_on_every_part_and_an_empty_part_means_any() {
         let rule = Rule::default();
         assert!(matches(&rule, 0));
         let with = |f: &dyn Fn(&mut Rule)| {
@@ -561,7 +539,10 @@ mod tests {
             ..Rule::default()
         };
         assert!(matches(&day, 9 * 60) && !matches(&day, 17 * 60));
-        // One time alone, or nonsense, never acts, and says why.
+    }
+
+    #[test]
+    fn half_a_window_or_nonsense_never_acts_and_says_why() {
         for (from, to) in [("22:00", ""), ("later", "06:00")] {
             let half = Rule {
                 from: from.into(),
@@ -578,7 +559,7 @@ mod tests {
     fn a_rule_acts_once_for_an_item_when_it_first_matches() {
         let e = engine(vec![Rule {
             zone: "porch".into(),
-            every: 0,
+            least_seconds_between: 0,
             ..Rule::default()
         }]);
         let now = Instant::now();
@@ -604,16 +585,15 @@ mod tests {
     }
 
     #[test]
-    fn a_rule_waits_between_items() {
+    fn a_rule_waits_between_items_and_never_acts_late_on_one_left_out() {
         let e = engine(vec![Rule {
-            every: 60,
+            least_seconds_between: 60,
             ..Rule::default()
         }]);
         let now = Instant::now();
         let new = |id: &str| update("new", id, "alert", &["person"], &[]);
         assert_eq!(e.due(&new("a"), 0, now).len(), 1);
         assert_eq!(e.due(&new("b"), 0, now + Duration::from_secs(59)).len(), 0);
-        // The one left out does not act late.
         assert_eq!(e.due(&new("b"), 0, now + Duration::from_secs(61)).len(), 0);
         assert_eq!(e.due(&new("c"), 0, now + Duration::from_secs(61)).len(), 1);
     }
@@ -621,17 +601,20 @@ mod tests {
     #[test]
     fn memory_of_past_items_is_bounded() {
         let e = engine(vec![Rule {
-            every: 0,
+            least_seconds_between: 0,
             ..Rule::default()
         }]);
-        for i in 0..REMEMBERED * 2 {
+        for i in 0..REMEMBERED_ACTS * 2 {
             e.due(
                 &update("new", &i.to_string(), "alert", &[], &[]),
                 0,
                 Instant::now(),
             );
         }
-        assert_eq!(crate::sync::lock(&e.state).acted.len(), REMEMBERED);
+        assert_eq!(
+            crate::sync::lock(&e.state).acted_oldest_first.len(),
+            REMEMBERED_ACTS
+        );
     }
 
     #[test]
@@ -659,17 +642,40 @@ mod tests {
         assert_eq!(find_program("./sh"), None);
         assert_eq!(find_program("no-such-program-here"), None);
         assert_eq!(find_program("sh; true"), None);
-        // A file that isn't a program.
-        assert_eq!(
-            find_program(concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml")),
-            None
-        );
+        let not_executable = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
+        assert_eq!(find_program(not_executable), None);
     }
 
-    /// The program gets Frigate's text as it is, in its environment, and
-    /// nothing in it is run.
     #[test]
-    fn hostile_text_is_only_data() {
+    fn values_for_a_program_are_one_line_and_bounded() {
+        assert_eq!(one_bounded_line("a\nb\0c"), "a b c");
+        let long = "é".repeat(LONGEST_VALUE_CHARS + 1);
+        assert_eq!(one_bounded_line(&long).chars().count(), LONGEST_VALUE_CHARS);
+    }
+
+    #[test]
+    fn a_programs_arguments_are_only_the_rules_and_no_shell_reads_them() {
+        let dir = std::env::temp_dir().join(format!("perch-arguments-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let literal = "$PERCH_CAMERA;$(id) *";
+        let rule = Rule {
+            program: "touch".into(),
+            args: vec![dir.join(literal).display().to_string()],
+            ..Rule::default()
+        };
+        let mut item = update("new", "a", "alert", &["person"], &[]).after;
+        item.camera = dir.join("from-frigate").display().to_string();
+        perform(&rule, &item).unwrap();
+        let made: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|f| f.unwrap().file_name())
+            .collect();
+        assert_eq!(made, [literal]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn frigates_text_reaches_a_program_only_as_environment_and_is_never_run() {
         let dir = std::env::temp_dir().join(format!("perch-actions-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let (out, trap) = (dir.join("out"), dir.join("trap"));
@@ -717,15 +723,34 @@ mod tests {
         assert!(run("exit 0", 20).is_ok());
         assert!(run("exit 3", 20).unwrap_err().contains('3'));
         let start = Instant::now();
-        // It ignores being asked, and has a child: both go.
-        assert!(run("trap '' TERM; sleep 60; sleep 60", 1)
+        let ignores_term_and_has_a_child = "trap '' TERM; sleep 60; sleep 60";
+        assert!(run(ignores_term_and_has_a_child, 1)
             .unwrap_err()
             .contains("stopped after 1"));
         assert!(start.elapsed() < Duration::from_secs(20));
     }
 
     #[test]
-    fn only_so_many_run_at_once() {
+    fn a_program_that_overruns_is_killed_with_its_children() {
+        let beats = std::env::temp_dir().join(format!("perch-beats-{}", std::process::id()));
+        let child_keeps_writing =
+            "trap '' TERM; (while :; do echo >> \"$1\"; sleep 0.05; done) & wait";
+        let args = [
+            "-c".into(),
+            child_keeps_writing.into(),
+            "sh".into(),
+            beats.display().to_string(),
+        ];
+        run_program("sh", &args, Vec::new(), Duration::from_secs(1)).unwrap_err();
+        let written = || std::fs::metadata(&beats).unwrap().len();
+        let when_stopped = written();
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(written(), when_stopped);
+        std::fs::remove_file(beats).unwrap();
+    }
+
+    #[test]
+    fn actions_beyond_the_most_at_once_are_dropped_not_queued() {
         let (tx, rx) = std::sync::mpsc::channel();
         let tx = Mutex::new(tx);
         let e = Engine::new(move |o: Outcome| {
@@ -736,10 +761,10 @@ mod tests {
             args: vec!["1".into()],
             ..Rule::default()
         };
-        for _ in 0..=MOST_RUNNING {
-            e.act(slow.clone(), sample(&slow, 0.0));
+        for _ in 0..=MOST_RUNNING_AT_ONCE {
+            e.act(slow.clone(), made_up_item(&slow, 0.0));
         }
-        let results: Vec<_> = rx.iter().take(MOST_RUNNING + 1).collect();
+        let results: Vec<_> = rx.iter().take(MOST_RUNNING_AT_ONCE + 1).collect();
         assert_eq!(results.iter().filter(|r| r.is_some()).count(), 1);
         assert_eq!(crate::sync::lock(&e.state).running, 0);
     }
@@ -754,12 +779,26 @@ mod tests {
         let text = to_setting(std::slice::from_ref(&rule));
         assert_eq!(parse(&text), vec![rule]);
         assert!(parse("junk").is_empty() && parse("").is_empty());
-        // Fields missing from an older setting get their defaults.
-        assert_eq!(parse("[{}]"), vec![Rule::default()]);
         let off = changed(&text, 0, |r, i| r[i].on = false);
         assert!(!parse(&off)[0].on);
         assert_eq!(changed(&text, 7, |r, i| r[i].on = false), text);
         assert_eq!(rows(&text)[0]["title"], "Lamp");
         assert_eq!(rows(&text)[0]["when"], "Alerts");
+    }
+
+    #[test]
+    fn fields_missing_from_an_older_setting_get_defaults() {
+        assert_eq!(parse("[{}]"), vec![Rule::default()]);
+    }
+
+    #[test]
+    fn seconds_keep_their_names_in_the_setting() {
+        let rule = &parse(r#"[{"timeout": 5, "every": 7}]"#)[0];
+        assert_eq!((rule.timeout_seconds, rule.least_seconds_between), (5, 7));
+        let saved: Value = serde_json::from_str(&to_setting(std::slice::from_ref(rule))).unwrap();
+        assert_eq!(
+            (&saved[0]["timeout"], &saved[0]["every"]),
+            (&json!(5), &json!(7))
+        );
     }
 }

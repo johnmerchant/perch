@@ -1,15 +1,8 @@
-//! `GlobalShortcuts`: Perch's system-wide shortcuts, for QML (see
-//! `shortcuts`). A key pressed comes as a command, the same ones the tray
-//! applet and `perch --tray` send.
-
-// cxx-qt's bridge needs `unsafe extern "C++"` and generates unsafe FFI glue,
-// and it takes no attribute on the bridge module, so the crate's
-// `unsafe_code = "deny"` is lifted for this file only. The generated code
-// also boxes the Rust struct.
 #![allow(
     unsafe_code,
     clippy::multiple_unsafe_ops_per_block,
-    clippy::unnecessary_box_returns
+    clippy::unnecessary_box_returns,
+    reason = "cxx-qt generates unsafe FFI glue and takes no attribute on the bridge module"
 )]
 
 #[cxx_qt::bridge]
@@ -24,23 +17,15 @@ pub mod qobject {
     extern "RustQt" {
         #[qobject]
         #[qml_element]
-        /// Turned on: registered while this is true.
         #[qproperty(bool, active, READ, WRITE = set_active, NOTIFY)]
-        /// The cameras, and their names as shown.
         #[qproperty(QStringList, cameras, READ, WRITE = set_cameras, NOTIFY)]
         #[qproperty(QStringList, camera_names, cxx_name = "cameraNames", READ, WRITE = set_camera_names, NOTIFY)]
-        /// What the desktop's settings call each camera's action ("%1" is
-        /// the camera's name), and the other two.
         #[qproperty(QString, camera_text, cxx_name = "cameraText")]
         #[qproperty(QString, show_text, cxx_name = "showText")]
         #[qproperty(QString, pause_text, cxx_name = "pauseText")]
-        /// Who looks after the keys: "plasma", "portal", "none" (this
-        /// desktop has no global shortcuts), or "" while off.
         #[qproperty(QString, service)]
-        /// The command of the key last pressed, and its argument.
         #[qproperty(QString, command)]
         #[qproperty(QString, argument)]
-        /// The token to raise a window with, or "".
         #[qproperty(QString, token)]
         type GlobalShortcuts = super::GlobalShortcutsRust;
 
@@ -51,7 +36,6 @@ pub mod qobject {
         #[cxx_name = "setCameraNames"]
         fn set_camera_names(self: Pin<&mut Self>, value: QStringList);
 
-        /// A key was pressed: see `command`.
         #[qsignal]
         fn pressed(self: Pin<&mut Self>);
     }
@@ -80,14 +64,12 @@ pub struct GlobalShortcutsRust {
     token: QString,
 }
 
-/// The registration, while on: here so that `stop` reaches it at exit.
-static RUNNING: Mutex<Option<Shortcuts>> = Mutex::new(None);
+static REGISTERED_WHILE_ACTIVE: Mutex<Option<Shortcuts>> = Mutex::new(None);
 
-/// Give the keys back, when Perch quits or shortcuts are turned off.
 pub fn stop() {
-    let running = crate::sync::lock(&RUNNING).take();
+    let running = crate::sync::lock(&REGISTERED_WHILE_ACTIVE).take();
     if let Some(running) = running {
-        running.stop();
+        running.give_keys_back();
     }
 }
 
@@ -118,13 +100,12 @@ impl qobject::GlobalShortcuts {
             self.set_service(QString::default());
             return;
         }
-        // Once the other properties have their values too.
         let qt_thread = self.qt_thread();
-        let _ = qt_thread.queue(qobject::GlobalShortcuts::start);
+        let _ = qt_thread.queue(qobject::GlobalShortcuts::start_with_all_properties_set);
     }
 
-    fn start(mut self: Pin<&mut Self>) {
-        let mut running = crate::sync::lock(&RUNNING);
+    fn start_with_all_properties_set(mut self: Pin<&mut Self>) {
+        let mut running = crate::sync::lock(&REGISTERED_WHILE_ACTIVE);
         if !self.active || running.is_some() {
             return;
         }
@@ -132,9 +113,8 @@ impl qobject::GlobalShortcuts {
         let tell = move |told| {
             let _ = qt_thread.queue(move |this| this.told(told));
         };
-        // Only the portal can be reached from inside a Flatpak or a Snap.
-        let sandboxed = actions::sandbox() != actions::Sandbox::None;
-        match Shortcuts::start(None, sandboxed, self.actions(), tell) {
+        let only_the_portal_is_reachable = actions::sandbox() != actions::Sandbox::None;
+        match Shortcuts::start(None, only_the_portal_is_reachable, self.actions(), tell) {
             Ok(started) => *running = Some(started),
             Err(e) => {
                 log::warn!("global shortcuts: {e}");
@@ -144,21 +124,25 @@ impl qobject::GlobalShortcuts {
     }
 
     fn told(mut self: Pin<&mut Self>, told: Told) {
-        // Turned off since.
-        if !self.active {
+        let turned_off_since = !self.active;
+        if turned_off_since {
             return;
         }
         match told {
             Told::Service(service) => self.set_service(QString::from(match service {
                 Service::Plasma => "plasma",
                 Service::Portal => "portal",
-                Service::None => "none",
+                Service::NoneOnThisDesktop => "none",
             })),
-            Told::Pressed { id, token } => {
-                if let Some((command, argument)) = shortcuts::command(&id) {
+            Told::Pressed {
+                id,
+                activation_token,
+            } => {
+                if let Some((command, argument)) = shortcuts::tray_command(&id) {
                     self.as_mut().set_command(QString::from(command));
                     self.as_mut().set_argument(QString::from(argument));
-                    self.as_mut().set_token(QString::from(token.as_str()));
+                    self.as_mut()
+                        .set_token(QString::from(activation_token.as_str()));
                     self.pressed();
                 }
             }
@@ -178,11 +162,11 @@ impl qobject::GlobalShortcuts {
     }
 
     fn update(self: Pin<&mut Self>) {
-        // The two lists follow each other: not while one is ahead.
-        if self.cameras.len() != self.camera_names.len() {
+        let one_list_is_ahead = self.cameras.len() != self.camera_names.len();
+        if one_list_is_ahead {
             return;
         }
-        if let Some(running) = crate::sync::lock(&RUNNING).as_ref() {
+        if let Some(running) = crate::sync::lock(&REGISTERED_WHILE_ACTIVE).as_ref() {
             running.set(self.actions());
         }
     }
