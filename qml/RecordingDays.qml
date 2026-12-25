@@ -11,6 +11,7 @@ import dev.johnmerchant.perch
 // choose a day to see it, and an hour for its figures.
 ColumnLayout {
     id: section
+    property string camera: App.cameras.length > 0 ? App.cameras[0] : ""
     /// The hour chosen, or -1.
     property int hour: -1
     readonly property bool chosen: hour >= 0
@@ -22,7 +23,7 @@ ColumnLayout {
 
     RecordedTime {
         id: time
-        camera: App.cameras.length > 0 ? App.cameras[0] : ""
+        camera: section.camera
         onDayChanged: section.hour = -1
         onCameraChanged: section.hour = -1
     }
@@ -87,8 +88,8 @@ ColumnLayout {
                     Controls.ComboBox {
                         id: cameraBox
                         model: App.client.cameraNames(App.cameras)
-                        currentIndex: App.cameras.indexOf(time.camera)
-                        onActivated: time.camera = App.cameras[cameraBox.currentIndex]
+                        currentIndex: App.cameras.indexOf(section.camera)
+                        onActivated: section.camera = App.cameras[cameraBox.currentIndex]
                         Accessible.name: qsTr("Camera")
                     }
                     Controls.Label {
@@ -100,7 +101,7 @@ ColumnLayout {
                     Controls.Button {
                         icon.name: "view-history"
                         text: qsTr("Open in History")
-                        onClicked: App.window.openHistory(time.camera, time.hours[Math.max(0, section.hour)]?.start ?? 0)
+                        onClicked: App.window.openHistory(section.camera, time.hours[Math.max(0, section.hour)]?.start ?? 0)
                     }
                 }
                 Flow {
