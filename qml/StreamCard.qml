@@ -105,7 +105,7 @@ FormCard.FormCard {
             Controls.Label {
                 Layout.fillWidth: true
                 visible: card._reconnects >= 0 && card._stalls >= 0
-                text: qsTr("%1 reconnects and %2 stalls in the last hour").arg(card._reconnects).arg(card._stalls)
+                text: qsTr("In the last hour: reconnects %1, stalls %2").arg(card._reconnects).arg(card._stalls)
                 color: Kirigami.Theme.disabledTextColor
                 font: Kirigami.Theme.smallFont
                 wrapMode: Text.Wrap
