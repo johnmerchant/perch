@@ -1,29 +1,13 @@
-//! How Frigate's server is doing, from `/api/stats` and
-//! `/api/recordings/storage`: an overview to show, a few hours of history
-//! for the System page's charts, each camera's health, and when to say that
-//! storage runs low (what else can go wrong is in `watch`). Pure functions
-//! over Frigate's JSON; `health_object` runs them.
-//!
-//! Frigate's stats vary between versions and hardware, so every field is
-//! optional here: numbers come as numbers or as text ("12.5%", "57.0"),
-//! and anything else ("", "-%", "None", null) is no value. Absent numbers
-//! go to QML as -1.
-
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fmt::Write as _;
 
-/// Where Frigate keeps recordings: its key in `service.storage`.
 pub const RECORD_DIR: &str = "/media/frigate/recordings";
 
-/// How much history to keep for the charts (seconds).
-pub const HISTORY_SPAN: f64 = 3.0 * 3600.0;
+pub const HISTORY_SPAN_SECONDS: f64 = 3.0 * 3600.0;
 
-/// Below this camera fps, a camera is offline (Frigate's own cut-off for
-/// an unusable connection).
-const OFFLINE_FPS: f64 = 0.1;
+const FRIGATE_CALLS_UNUSABLE_BELOW_FPS: f64 = 0.1;
 
-/// A number Frigate gave as a number or as text, maybe with a `%`.
 pub fn number(v: &Value) -> Option<f64> {
     let n = match v {
         Value::Number(n) => n.as_f64(),
@@ -33,8 +17,7 @@ pub fn number(v: &Value) -> Option<f64> {
     n.is_finite().then_some(n)
 }
 
-/// A number for QML: -1 when absent.
-fn shown(n: Option<f64>) -> Value {
+fn or_minus_one(n: Option<f64>) -> Value {
     json!(n.map_or(-1.0, |n| {
         let r = (n * 100.0).round() / 100.0;
         if r.is_finite() {
@@ -49,23 +32,17 @@ fn object(v: &Value) -> Option<&Map<String, Value>> {
     v.as_object()
 }
 
-/// Mean of the values present.
 fn mean(values: impl Iterator<Item = f64>) -> Option<f64> {
     let (sum, n) = values.fold((0.0, 0u32), |(s, n), v| (s + v, n + 1));
     (n > 0).then(|| sum / f64::from(n))
 }
 
-// ---- One snapshot -----------------------------------------------------------
-
-/// The machine's CPU and memory use (percent), Frigate's
-/// `cpu_usages["frigate.full_system"]`.
 pub fn system_usage(stats: &Value) -> (Option<f64>, Option<f64>) {
     let s = &stats["cpu_usages"]["frigate.full_system"];
     (number(&s["cpu"]), number(&s["mem"]))
 }
 
-/// A process's CPU and memory use by pid, from `cpu_usages`.
-fn usage_of(stats: &Value, pid: &Value) -> (Option<f64>, Option<f64>) {
+fn usage_of_pid(stats: &Value, pid: &Value) -> (Option<f64>, Option<f64>) {
     let key = match pid {
         Value::Number(n) => n.to_string(),
         Value::String(s) => s.clone(),
@@ -75,27 +52,24 @@ fn usage_of(stats: &Value, pid: &Value) -> (Option<f64>, Option<f64>) {
     (number(&u["cpu"]), number(&u["mem"]))
 }
 
-/// The detectors: name, inference speed (ms), temperature, CPU, memory.
 pub fn detectors(stats: &Value) -> Vec<Value> {
     let Some(all) = object(&stats["detectors"]) else {
         return Vec::new();
     };
     all.iter()
         .map(|(name, d)| {
-            let (cpu, mem) = usage_of(stats, &d["pid"]);
+            let (cpu, mem) = usage_of_pid(stats, &d["pid"]);
             json!({
                 "name": name,
-                "speed": shown(number(&d["inference_speed"])),
-                "temperature": shown(number(&d["temperature"])),
-                "cpu": shown(number(&d["cpu"]).or(cpu)),
-                "mem": shown(number(&d["mem"]).or(mem)),
+                "speed": or_minus_one(number(&d["inference_speed"])),
+                "temperature": or_minus_one(number(&d["temperature"])),
+                "cpu": or_minus_one(number(&d["cpu"]).or(cpu)),
+                "mem": or_minus_one(number(&d["mem"]).or(mem)),
             })
         })
         .collect()
 }
 
-/// GPUs and NPUs: name, usage, memory, encoder, decoder, temperature (all
-/// percent but the temperature, -1 where Frigate has none).
 pub fn processors(stats: &Value) -> Vec<Value> {
     let mut out = Vec::new();
     for (key, kind, usage) in [("gpu_usages", "gpu", "gpu"), ("npu_usages", "npu", "npu")] {
@@ -106,18 +80,17 @@ pub fn processors(stats: &Value) -> Vec<Value> {
             out.push(json!({
                 "name": name,
                 "kind": kind,
-                "usage": shown(number(&g[usage])),
-                "mem": shown(number(&g["mem"]).filter(|m| *m >= 0.0)),
-                "enc": shown(number(&g["enc"]).filter(|m| *m >= 0.0)),
-                "dec": shown(number(&g["dec"]).filter(|m| *m >= 0.0)),
-                "temperature": shown(number(&g["temp"])),
+                "usage": or_minus_one(number(&g[usage])),
+                "mem": or_minus_one(number(&g["mem"]).filter(|m| *m >= 0.0)),
+                "enc": or_minus_one(number(&g["enc"]).filter(|m| *m >= 0.0)),
+                "dec": or_minus_one(number(&g["dec"]).filter(|m| *m >= 0.0)),
+                "temperature": or_minus_one(number(&g["temp"])),
             }));
         }
     }
     out
 }
 
-/// The values of `key` in `rows` that are there (not -1).
 fn present(rows: &[Value], key: &str) -> Vec<f64> {
     rows.iter()
         .filter_map(|r| r[key].as_f64())
@@ -125,7 +98,6 @@ fn present(rows: &[Value], key: &str) -> Vec<f64> {
         .collect()
 }
 
-/// Mean GPU (or NPU) usage, and the first temperature reported.
 fn processor_summary(stats: &Value) -> (Option<f64>, Option<f64>) {
     let rows = processors(stats);
     (
@@ -134,8 +106,6 @@ fn processor_summary(stats: &Value) -> (Option<f64>, Option<f64>) {
     )
 }
 
-/// Mean inference speed over the detectors (ms), and the first
-/// temperature.
 fn detector_summary(stats: &Value) -> (Option<f64>, Option<f64>) {
     let rows = detectors(stats);
     (
@@ -144,9 +114,7 @@ fn detector_summary(stats: &Value) -> (Option<f64>, Option<f64>) {
     )
 }
 
-/// Frigate's enrichments, in the order shown: their keys in the stats'
-/// `embeddings`, and names.
-const ENRICHMENTS: [(&str, &str); 7] = [
+const ENRICHMENTS_IN_SHOWN_ORDER: [(&str, &str); 7] = [
     ("review_description", "Review summaries"),
     ("object_description", "Object descriptions"),
     ("image_embedding", "Semantic search: images"),
@@ -156,8 +124,6 @@ const ENRICHMENTS: [(&str, &str); 7] = [
     ("yolov9_plate_detection", "License plate detection"),
 ];
 
-/// How long each enrichment takes (ms), by its key; those that have not
-/// run yet are left out.
 fn enrichment_speeds(stats: &Value) -> impl Iterator<Item = (&str, f64)> {
     object(&stats["embeddings"])
         .into_iter()
@@ -166,7 +132,6 @@ fn enrichment_speeds(stats: &Value) -> impl Iterator<Item = (&str, f64)> {
         .filter(|(_, speed)| *speed > 0.0)
 }
 
-/// Milliseconds, or seconds from one up.
 fn took(ms: Option<f64>) -> String {
     match ms {
         None => "—".to_owned(),
@@ -175,22 +140,24 @@ fn took(ms: Option<f64>) -> String {
     }
 }
 
-/// The enrichments that are on: what each takes now, on average and at most
-/// over `history`, and how many it does a second.
 pub fn enrichments(stats: &Value, history: &History) -> Vec<Value> {
     let Some(all) = object(&stats["embeddings"]) else {
         return Vec::new();
     };
-    let place = |key: &str| ENRICHMENTS.iter().position(|(k, _)| *k == key);
+    let place = |key: &str| {
+        ENRICHMENTS_IN_SHOWN_ORDER
+            .iter()
+            .position(|(k, _)| *k == key)
+    };
     let mut keys: Vec<&str> = all
         .keys()
         .filter_map(|k| k.strip_suffix("_speed"))
         .collect();
-    keys.sort_by_key(|k| (place(k).unwrap_or(ENRICHMENTS.len()), *k));
+    keys.sort_by_key(|k| (place(k).unwrap_or(ENRICHMENTS_IN_SHOWN_ORDER.len()), *k));
     keys.into_iter()
         .map(|key| {
             let name = match (place(key), key.strip_suffix("_classification")) {
-                (Some(i), _) => ENRICHMENTS[i].1.to_owned(),
+                (Some(i), _) => ENRICHMENTS_IN_SHOWN_ORDER[i].1.to_owned(),
                 (None, Some(model)) => {
                     format!("Classification: {}", crate::frigate::title_words(model))
                 }
@@ -208,14 +175,12 @@ pub fn enrichments(stats: &Value, history: &History) -> Vec<Value> {
                 "speed": took(number(&all[&format!("{key}_speed")]).filter(|s| *s > 0.0)),
                 "average": took(mean(speeds.iter().copied())),
                 "peak": took(speeds.iter().copied().reduce(f64::max)),
-                "rate": shown(rate),
+                "rate": or_minus_one(rate),
             })
         })
         .collect()
 }
 
-/// Frigate's processes, the busiest first: name, kind ("detector",
-/// "camera" or "service"), pid, CPU and memory (percent).
 pub fn processes(stats: &Value, cameras: &Cameras) -> Vec<Value> {
     let mut found: BTreeMap<String, (String, &str)> = BTreeMap::new();
     let mut add = |pid: &Value, name: String, kind| {
@@ -249,8 +214,8 @@ pub fn processes(stats: &Value, cameras: &Cameras) -> Vec<Value> {
         };
         add(&p["pid"], name, "service");
     }
-    // Those Frigate measures without saying what they are.
-    for (pid, u) in object(&stats["cpu_usages"]).into_iter().flatten() {
+    let measured_but_maybe_not_named = object(&stats["cpu_usages"]);
+    for (pid, u) in measured_but_maybe_not_named.into_iter().flatten() {
         if pid.parse::<u32>().is_err() {
             continue;
         }
@@ -272,18 +237,16 @@ pub fn processes(stats: &Value, cameras: &Cameras) -> Vec<Value> {
     let mut rows: Vec<(f64, Value)> = found
         .into_iter()
         .filter_map(|(pid, (name, kind))| {
-            // One that has ended is not measured.
-            let (cpu, mem) = usage_of(stats, &json!(pid));
-            let row = json!({"name": name, "kind": kind, "pid": pid, "cpu": shown(cpu), "mem": shown(mem)});
-            Some((cpu?, row))
+            let (cpu, mem) = usage_of_pid(stats, &json!(pid));
+            let row = json!({"name": name, "kind": kind, "pid": pid, "cpu": or_minus_one(cpu), "mem": or_minus_one(mem)});
+            let cpu_unless_ended = cpu;
+            Some((cpu_unless_ended?, row))
         })
         .collect();
     rows.sort_by(|a, b| b.0.total_cmp(&a.0));
     rows.into_iter().map(|(_, row)| row).collect()
 }
 
-/// The disks Frigate reports (MiB): path, total, used, free. Entries
-/// Frigate could not read (`{}`) are left out.
 pub fn disks(stats: &Value) -> Vec<Value> {
     let Some(all) = object(&stats["service"]["storage"]) else {
         return Vec::new();
@@ -301,16 +264,11 @@ pub fn disks(stats: &Value) -> Vec<Value> {
         .collect()
 }
 
-/// Free and total space where the recordings are (MiB).
 pub fn recordings_space(stats: &Value) -> Option<(f64, f64)> {
     let s = &stats["service"]["storage"][RECORD_DIR];
     Some((number(&s["free"])?, number(&s["total"])?))
 }
 
-// ---- Cameras --------------------------------------------------------------
-
-/// What Perch knows of the cameras besides stats: their names, and which
-/// are turned off. From `/api/config` and the event socket's state.
 #[derive(Default, Debug, Clone, PartialEq)]
 pub struct Cameras {
     names: BTreeMap<String, String>,
@@ -318,9 +276,7 @@ pub struct Cameras {
 }
 
 impl Cameras {
-    /// From Frigate's config and the camera state the event socket keeps
-    /// (`{camera: {config: {enabled, ...}}}`), which wins over the config.
-    pub fn new(config: &Value, state: &Value) -> Cameras {
+    pub fn new(config: &Value, socket_state: &Value) -> Cameras {
         let mut names = BTreeMap::new();
         let mut off = BTreeSet::new();
         if let Some(cams) = object(&config["cameras"]) {
@@ -330,7 +286,7 @@ impl Cameras {
                     .filter(|n| !n.is_empty())
                     .map_or_else(|| crate::frigate::title_words(id), str::to_owned);
                 names.insert(id.clone(), name);
-                let enabled = state[id.as_str()]["config"]["enabled"]
+                let enabled = socket_state[id.as_str()]["config"]["enabled"]
                     .as_bool()
                     .or_else(|| c["enabled"].as_bool())
                     .unwrap_or(true);
@@ -339,7 +295,7 @@ impl Cameras {
                 }
             }
         }
-        if let Some(st) = object(state) {
+        if let Some(st) = object(socket_state) {
             for (id, s) in st {
                 if s["config"]["enabled"].as_bool() == Some(false) {
                     off.insert(id.clone());
@@ -362,9 +318,8 @@ impl Cameras {
         self.off.contains(id)
     }
 
-    /// The camera a name in `/api/recordings/storage` means: Frigate keys
-    /// it by friendly name where a camera has one.
-    pub fn id_for(&self, key: &str) -> String {
+    pub fn id_for(&self, id_or_friendly_name: &str) -> String {
+        let key = id_or_friendly_name;
         if self.names.contains_key(key) {
             return key.to_owned();
         }
@@ -375,20 +330,16 @@ impl Cameras {
     }
 }
 
-/// A camera's state: "off" (turned off), "offline" (no frames) or
-/// "online".
 pub fn camera_state(cameras: &Cameras, id: &str, c: &Value) -> &'static str {
     if cameras.is_off(id) {
         "off"
-    } else if number(&c["camera_fps"]).unwrap_or(0.0) < OFFLINE_FPS {
+    } else if number(&c["camera_fps"]).unwrap_or(0.0) < FRIGATE_CALLS_UNUSABLE_BELOW_FPS {
         "offline"
     } else {
         "online"
     }
 }
 
-/// Frigate's word for a camera's connection ("excellent", "fair", "poor" or
-/// "unusable"), or "" when it gives none or the camera is offline or off.
 pub fn connection<'a>(cameras: &Cameras, id: &str, stats: &'a Value) -> &'a str {
     let c = &stats["cameras"][id];
     if camera_state(cameras, id, c) == "online" {
@@ -398,7 +349,6 @@ pub fn connection<'a>(cameras: &Cameras, id: &str, stats: &'a Value) -> &'a str 
     }
 }
 
-/// Frigate's word for a camera's connection, as shown.
 fn quality_name(quality: &str) -> &str {
     match quality {
         "excellent" => "Excellent",
@@ -409,8 +359,6 @@ fn quality_name(quality: &str) -> &str {
     }
 }
 
-/// Each camera in the stats, in name order: its state, rates, process use
-/// and connection quality, and since when it has been offline.
 pub fn camera_rows(
     stats: &Value,
     cameras: &Cameras,
@@ -424,8 +372,11 @@ pub fn camera_rows(
         .iter()
         .map(|(id, c)| {
             let cpu = |pid: &str, embedded: &str| {
-                let (cpu, mem) = usage_of(stats, &c[pid]);
-                (shown(number(&c[embedded]).or(cpu)), shown(mem))
+                let (cpu, mem) = usage_of_pid(stats, &c[pid]);
+                (
+                    or_minus_one(number(&c[embedded]).or(cpu)),
+                    or_minus_one(mem),
+                )
             };
             let (capture_cpu, capture_mem) = cpu("capture_pid", "capture_cpu");
             let (ffmpeg_cpu, ffmpeg_mem) = cpu("ffmpeg_pid", "ffmpeg_cpu");
@@ -437,35 +388,34 @@ pub fn camera_rows(
                 .filter_map(Value::as_f64)
                 .filter(|v| *v >= 0.0)
                 .collect();
-            let audio = number(&c["audio_dBFS"]).filter(|d| *d != 0.0);
+            let frames_come_and_go = condition == "online" && !matches!(quality, "" | "excellent");
+            let audio_dbfs = number(&c["audio_dBFS"]).filter(|d| *d != 0.0);
             json!({
                 "camera": id,
                 "name": cameras.name(id),
                 "state": condition,
-                // The same, but "unstable" where frames come and go.
-                "condition": if condition == "online" && !matches!(quality, "" | "excellent") {
+                "condition": if frames_come_and_go {
                     "unstable"
                 } else {
                     condition
                 },
                 "offlineFor": offline_since.get(id).map_or(0.0, |t| (now - t).max(0.0).round()),
-                "cameraFps": shown(number(&c["camera_fps"])),
-                "processFps": shown(number(&c["process_fps"])),
-                "detectionFps": shown(number(&c["detection_fps"])),
-                "skippedFps": shown(number(&c["skipped_fps"])),
-                "expectedFps": shown(number(&c["expected_fps"])),
+                "cameraFps": or_minus_one(number(&c["camera_fps"])),
+                "processFps": or_minus_one(number(&c["process_fps"])),
+                "detectionFps": or_minus_one(number(&c["detection_fps"])),
+                "skippedFps": or_minus_one(number(&c["skipped_fps"])),
+                "expectedFps": or_minus_one(number(&c["expected_fps"])),
                 "detectionEnabled": c["detection_enabled"].as_bool().unwrap_or(true),
                 "quality": quality,
                 "qualityName": quality_name(quality),
-                "reconnects": shown(number(&c["reconnects_last_hour"])),
-                "stalls": shown(number(&c["stalls_last_hour"])),
-                "cpu": shown((!all_cpu.is_empty()).then(|| all_cpu.iter().sum())),
+                "reconnects": or_minus_one(number(&c["reconnects_last_hour"])),
+                "stalls": or_minus_one(number(&c["stalls_last_hour"])),
+                "cpu": or_minus_one((!all_cpu.is_empty()).then(|| all_cpu.iter().sum())),
                 "captureCpu": capture_cpu, "captureMem": capture_mem,
                 "ffmpegCpu": ffmpeg_cpu, "ffmpegMem": ffmpeg_mem,
                 "detectCpu": detection_cpu, "detectMem": detection_mem,
-                // dBFS are below zero: no -1 for "none" here.
-                "hasAudio": audio.is_some(),
-                "audio": audio.unwrap_or(0.0),
+                "hasAudio": audio_dbfs.is_some(),
+                "audio": audio_dbfs.unwrap_or(0.0),
             })
         })
         .collect();
@@ -478,13 +428,11 @@ pub fn camera_rows(
     rows
 }
 
-/// Cameras by state: (online, offline, off).
 fn camera_counts(rows: &[Value]) -> (usize, usize, usize) {
     let count = |s: &str| rows.iter().filter(|r| r["state"] == s).count();
     (count("online"), count("offline"), count("off"))
 }
 
-/// The overview cards' figures, and the detail lists under them.
 pub fn overview(stats: &Value, rows: &[Value]) -> Value {
     let (cpu, mem) = system_usage(stats);
     let (speed, detector_temp) = detector_summary(stats);
@@ -502,16 +450,16 @@ pub fn overview(stats: &Value, rows: &[Value]) -> Value {
     let processors = processors(stats);
     json!({
         "ready": stats.is_object() && !stats.as_object().is_some_and(Map::is_empty),
-        "cpu": shown(cpu),
-        "mem": shown(mem),
-        "detectorSpeed": shown(speed),
-        "detectorTemperature": shown(detector_temp),
+        "cpu": or_minus_one(cpu),
+        "mem": or_minus_one(mem),
+        "detectorSpeed": or_minus_one(speed),
+        "detectorTemperature": or_minus_one(detector_temp),
         "detectorCount": object(&stats["detectors"]).map_or(0, Map::len),
-        "gpu": shown(gpu),
-        "gpuTemperature": shown(gpu_temp),
+        "gpu": or_minus_one(gpu),
+        "gpuTemperature": or_minus_one(gpu_temp),
         "hasGpu": !processors.is_empty(),
-        "free": shown(space.map(|s| s.0)),
-        "total": shown(space.map(|s| s.1)),
+        "free": or_minus_one(space.map(|s| s.0)),
+        "total": or_minus_one(space.map(|s| s.1)),
         "usedFraction": space.map_or(0.0, |(free, total)| {
             if total > 0.0 { (1.0 - free / total).clamp(0.0, 1.0) } else { 0.0 }
         }),
@@ -525,20 +473,15 @@ pub fn overview(stats: &Value, rows: &[Value]) -> Value {
         "latestVersion": latest,
         "updateAvailable": !latest.is_empty() && latest != "disabled" && latest != "unknown"
             && !version.is_empty() && !version.starts_with(latest),
-        "uptime": shown(number(&service["uptime"])),
-        "cameraFps": shown(number(&stats["camera_fps"])),
-        "detectionFps": shown(number(&stats["detection_fps"])),
+        "uptime": or_minus_one(number(&service["uptime"])),
+        "cameraFps": or_minus_one(number(&stats["camera_fps"])),
+        "detectionFps": or_minus_one(number(&stats["detection_fps"])),
         "detectors": detectors(stats),
         "processors": processors,
         "disks": disks(stats),
     })
 }
 
-// ---- Recordings by camera -------------------------------------------------
-
-/// `/api/recordings/storage` as rows by camera, largest first (MiB, and
-/// MiB per hour), with each camera's share of all recordings and of the
-/// disk; and the totals.
 pub fn storage(answer: &Value, stats: &Value, cameras: &Cameras) -> Value {
     let disk_total = recordings_space(stats).map(|s| s.1);
     let mut rows: Vec<(String, f64, f64)> = object(answer)
@@ -558,6 +501,8 @@ pub fn storage(answer: &Value, stats: &Value, cameras: &Cameras) -> Value {
     rows.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     let usage: f64 = rows.iter().map(|r| r.1).sum();
     let bandwidth: f64 = rows.iter().map(|r| r.2).sum();
+    let hours_left_at_this_rate =
+        recordings_space(stats).and_then(|(free, _)| (bandwidth > 0.0).then(|| free / bandwidth));
     let largest = rows.first().map_or(0.0, |r| r.1);
     let list: Vec<Value> = rows
         .iter()
@@ -569,7 +514,7 @@ pub fn storage(answer: &Value, stats: &Value, cameras: &Cameras) -> Value {
                 "bandwidth": b,
                 "share": if usage > 0.0 { u / usage } else { 0.0 },
                 "ofLargest": if largest > 0.0 { u / largest } else { 0.0 },
-                "ofDisk": shown(disk_total.filter(|t| *t > 0.0).map(|t| u / t)),
+                "ofDisk": or_minus_one(disk_total.filter(|t| *t > 0.0).map(|t| u / t)),
             })
         })
         .collect();
@@ -577,17 +522,11 @@ pub fn storage(answer: &Value, stats: &Value, cameras: &Cameras) -> Value {
         "rows": list,
         "usage": usage,
         "bandwidth": bandwidth,
-        "diskTotal": shown(disk_total),
-        // Hours of recordings the free space holds at today's rate.
-        "hoursLeft": shown(recordings_space(stats).and_then(|(free, _)| {
-            (bandwidth > 0.0).then(|| free / bandwidth)
-        })),
+        "diskTotal": or_minus_one(disk_total),
+        "hoursLeft": or_minus_one(hours_left_at_this_rate),
     })
 }
 
-// ---- History ----------------------------------------------------------------
-
-/// One point of history: Frigate's time for it, and the charted figures.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Sample {
     pub time: f64,
@@ -595,15 +534,11 @@ pub struct Sample {
     pub mem: Option<f64>,
     pub detector: Option<f64>,
     pub gpu: Option<f64>,
-    /// Each one's own: "detector:coral", "gpu:intel-vaapi" and
-    /// `"enrichment:face_recognition"`; and "frames", all cameras' a second.
     pub each: BTreeMap<String, f64>,
 }
 
-/// A sample from a stats snapshot (from `/api/stats` or one entry of
-/// `/api/stats/history`); None without `service.last_updated`.
 pub fn sample(stats: &Value) -> Option<Sample> {
-    let time = taken(stats)?;
+    let time = snapshot_time(stats)?;
     let (cpu, mem) = system_usage(stats);
     let rows = [
         ("detector", "speed", detectors(stats)),
@@ -630,52 +565,43 @@ pub fn sample(stats: &Value) -> Option<Sample> {
     })
 }
 
-/// Frigate takes a stats snapshot this often (`FREQUENCY_STATS_POINTS`);
-/// `/api/stats` answers with the latest.
-pub const SNAPSHOT_EVERY: f64 = 15.0;
+pub const FRIGATE_SNAPSHOT_SECONDS: f64 = 15.0;
 
-/// How long to wait before reading the stats again, given when Frigate
-/// took the ones just read (`service.last_updated`) and the time now: until
-/// just after its next snapshot, so what is shown is never more than a
-/// moment old. A whole period when its time is unknown or far off.
 pub fn next_read(last_updated: Option<f64>, now: f64) -> std::time::Duration {
-    let wait = last_updated.map_or(SNAPSHOT_EVERY, |t| t + SNAPSHOT_EVERY + 1.0 - now);
-    // A clock that disagrees with Frigate's by more than a period, or
-    // stats that are not refreshing: the usual period.
-    let wait = if (0.5..=SNAPSHOT_EVERY + 1.0).contains(&wait) {
-        wait
+    let until_just_after_the_next = last_updated.map_or(FRIGATE_SNAPSHOT_SECONDS, |t| {
+        t + FRIGATE_SNAPSHOT_SECONDS + 1.0 - now
+    });
+    let fresh_and_clocks_agree =
+        (0.5..=FRIGATE_SNAPSHOT_SECONDS + 1.0).contains(&until_just_after_the_next);
+    let wait = if fresh_and_clocks_agree {
+        until_just_after_the_next
     } else {
-        SNAPSHOT_EVERY
+        FRIGATE_SNAPSHOT_SECONDS
     };
     std::time::Duration::from_secs_f64(wait)
 }
 
-/// When Frigate took a stats snapshot (`service.last_updated`).
-pub fn taken(stats: &Value) -> Option<f64> {
+pub fn snapshot_time(stats: &Value) -> Option<f64> {
     number(&stats["service"]["last_updated"])
 }
 
-/// `new` is a later snapshot than `old` (one with no time is never later,
-/// unless there is nothing yet).
 pub fn is_newer(new: &Value, old: &Value) -> bool {
-    match (taken(new), taken(old)) {
+    match (snapshot_time(new), snapshot_time(old)) {
         (Some(n), Some(o)) => n > o,
         (Some(_), None) => true,
         (None, _) => old.is_null(),
     }
 }
 
-/// The last `HISTORY_SPAN` of samples, oldest first, each time once.
 #[derive(Default, Debug)]
 pub struct History {
     samples: VecDeque<Sample>,
 }
 
 impl History {
-    /// Add a sample; false if it is one already seen (Frigate refreshes
-    /// its stats every 15 seconds, so polls can repeat one).
     pub fn push(&mut self, s: Sample) -> bool {
-        if self.samples.iter().any(|o| (o.time - s.time).abs() < 1.0) {
+        let already_seen = self.samples.iter().any(|o| (o.time - s.time).abs() < 1.0);
+        if already_seen {
             return false;
         }
         let at = self.samples.partition_point(|o| o.time < s.time);
@@ -685,7 +611,7 @@ impl History {
         while self
             .samples
             .front()
-            .is_some_and(|o| o.time < newest - HISTORY_SPAN)
+            .is_some_and(|o| o.time < newest - HISTORY_SPAN_SECONDS)
         {
             self.samples.pop_front();
         }
@@ -701,20 +627,18 @@ impl History {
         self.samples.len()
     }
 
-    /// The values there are in one of `Sample::each`.
     fn known<'a>(&'a self, series: &'a str) -> impl Iterator<Item = f64> + 'a {
         self.samples
             .iter()
             .filter_map(move |s| s.each.get(series).copied())
     }
 
-    /// Round times to mark under a chart, and where from 0 to 1.
     fn ticks(&self) -> Vec<Value> {
         let (Some(first), Some(last)) = (self.samples.front(), self.samples.back()) else {
             return Vec::new();
         };
         let span = last.time - first.time;
-        if !(60.0..=HISTORY_SPAN).contains(&span) {
+        if !(60.0..=HISTORY_SPAN_SECONDS).contains(&span) {
             return Vec::new();
         }
         let step = [60.0, 300.0, 600.0, 900.0, 1800.0]
@@ -730,8 +654,6 @@ impl History {
         ticks
     }
 
-    /// CPU (a line) and memory (dashed) in percent, over lines at 0, 50 and
-    /// 100, as a `data:` URL; "" with too little to draw.
     pub fn load_chart(&self, width: f64, height: f64, colors: [&str; 3]) -> String {
         let (Some(first), Some(last)) = (self.samples.front(), self.samples.back()) else {
             return String::new();
@@ -756,23 +678,17 @@ impl History {
             );
         }
         let series: [(Vec<Option<f64>>, &str, &str); 2] = [
-            (
-                self.samples.iter().map(|s| s.mem).collect(),
-                mem,
-                " stroke-dasharray=\"5 3\"",
-            ),
+            (self.samples.iter().map(|s| s.mem).collect(), mem, DASHED),
             (self.samples.iter().map(|s| s.cpu).collect(), cpu, ""),
         ];
         for (values, color, dashes) in &series {
-            for run in runs(values, x, y) {
+            for run in runs_between_gaps(values, x, y) {
                 body += &line(&outline(&run), color, dashes);
             }
         }
         svg_url(&svg(&body, width, height))
     }
 
-    /// For QML: each series as a list (null where a sample had none), the
-    /// minutes covered and the times to mark.
     pub fn to_value(&self) -> Value {
         let series =
             |f: fn(&Sample) -> Option<f64>| -> Value { self.samples.iter().map(f).collect() };
@@ -801,10 +717,7 @@ impl History {
     }
 }
 
-// ---- Charts ---------------------------------------------------------------
-
-/// Runs of two or more values in a row, placed: a gap breaks the line.
-fn runs(
+fn runs_between_gaps(
     values: &[Option<f64>],
     x: impl Fn(usize) -> f64,
     y: impl Fn(f64) -> f64,
@@ -827,6 +740,7 @@ fn outline(run: &[(f64, f64)]) -> String {
 }
 
 const STROKE: f64 = 1.5;
+const DASHED: &str = " stroke-dasharray=\"5 3\"";
 
 fn line(points: &str, color: &str, more: &str) -> String {
     format!(
@@ -844,17 +758,19 @@ fn svg_url(svg: &str) -> String {
     format!("data:image/svg+xml,{}", crate::proxy::percent_encode(svg))
 }
 
-/// A small line chart of `values` (None for gaps) as SVG, `width` by
-/// `height`: a line in `color` (`#rrggbb`) over a faint fill. The y axis
-/// runs from 0 to `max`, or to a little over the largest value when `max`
-/// is 0. Empty when there are fewer than two points to draw.
-pub fn chart_svg(values: &[Option<f64>], max: f64, width: f64, height: f64, color: &str) -> String {
+pub fn chart_svg(
+    values: &[Option<f64>],
+    max_or_zero_to_fit: f64,
+    width: f64,
+    height: f64,
+    color: &str,
+) -> String {
     let points = values.iter().filter(|v| v.is_some()).count();
     if points < 2 || width < 2.0 || height < 2.0 || values.len() < 2 {
         return String::new();
     }
-    let top = if max > 0.0 {
-        max
+    let top = if max_or_zero_to_fit > 0.0 {
+        max_or_zero_to_fit
     } else {
         values
             .iter()
@@ -863,7 +779,6 @@ pub fn chart_svg(values: &[Option<f64>], max: f64, width: f64, height: f64, colo
             .max(1.0)
             * 1.25
     };
-    // Charts hold hours of samples, never anywhere near u32::MAX.
     let index = |i: usize| f64::from(u32::try_from(i).unwrap_or(u32::MAX));
     let span = index(values.len() - 1);
     let x = |i: usize| (index(i) / span) * width;
@@ -872,7 +787,7 @@ pub fn chart_svg(values: &[Option<f64>], max: f64, width: f64, height: f64, colo
         STROKE / 2.0 + (1.0 - f) * (height - STROKE)
     };
     let mut body = String::new();
-    for run in runs(values, x, y) {
+    for run in runs_between_gaps(values, x, y) {
         let edge = outline(&run);
         let (first, last) = (run[0].0, run[run.len() - 1].0);
         let _ = write!(
@@ -887,7 +802,6 @@ pub fn chart_svg(values: &[Option<f64>], max: f64, width: f64, height: f64, colo
     svg(&body, width, height)
 }
 
-/// The chart as a `data:` URL for an `Image`.
 pub fn chart_url(values: &[Option<f64>], max: f64, width: f64, height: f64, color: &str) -> String {
     let svg = chart_svg(values, max, width, height, color);
     if svg.is_empty() {
@@ -896,27 +810,19 @@ pub fn chart_url(values: &[Option<f64>], max: f64, width: f64, height: f64, colo
     svg_url(&svg)
 }
 
-/// A series from QML's list (numbers, or null for a gap).
 pub fn series(list: &Value) -> Vec<Option<f64>> {
     list.as_array()
         .map(|a| a.iter().map(number).collect())
         .unwrap_or_default()
 }
 
-// ---- Notifications --------------------------------------------------------
-
-/// What is followed from one snapshot to the next: since when each camera
-/// is offline, and whether storage is low.
 #[derive(Default, Debug)]
 pub struct Monitor {
-    /// Since when (Perch's clock) each offline camera has been offline.
     pub offline_since: BTreeMap<String, f64>,
     storage_low: bool,
 }
 
 impl Monitor {
-    /// A new snapshot at `now`: each camera in it and whether it is offline
-    /// (cameras turned off are left out).
     pub fn cameras(&mut self, now: f64, cameras: &[(String, bool)]) {
         self.offline_since
             .retain(|c, _| cameras.iter().any(|(id, off)| id == c && *off));
@@ -925,12 +831,9 @@ impl Monitor {
         }
     }
 
-    /// Free space for recordings (MiB) against a threshold (MiB, 0 for
-    /// none): the space left, when it has just fallen below. Recovers once
-    /// there is 5% (and at least 1 GiB) more than the threshold, so a disk
-    /// hovering at the line notifies once.
-    pub fn storage(&mut self, free: Option<f64>, threshold: f64) -> Option<f64> {
-        let free = free?;
+    pub fn storage(&mut self, free_mib: Option<f64>, threshold_mib: f64) -> Option<f64> {
+        let (free, threshold) = (free_mib?, threshold_mib);
+        let recovered_above = threshold + (threshold * 0.05).max(1024.0);
         if threshold <= 0.0 {
             self.storage_low = false;
             return None;
@@ -940,20 +843,17 @@ impl Monitor {
                 self.storage_low = true;
                 return Some(free);
             }
-        } else if free > threshold + (threshold * 0.05).max(1024.0) {
+        } else if free > recovered_above {
             self.storage_low = false;
         }
         None
     }
 
-    /// Forget everything: a new server or session.
     pub fn reset(&mut self) {
         *self = Monitor::default();
     }
 }
 
-/// Each camera in a snapshot and whether it is offline, for `Monitor`:
-/// cameras turned off are left out.
 pub fn offline_cameras(stats: &Value, cameras: &Cameras) -> Vec<(String, bool)> {
     object(&stats["cameras"])
         .map(|all| {
@@ -1043,7 +943,7 @@ mod tests {
         assert_eq!(o["mem"], 48.1);
         assert_eq!(o["detectorSpeed"], 10.0);
         assert_eq!(o["detectorTemperature"], 51.2);
-        assert_eq!(o["gpu"], 30.25); // the two that report usage
+        assert_eq!(o["gpu"], 30.25, "of the two that report usage");
         assert_eq!(o["gpuTemperature"], 61.0);
         assert_eq!(o["free"], 100.0);
         assert_eq!(o["usedFraction"], 0.9);
@@ -1054,8 +954,8 @@ mod tests {
         assert_eq!(o["camerasOff"], 1);
         assert_eq!(o["offlineNames"], "Back");
         assert_eq!(o["updateAvailable"], true);
-        // The disk Frigate couldn't read is left out.
-        assert_eq!(o["disks"].as_array().map(Vec::len), Some(2));
+        let disks_frigate_could_read = o["disks"].as_array().map(Vec::len);
+        assert_eq!(disks_frigate_could_read, Some(2));
         let gpus = &o["processors"];
         assert_eq!(gpus[1]["usage"], -1.0);
         assert_eq!(gpus[2]["temperature"], -1.0);
@@ -1076,7 +976,7 @@ mod tests {
     }
 
     #[test]
-    fn camera_rows_say_what_is_wrong() {
+    fn camera_rows_by_name_say_what_is_wrong() {
         let cams = Cameras::new(&config(), &json!({}));
         let since = BTreeMap::from([("back".to_owned(), 100.0)]);
         let rows = camera_rows(&stats(), &cams, &since, 190.0);
@@ -1093,8 +993,18 @@ mod tests {
         assert_eq!(by("back")["offlineFor"], 90.0);
         assert_eq!(by("back")["captureCpu"], -1.0);
         assert_eq!(by("side")["state"], "off");
-        // Sorted by name.
         assert_eq!(rows[0]["name"], "Back");
+    }
+
+    #[test]
+    fn sound_at_minus_one_dbfs_is_not_taken_for_none() {
+        let mut s = stats();
+        s["cameras"]["front"]["audio_dBFS"] = json!(-1.0);
+        let cams = Cameras::new(&config(), &json!({}));
+        let rows = camera_rows(&s, &cams, &BTreeMap::new(), 0.0);
+        let front = rows.iter().find(|r| r["camera"] == "front").unwrap();
+        assert_eq!(front["hasAudio"], true);
+        assert_eq!(front["audio"], -1.0);
     }
 
     #[test]
@@ -1131,13 +1041,12 @@ mod tests {
         assert_eq!(front["condition"], "unstable");
         assert_eq!(front["qualityName"], "Fair");
         assert_eq!(front["stalls"], 5.0);
-        // Offline is worse, and stays that.
-        assert_eq!(rows[0]["condition"], "offline");
+        assert_eq!(rows[0]["condition"], "offline", "worse than unstable");
         assert_eq!(overview(&s, &rows)["camerasUnstable"], 1);
     }
 
     #[test]
-    fn the_event_socket_turns_cameras_on_and_off() {
+    fn the_event_socket_wins_over_the_config() {
         let state =
             json!({"side": {"config": {"enabled": true}}, "front": {"config": {"enabled": false}}});
         let cams = Cameras::new(&config(), &state);
@@ -1171,7 +1080,7 @@ mod tests {
     }
 
     #[test]
-    fn history_keeps_each_sample_once_and_for_a_while() {
+    fn history_keeps_each_sample_once_in_order_for_a_while() {
         let mut h = History::default();
         let s = |t: f64| Sample {
             time: t,
@@ -1180,9 +1089,9 @@ mod tests {
         };
         assert!(h.push(s(100.0)));
         assert!(!h.push(s(100.4)));
-        assert!(h.push(s(85.0))); // backfill goes in order
+        assert!(h.push(s(85.0)));
         assert_eq!(h.to_value()["cpu"], json!([85.0, 100.0]));
-        assert!(h.push(s(100.0 + HISTORY_SPAN)));
+        assert!(h.push(s(100.0 + HISTORY_SPAN_SECONDS)));
         assert_eq!(h.len(), 2);
         assert_eq!(h.to_value()["minutes"], 180.0);
         assert_eq!(h.to_value()["gpu"], json!([null, null]));
@@ -1194,6 +1103,24 @@ mod tests {
         assert_eq!(s.time, 1000.0);
         assert_eq!(s.cpu, Some(23.4));
         assert_eq!(s.detector, Some(10.0));
+    }
+
+    #[test]
+    fn each_detector_and_gpu_and_all_frames_have_their_series() {
+        let mut s = stats();
+        s["camera_fps"] = json!(10.0);
+        let each = sample(&s).unwrap().each;
+        let names: Vec<_> = each.keys().map(String::as_str).collect();
+        assert_eq!(
+            names,
+            [
+                "detector:coral",
+                "detector:cpu1",
+                "frames",
+                "gpu:NVIDIA GeForce",
+                "gpu:jetson-gpu"
+            ]
+        );
     }
 
     #[test]
@@ -1241,7 +1168,7 @@ mod tests {
     }
 
     #[test]
-    fn processes_by_what_they_do() {
+    fn measured_processes_by_what_they_do_busiest_first() {
         let mut s = stats();
         s["processes"] = json!({"embeddings": {"pid": 40}, "go2rtc": {"pid": 41}});
         s["cpu_usages"]["40"] = json!({"cpu": "9.5", "mem": "1.0"});
@@ -1251,7 +1178,6 @@ mod tests {
             .iter()
             .map(|r| (r["name"].as_str().unwrap(), r["kind"].as_str().unwrap()))
             .collect();
-        // go2rtc and others with no figures are left out.
         assert_eq!(
             got,
             [
@@ -1329,9 +1255,14 @@ mod tests {
         assert_eq!(m.offline_since, BTreeMap::from([("back".to_owned(), 10.0)]));
         m.cameras(40.0, &snap(false));
         assert!(m.offline_since.is_empty());
-        // Turned off in Frigate (left out of the snapshot): forgotten.
-        m.cameras(55.0, &snap(true));
-        m.cameras(70.0, &[]);
+    }
+
+    #[test]
+    fn a_camera_turned_off_is_no_longer_offline() {
+        let mut m = Monitor::default();
+        m.cameras(55.0, &[("back".to_owned(), true)]);
+        let turned_off_so_left_out = [];
+        m.cameras(70.0, &turned_off_so_left_out);
         assert!(m.offline_since.is_empty());
     }
 
@@ -1342,12 +1273,17 @@ mod tests {
         assert_eq!(m.storage(Some(50.0 * gb), 20.0 * gb), None);
         assert_eq!(m.storage(Some(19.0 * gb), 20.0 * gb), Some(19.0 * gb));
         assert_eq!(m.storage(Some(18.0 * gb), 20.0 * gb), None);
-        // Hovering just over the line is not recovery.
-        assert_eq!(m.storage(Some(20.5 * gb), 20.0 * gb), None);
+        let hovering_over_the_line = Some(20.5 * gb);
+        assert_eq!(m.storage(hovering_over_the_line, 20.0 * gb), None);
         assert_eq!(m.storage(Some(19.5 * gb), 20.0 * gb), None);
         assert_eq!(m.storage(Some(22.0 * gb), 20.0 * gb), None);
         assert_eq!(m.storage(Some(19.0 * gb), 20.0 * gb), Some(19.0 * gb));
-        // Off, and nothing known.
+    }
+
+    #[test]
+    fn storage_is_never_low_without_a_threshold_or_a_figure() {
+        let mut m = Monitor::default();
+        let gb = 1024.0;
         assert_eq!(m.storage(Some(1.0), 0.0), None);
         assert_eq!(m.storage(None, 20.0 * gb), None);
     }
@@ -1355,14 +1291,21 @@ mod tests {
     #[test]
     fn reads_just_after_frigates_next_snapshot() {
         let secs = |d: std::time::Duration| d.as_secs_f64();
-        // Taken 4 s ago: the next is in 11 s, read a second after.
-        assert!((secs(next_read(Some(996.0), 1_000.0)) - 12.0).abs() < 1e-9);
-        // Taken just now: a whole period (and a second).
-        assert!((secs(next_read(Some(1_000.0), 1_000.0)) - 16.0).abs() < 1e-9);
-        // Unknown, stale (not refreshing), or from a clock far ahead.
-        assert!((secs(next_read(None, 1_000.0)) - 15.0).abs() < 1e-9);
-        assert!((secs(next_read(Some(900.0), 1_000.0)) - 15.0).abs() < 1e-9);
-        assert!((secs(next_read(Some(1_100.0), 1_000.0)) - 15.0).abs() < 1e-9);
+        let four_seconds_ago = Some(996.0);
+        assert!((secs(next_read(four_seconds_ago, 1_000.0)) - 12.0).abs() < 1e-9);
+        let just_now = Some(1_000.0);
+        assert!((secs(next_read(just_now, 1_000.0)) - 16.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn waits_the_usual_period_when_the_snapshots_time_is_no_help() {
+        let unknown = None;
+        let not_refreshing = Some(900.0);
+        let clock_far_ahead = Some(1_100.0);
+        for last_updated in [unknown, not_refreshing, clock_far_ahead] {
+            let wait = next_read(last_updated, 1_000.0).as_secs_f64();
+            assert!((wait - 15.0).abs() < 1e-9, "{last_updated:?}");
+        }
     }
 
     #[test]

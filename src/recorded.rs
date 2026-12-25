@@ -1,16 +1,11 @@
-//! What Frigate has recorded: which days, and a camera's day by the hour,
-//! from its two recording summaries. Frigate cuts days and hours in the
-//! time zone it is asked for, which it wants by name.
-
 use crate::health::number;
 use crate::period;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
-/// The most days listed, the latest.
-const MOST_DAYS: usize = 92;
+const MOST_DAYS_LISTED: usize = 92;
+const MOST_DAYS_COUNTED: usize = 20_000;
 
-/// A zone's name in the path of its file, as `/etc/localtime` links to.
 fn zone_in(path: &str) -> Option<String> {
     let (_, name) = path.split_once("zoneinfo/")?;
     let name = name
@@ -27,8 +22,7 @@ fn is_zone(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"/_+-".contains(&b))
 }
 
-/// This computer's time zone ("Australia/Adelaide"), or "utc".
-pub fn time_zone() -> String {
+pub fn time_zone_name_or_utc() -> String {
     let set = std::env::var("TZ").ok().and_then(|tz| {
         let tz = tz.trim_start_matches(':');
         zone_in(tz).or_else(|| (tz.contains('/') && is_zone(tz)).then(|| tz.to_owned()))
@@ -41,8 +35,6 @@ pub fn time_zone() -> String {
         .unwrap_or_else(|| "utc".to_owned())
 }
 
-/// The days from the first recorded to the last, newest first, and whether
-/// each has any: {day, start, recorded}. And how many of all of them do.
 pub fn days(answer: &Value) -> (Vec<Value>, usize, usize) {
     let mut recorded: Vec<(i32, u32, u32)> = answer
         .as_object()
@@ -58,20 +50,19 @@ pub fn days(answer: &Value) -> (Vec<Value>, usize, usize) {
     };
     let mut all = Vec::new();
     let mut day = *first;
-    // A clock once set wrong can leave a day decades off: not all between.
-    while day <= *last && all.len() < 20_000 {
+    while day <= *last && all.len() < MOST_DAYS_COUNTED {
         all.push(day);
         day = period::next_day(day);
     }
     let rows = all
         .iter()
         .rev()
-        .take(MOST_DAYS)
+        .take(MOST_DAYS_LISTED)
         .map(|d| {
             let (year, month, of_month) = *d;
             let name = format!("{year:04}-{month:02}-{of_month:02}");
             json!({
-                "start": start_of(&name, 0),
+                "start": unix_start_or_zero(&name, 0),
                 "recorded": recorded.binary_search(d).is_ok(),
                 "day": name,
             })
@@ -80,8 +71,7 @@ pub fn days(answer: &Value) -> (Vec<Value>, usize, usize) {
     (rows, recorded.len(), all.len())
 }
 
-/// When an hour of a day starts (Unix seconds), or 0.
-fn start_of(day: &str, hour: u32) -> f64 {
+fn unix_start_or_zero(day: &str, hour: u32) -> f64 {
     let at = period::local_period(day, &format!("{hour}:00"), "0:00").0;
     if at.is_finite() {
         at
@@ -90,11 +80,9 @@ fn start_of(day: &str, hour: u32) -> f64 {
     }
 }
 
-/// What a camera has of a stretch of time.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Tally {
-    /// Recorded.
-    pub seconds: f64,
+    pub recorded_seconds: f64,
     pub events: f64,
     pub objects: f64,
     pub motion: f64,
@@ -103,14 +91,13 @@ pub struct Tally {
 impl Tally {
     fn add(&mut self, hour: &Value) {
         let of = |key: &str| number(&hour[key]).unwrap_or(0.0).max(0.0);
-        self.seconds += of("duration");
+        self.recorded_seconds += of("duration");
         self.events += of("events");
         self.objects += of("objects");
         self.motion += of("motion");
     }
 }
 
-/// A day of a camera's summary: all 24 hours, and the day in all.
 pub fn hours(answer: &Value, day: &str) -> (Vec<Value>, Tally) {
     let mut by_hour: BTreeMap<u32, Tally> = BTreeMap::new();
     let mut whole = Tally::default();
@@ -120,8 +107,11 @@ pub fn hours(answer: &Value, day: &str) -> (Vec<Value>, Tally) {
         .filter_map(|d| d["hours"].as_array())
         .flatten()
     {
-        // An hour is there twice as the clocks go back.
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // Saturates.
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "it saturates"
+        )]
         if let Some(h) = number(&hour["hour"]).map(|h| h as u32).filter(|h| *h < 24) {
             by_hour.entry(h).or_default().add(hour);
             whole.add(hour);
@@ -131,9 +121,9 @@ pub fn hours(answer: &Value, day: &str) -> (Vec<Value>, Tally) {
         .map(|h| {
             let t = by_hour.get(&h).copied().unwrap_or_default();
             json!({
-                "start": start_of(day, h),
-                "fraction": (t.seconds / 3600.0).min(1.0),
-                "seconds": t.seconds,
+                "start": unix_start_or_zero(day, h),
+                "fraction": (t.recorded_seconds / 3600.0).min(1.0),
+                "seconds": t.recorded_seconds,
                 "events": t.events,
                 "objects": t.objects,
                 "motion": t.motion,
@@ -160,7 +150,7 @@ mod tests {
         );
         assert_eq!(zone("/etc/adjtime"), None);
         assert_eq!(zone("/usr/share/zoneinfo/a&b=c"), None);
-        assert_ne!(time_zone(), "");
+        assert_ne!(time_zone_name_or_utc(), "");
     }
 
     #[test]
@@ -183,13 +173,17 @@ mod tests {
         );
         assert_eq!((recorded, all), (3, 4));
         assert_eq!(days(&json!({})), (Vec::new(), 0, 0));
-        let (rows, _, all) = days(&json!({"1970-01-01": true, "2026-01-01": true}));
-        assert_eq!(rows.len(), MOST_DAYS);
-        assert!(all <= 20_000);
     }
 
     #[test]
-    fn a_day_by_the_hour() {
+    fn a_day_from_a_clock_set_wrong_does_not_list_decades() {
+        let (rows, _, all) = days(&json!({"1970-01-01": true, "2026-01-01": true}));
+        assert_eq!(rows.len(), MOST_DAYS_LISTED);
+        assert!(all <= MOST_DAYS_COUNTED);
+    }
+
+    #[test]
+    fn a_day_by_the_hour_adds_up_the_one_there_twice_as_clocks_go_back() {
         let answer = json!([
             {"day": "2026-12-24", "events": 9, "hours": [{"hour": "00", "duration": 3600}]},
             {"day": "2026-12-25", "events": 3, "hours": [
@@ -207,7 +201,7 @@ mod tests {
         assert_eq!(
             day,
             Tally {
-                seconds: 6180.0,
+                recorded_seconds: 6180.0,
                 events: 3.0,
                 objects: 5.0,
                 motion: 155.0

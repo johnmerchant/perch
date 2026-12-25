@@ -1,15 +1,9 @@
-//! `RecordedTime`: which days Frigate has recordings of, and a camera's day
-//! by the hour (see `recorded`).
-
-// cxx-qt's bridge needs `unsafe extern "C++"` and generates unsafe FFI glue,
-// and it takes no attribute on the bridge module, so the crate's
-// `unsafe_code = "deny"` is lifted for this file only. The generated code
-// also compares f64 properties for changes.
 #![allow(
     unsafe_code,
     clippy::multiple_unsafe_ops_per_block,
     clippy::unnecessary_box_returns,
-    clippy::float_cmp
+    clippy::float_cmp,
+    reason = "cxx-qt generates unsafe FFI glue that boxes and compares, and takes no attribute on the bridge"
 )]
 
 #[cxx_qt::bridge]
@@ -24,24 +18,17 @@ pub mod qobject {
     extern "RustQt" {
         #[qobject]
         #[qml_element]
-        /// The camera whose day it is, and the day ("2026-12-25"): the
-        /// latest recorded, until one is chosen.
         #[qproperty(QString, camera, READ, WRITE = set_camera, NOTIFY)]
         #[qproperty(QString, day, READ, WRITE = set_day, NOTIFY)]
-        /// The days, newest first: {day, start, recorded}.
         #[qproperty(QVariant, days)]
-        /// How many days are recorded, of how many since the first.
         #[qproperty(i32, recorded)]
         #[qproperty(i32, all)]
-        /// The day's 24 hours: {start, fraction, seconds, events, objects,
-        /// motion}; and the day in all.
         #[qproperty(QVariant, hours)]
         #[qproperty(f64, seconds)]
         #[qproperty(f64, events)]
         #[qproperty(f64, objects)]
         #[qproperty(f64, motion)]
         #[qproperty(bool, loading)]
-        /// Why there is nothing to show, or "".
         #[qproperty(QString, error)]
         type RecordedTime = super::RecordedTimeRust;
 
@@ -50,7 +37,6 @@ pub mod qobject {
         #[cxx_name = "setDay"]
         fn set_day(self: Pin<&mut Self>, value: QString);
 
-        /// Ask Frigate again.
         #[qinvokable]
         fn refresh(self: Pin<&mut Self>);
     }
@@ -81,10 +67,8 @@ pub struct RecordedTimeRust {
     motion: f64,
     loading: bool,
     error: QString,
-    /// The camera's summary, every day of it.
-    summary: Value,
-    /// The latest asked: older answers are dropped.
-    asked: u64,
+    summary_of_every_day: Value,
+    latest_request: u64,
 }
 
 fn get(path: &str) -> Result<Value, String> {
@@ -113,7 +97,7 @@ impl qobject::RecordedTime {
         if self.camera != value {
             let mut r = self.as_mut().rust_mut();
             r.camera = value;
-            r.summary = Value::Null;
+            r.summary_of_every_day = Value::Null;
             self.as_mut().camera_changed();
             self.as_mut().show_day();
             self.refresh();
@@ -133,19 +117,19 @@ impl qobject::RecordedTime {
         if camera.is_empty() {
             return;
         }
-        self.as_mut().rust_mut().asked += 1;
-        let asked = self.asked;
+        self.as_mut().rust_mut().latest_request += 1;
+        let request = self.latest_request;
         self.as_mut().set_loading(true);
         let qt_thread = self.qt_thread();
         std::thread::spawn(move || {
-            let zone = frigate::encode(&recorded::time_zone());
+            let zone = frigate::encode(&recorded::time_zone_name_or_utc());
             let days = get(&format!("/api/recordings/summary?timezone={zone}"));
             let summary = get(&format!(
                 "/api/{}/recordings/summary?timezone={zone}",
                 frigate::encode(&camera)
             ));
             let _ = qt_thread.queue(move |this| {
-                if this.asked == asked {
+                if this.latest_request == request {
                     this.take(days, summary);
                 }
             });
@@ -163,7 +147,7 @@ impl qobject::RecordedTime {
         self.as_mut().set_days(to_variant(&Value::Array(rows)));
         self.as_mut().set_recorded(count(some));
         self.as_mut().set_all(count(all));
-        self.as_mut().rust_mut().summary = summary.unwrap_or_default();
+        self.as_mut().rust_mut().summary_of_every_day = summary.unwrap_or_default();
         if self.day.is_empty() {
             self.set_day(latest);
         } else {
@@ -172,9 +156,9 @@ impl qobject::RecordedTime {
     }
 
     fn show_day(mut self: Pin<&mut Self>) {
-        let (rows, whole) = recorded::hours(&self.summary, &self.day.to_string());
+        let (rows, whole) = recorded::hours(&self.summary_of_every_day, &self.day.to_string());
         self.as_mut().set_hours(to_variant(&Value::Array(rows)));
-        self.as_mut().set_seconds(whole.seconds);
+        self.as_mut().set_seconds(whole.recorded_seconds);
         self.as_mut().set_events(whole.events);
         self.as_mut().set_objects(whole.objects);
         self.set_motion(whole.motion);
