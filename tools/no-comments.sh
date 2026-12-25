@@ -53,13 +53,12 @@ while (my $file = <STDIN>) {
     my @tokens = @{ $languages{$kind} };
     my $comment = $kind eq "nix" ? qr/^(?:#|\/\*)/ : $kind =~ /^(?:rust|qml|cpp)$/ ? qr{^(?://|/\*)} : $kind eq "xml" ? qr/^<!--/ : qr/^\s*#/;
     my $any = join "|", map { "(?:$_)" } @tokens;
-    my $safety_ends = -1;
     while ($text =~ /($any)/g) {
         my ($token, $start) = ($1, $-[1]);
         next unless $token =~ $comment;
         my $line = 1 + (substr($text, 0, $start) =~ tr/\n//);
         (my $trimmed = $token) =~ s/^\s+//;
-        next if $trimmed =~ $read_by_a_tool && ($trimmed !~ /^#!/ || $start == 0);
+        next if $trimmed =~ $read_by_a_tool;
         (my $first = $trimmed) =~ s/\n.*//s;
         print "$file:$line: $first\n";
         $found++;

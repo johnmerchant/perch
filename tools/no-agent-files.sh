@@ -1,19 +1,13 @@
 #!/usr/bin/env bash
-# Keep instruction files for coding agents out of the repository, in any
-# directory and any case. A rule worth having is one that a test, a lint or CI
-# checks, for everyone.
-#
-#   tools/no-agent-files.sh       (CI runs this)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-names='claude\.md|claude\.local\.md|agents\.md|gemini\.md|\.cursorrules|\.windsurfrules|\.clinerules|copilot-instructions\.md'
+files='claude(\.local)?\.md|agents?(\.override)?\.md|gemini\.md|skill\.md|copilot-instructions\.md|[^/]*\.mdc|[^/]*\.instructions\.md'
+files_or_directories='\.(cursor|windsurf|cline|roo)rules|\.(claude|cursor|codex|gemini|agents|windsurf|opencode)'
 
-tracked=$(git ls-files)
-# A name can also be a directory's (.clinerules/).
-if found=$(grep -i -E "(^|/)($names)(/|$)" <<< "$tracked"); then
+if found=$(git ls-files -co --exclude-standard | grep -i -E "(^|/)(($files)$|($files_or_directories)(/|$))"); then
     while read -r f; do
-        echo "error: $f is an agent instruction file. Put its rules in tests, lints or CI instead."
+        echo "error: $f instructs coding agents. Put its rules in tests, lints or CI, which hold for everyone."
     done <<< "$found"
     exit 1
 fi

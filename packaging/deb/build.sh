@@ -1,12 +1,4 @@
 #!/bin/sh
-# Build the Perch .deb in a fresh Debian or Ubuntu container, as root:
-#
-#   podman run --rm -v "$PWD:/src" -w /src debian:trixie packaging/deb/build.sh
-#
-# Installs the build dependencies, builds with cargo, stages the files with
-# packaging/install.sh, and writes dist/perch_VERSION-1~SUITE_ARCH.deb. The
-# library dependencies come from dpkg-shlibdeps; the QML modules and plugins
-# Perch loads at run time are listed below.
 set -eu
 
 src=$(cd "$(dirname "$0")/../.." && pwd)
@@ -25,10 +17,7 @@ apt-get install -y --no-install-recommends \
 apt-get install -y --no-install-recommends cargo rustc || true
 ensure_rust
 
-# QML modules, styles and plugins loaded at run time, which dpkg-shlibdeps
-# cannot see. (Qt Multimedia's FFmpeg backend is in libqt6multimedia6, which
-# shlibs pulls in.)
-runtime_depends="\
+loaded_at_run_time="\
 qml6-module-org-kde-kirigami, \
 qml6-module-org-kde-kirigamiaddons-formcard, \
 qml6-module-org-kde-kirigamiaddons-datetime, \
@@ -50,16 +39,13 @@ qml6-module-qtqml-workerscript, \
 qt6-image-formats-plugins, \
 qt6-svg-plugins"
 
-# The suite becomes part of the version, so one release can carry a .deb per
-# distribution without clashing names.
 # shellcheck disable=SC1091
 . /etc/os-release
 suite=${VERSION_CODENAME:-unknown}
 version=$(perch_version)
 arch=$(dpkg --print-architecture)
-# Debian testing has no VERSION_ID: call it debiantesting, which stays put
-# when testing's codename changes at each release.
-debversion="$version-1~${ID}${VERSION_ID:-testing}"
+version_or_testing=${VERSION_ID:-testing}
+debversion="$version-1~$ID$version_or_testing"
 
 export QMAKE="${QMAKE:-$(command -v qmake6 || echo /usr/lib/qt6/bin/qmake)}"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-/tmp/perch-target-$suite}"
@@ -69,7 +55,6 @@ stage=$(mktemp -d)
 pkg=$stage/perch
 sh packaging/install.sh "$pkg" /usr "$CARGO_TARGET_DIR/release/perch"
 
-# Debian keeps the licence as doc/perch/copyright.
 rm -rf "$pkg/usr/share/licenses"
 mkdir -p "$pkg/usr/share/doc/perch"
 cat > "$pkg/usr/share/doc/perch/copyright" <<EOF
@@ -87,9 +72,9 @@ EOF
 desktop-file-validate "$pkg/usr/share/applications/dev.johnmerchant.Perch.desktop"
 appstreamcli validate --no-net "$pkg/usr/share/metainfo/dev.johnmerchant.Perch.metainfo.xml"
 
-# dpkg-shlibdeps wants a debian/control to read; give it a minimal one.
+minimal_control_for_shlibdeps=$stage/debian/control
 mkdir -p "$stage/debian"
-printf 'Source: perch\n\nPackage: perch\nArchitecture: any\n' > "$stage/debian/control"
+printf 'Source: perch\n\nPackage: perch\nArchitecture: any\n' > "$minimal_control_for_shlibdeps"
 shlibs=$(cd "$stage" && dpkg-shlibdeps -O "perch/usr/bin/perch" | sed -n 's/^shlibs:Depends=//p')
 
 strip "$pkg/usr/bin/perch"
@@ -101,7 +86,7 @@ Version: $debversion
 Architecture: $arch
 Maintainer: John Merchant <john@johnmerchant.dev>
 Installed-Size: $size
-Depends: $shlibs, $runtime_depends
+Depends: $shlibs, $loaded_at_run_time
 Recommends: qml6-module-org-kde-purpose, qml6-module-org-kde-layershell
 Section: video
 Priority: optional
@@ -118,8 +103,6 @@ out=dist/perch_${debversion}_${arch}.deb
 dpkg-deb --root-owner-group --build "$pkg" "$out"
 dpkg-deb --info "$out"
 
-# Install it as a user would, which checks the dependency names resolve, then
-# check it loads.
 if [ "${PERCH_SMOKE_TEST:-1}" = 1 ]; then
     apt-get install -y --no-install-recommends "./$out" qml-qt6 dbus
     packaging/smoke-test.sh

@@ -4,7 +4,6 @@ runtime-version: '6.11'
 sdk: org.kde.Sdk
 sdk-extensions:
   - org.freedesktop.Sdk.Extension.rust-stable
-  # lld: cxx-qt needs lld, gold or mold to link, and the SDK has only ld.bfd.
   - org.freedesktop.Sdk.Extension.llvm22
 command: perch
 finish-args:
@@ -12,32 +11,17 @@ finish-args:
   - --socket=wayland
   - --socket=fallback-x11
   - --device=dri
-  # Gamepads, to move PTZ cameras (off unless turned on in Settings). Only
-  # what the desktop lets the user read: not keyboards or mice.
   - --device=input
-  # Frigate, of course. Sharing the network namespace also shares the
-  # abstract Unix socket namespace, which src/instance.rs uses to keep one
-  # copy running and to raise it.
   - --share=network
-  # Audio from cameras; and the microphone, to talk through one (off unless
-  # turned on in Settings, and open only while the talk button is held).
   - --socket=pulseaudio
-  # The password, in KWallet or any Secret Service store.
   - --talk-name=org.freedesktop.secrets
-  # Alerts, and the tray icon (Qt's StatusNotifierItem).
   - --talk-name=org.freedesktop.Notifications
   - --talk-name=org.kde.StatusNotifierWatcher
-  # Pausing media players when an alert comes in, if the user asks for that.
   - --talk-name=org.mpris.MediaPlayer2.*
-  # Whether the computer is on battery, only while the option to save power
-  # is on (src/power.rs).
   - --system-talk-name=org.freedesktop.UPower
-  # Saving clips and exports.
   - --filesystem=xdg-download
 
 modules:
-  # Kirigami, Kirigami Addons, qqc2-desktop-style and KNotifications all come
-  # with the KDE runtime. This does not: it keeps the live pop-up on top.
   - name: layer-shell-qt
     buildsystem: cmake-ninja
     config-opts:
@@ -61,14 +45,8 @@ modules:
     build-commands:
       - cargo --offline build --release --locked
       - packaging/install.sh "" /app
-      # Flatpak exports only icons named after the app id.
       - desktop-file-edit --set-icon=dev.johnmerchant.Perch /app/share/applications/dev.johnmerchant.Perch.desktop
     sources:
-      # For a Flathub submission, replace this with the release tag:
-      #   - type: git
-      #     url: https://github.com/johnmerchant/perch.git
-      #     tag: vX.Y.Z
-      #     commit: <sha>
       - type: dir
         path: ../..
         skip:
@@ -78,7 +56,4 @@ modules:
           - .flatpak-builder
           - build-dir
           - repo
-      # Every crate in Cargo.lock, fetched by flatpak-builder so cargo can
-      # build offline. Regenerate with packaging/flatpak/update-cargo-sources.sh
-      # whenever Cargo.lock changes.
       - cargo-sources.json

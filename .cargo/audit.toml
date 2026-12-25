@@ -1,10 +1,5 @@
-# cargo audit reads all of Cargo.lock; these are in it but not built.
 [advisories]
 ignore = [
-    # zvariant, zbus_names, zvariant_derive 4.x (unmaintained): keyring's
-    # optional async secret-service backend, which Perch does not enable
-    # (it uses sync-secret-service, over libdbus). `cargo tree -i zvariant`
-    # finds nothing.
     "RUSTSEC-2026-0370",
     "RUSTSEC-2026-0371",
     "RUSTSEC-2026-0372",

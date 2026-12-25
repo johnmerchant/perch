@@ -31,8 +31,8 @@ The screenshots show test patterns from Perch's mock Frigate
 - **On the desktop**: a Plasma tray applet, widget and wallpaper, notifications with thumbnails,
   KDE's Share menu, and several servers with home and away addresses.
 
-[docs/features.md](docs/features.md) has the details. Perch doesn't edit
-Frigate's configuration or manage its users.
+Most extras are off until you turn them on in Settings, which explains each.
+Perch doesn't edit Frigate's configuration or manage its users.
 
 ## Installing
 
@@ -46,8 +46,13 @@ Or download a package from the
 
     A9E4 314A 5C43 878D 32AF  EBDF C946 D2A0 DA75 CF44
 
-See [docs/packaging.md](docs/packaging.md) for checking signatures and for the
-Snap.
+Check a download with `gpg --verify SHA256SUMS.asc SHA256SUMS`, then
+`sha256sum --check --ignore-missing SHA256SUMS`.
+
+The Snap is not in the Snap Store. Install it with `--dangerous`, then run
+`sudo snap connect perch:password-manager-service` so it can keep your
+password; `perch:joystick` and `perch:audio-record` allow a gamepad and
+two-way talk.
 
 ## Building
 
@@ -56,8 +61,24 @@ nix develop      # or `direnv allow`
 cargo run
 ```
 
-[docs/development.md](docs/development.md) covers NixOS, building without Nix,
-the code's layout, and testing against a mock Frigate.
+Perch must be built with the desktop's own Qt: on NixOS, make the flake's
+`nixpkgs` follow the system's. Without Nix, the packages it needs are listed
+in `packaging/`.
+
+## Contributing
+
+Logic goes in Rust and is tested; QML only shows it. The rules are checks, not
+documents: there are no comments, no agent instructions and no Markdown but
+this. Say it with a name, a type or a test, and put history in the commit.
+
+```sh
+git config core.hooksPath .githooks   # tools/check.sh before each commit
+cargo test
+tools/page-check.sh                   # every page, against a mock Frigate
+```
+
+To release, bump the version (`tools/versions-agree.sh` says where), describe
+it in `data/metainfo`, merge, and push a `v` tag.
 
 ## License
 

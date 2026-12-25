@@ -1,14 +1,4 @@
 #!/bin/sh
-# Check an installed Perch package: every QML type the UI uses from Kirigami,
-# Kirigami Addons, KNotifications and Qt.labs.platform resolves with the
-# distribution's versions, and the app starts and draws its first page.
-# Run it from the source tree, after installing the package:
-#
-#   packaging/smoke-test.sh
-#
-# Needs Qt's `qml` tool (from the Qt Declarative tools package, or QML=path)
-# for the type check, and dbus-run-session if available. Nothing needs a
-# display or a Frigate server.
 set -eu
 
 src=$(cd "$(dirname "$0")/.." && pwd)
@@ -20,8 +10,6 @@ mkdir -m700 "$XDG_RUNTIME_DIR"
 
 status=0
 
-# 1. Types. Each `Alias.Type` the UI uses is compiled inside a Component (so
-#    nothing is shown); an unknown type or a too-old module fails.
 qml=${QML:-}
 [ -n "$qml" ] || for c in qml6 qml-qt6 /usr/lib/qt6/bin/qml /usr/lib64/qt6/bin/qml /usr/libexec/qt6/bin/qml qml; do
     if command -v "$c" >/dev/null 2>&1; then qml=$(command -v "$c"); break; fi
@@ -66,18 +54,14 @@ else
     echo "== QML types: skipped, no qml tool"
 fi
 
-# 2. Start-up: the window, the connect page, the tray and notifications load,
-#    and the screenshot hook saves the window and quits.
 echo "== start-up"
-# SMOKE_DBUS=session uses the session bus already there instead (a snap
-# needs the user's systemd on it, to start in its own scope).
-run=
+on_a_private_bus=
 if [ "${SMOKE_DBUS:-}" != session ] && command -v dbus-run-session >/dev/null 2>&1; then
-    run=dbus-run-session
+    on_a_private_bus=dbus-run-session
 fi
 set +e
 PERCH_SCREENSHOT="$work/shot.png" PERCH_SCREENSHOT_DELAY=3000 \
-    timeout 60 $run "${PERCH:-perch}" > "$work/log" 2>&1
+    timeout 60 $on_a_private_bus "${PERCH:-perch}" > "$work/log" 2>&1
 code=$?
 set -e
 cat "$work/log"

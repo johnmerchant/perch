@@ -1,7 +1,4 @@
 # Maintainer: John Merchant <john@johnmerchant.dev>
-#
-# For the AUR. The release workflow publishes this file, with pkgver and the
-# source checksum filled in, and its .SRCINFO as release assets.
 pkgname=perch
 pkgver=0.4.0
 pkgrel=1

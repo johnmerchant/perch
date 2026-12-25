@@ -1,12 +1,7 @@
 #!/bin/sh
-# Write the AUR's PKGBUILD and .SRCINFO for a release tag into dist/aur/, with
-# pkgver set and the checksum of GitHub's tarball for the tag filled in. Run
-# in an archlinux container (makepkg writes .SRCINFO) after the tag is pushed:
-#
-#   podman run --rm -v "$PWD:/src" -w /src archlinux:latest packaging/arch/aur.sh v0.1.0
 set -eu
 
-tag=$1
+tag=${1:?usage: aur.sh TAG, in an archlinux container, once the tag is pushed}
 version=${tag#v}
 src=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$src"

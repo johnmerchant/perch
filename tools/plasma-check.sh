@@ -1,24 +1,10 @@
 #!/usr/bin/env bash
-# Draw Perch's Plasma parts (plasmoid/) as installed, against the mock
-# Frigate and a Perch of its own, and fail on any QML warning. Pictures go
-# to $SHOTS. Needs `cargo build` first.
-#
-#   nix develop .#plasma -c tools/plasma-check.sh       (CI runs this, offscreen)
-#
-# With arguments it runs one check, such as `applet tray dev.johnmerchant.perch.tray planar`.
-#
-# Environment: SHOTS (default target/plasma-check), DELAY_MS (default 5000),
-# PORT for the mock (default 5056). Runs beside a user's own Perch, on a
-# session bus of its own.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-# A session bus and a runtime directory of its own. The bus starts no
-# services: portals and the like would outlive this, and meddle with the
-# real session's.
 if [ -z "${PERCH_PLASMA_CHECK:-}" ]; then
     run=$(mktemp -d)
     trap 'rm -rf "$run"' EXIT
-    cat > "$run/bus.conf" <<CONF
+    cat > "$run/bus-without-services.conf" <<CONF
 <!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
  "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
 <busconfig>
@@ -31,7 +17,7 @@ if [ -z "${PERCH_PLASMA_CHECK:-}" ]; then
   </policy>
 </busconfig>
 CONF
-    PERCH_PLASMA_CHECK=1 XDG_RUNTIME_DIR=$run dbus-run-session --config-file="$run/bus.conf" -- "$0" "$@"
+    PERCH_PLASMA_CHECK=1 XDG_RUNTIME_DIR=$run dbus-run-session --config-file="$run/bus-without-services.conf" -- "$0" "$@"
     exit
 fi
 shots=$(realpath -m "${SHOTS:-target/plasma-check}")
@@ -67,13 +53,13 @@ for _ in $(seq 60); do
 done
 
 failed=0
-check() { # name, then the command
+stopped_while_still_drawing=124
+check() {
     local name=$1 log=$shots/$1.log problems='' code=0
     shift
     timeout $(( delay / 1000 + 30 )) "$@" > "$log" 2>&1 || code=$?
     problems=$(grep -E "$work/usr.*\.qml:[0-9]+|Shot.qml:[0-9]+|AppletError" "$log" || true)
-    # Both programs draw until they are stopped, which is 124.
-    if [ "$code" -ne 0 ] && [ "$code" -ne 124 ]; then problems+=$'\n'"exit code $code"; fi
+    if [ "$code" -ne 0 ] && [ "$code" -ne "$stopped_while_still_drawing" ]; then problems+=$'\n'"exit code $code"; fi
     if [ -n "${problems//[$'\n']/}" ]; then
         failed=1
         echo "✗ $name"
@@ -83,17 +69,20 @@ check() { # name, then the command
     fi
 }
 ui=$work/usr/share/plasma/plasmoids/dev.johnmerchant.perch.cameras/contents/ui
-shot() { # name, file, size, properties
-    check "$1" timeout $(( delay / 1000 + 10 )) kqml tools/plasma-check/Shot.qml -- \
-        "$2" "$shots/$1.png" "$delay" "$3" "$4"
-    [ -s "$shots/$1.png" ] || { echo "✗ $1 drew nothing"; failed=1; }
+shot() {
+    local name=$1 file=$2 size=$3 properties=$4
+    check "$name" timeout $(( delay / 1000 + 10 )) kqml tools/plasma-check/Shot.qml -- \
+        "$file" "$shots/$name.png" "$delay" "$size" "$properties"
+    [ -s "$shots/$name.png" ] || { echo "✗ $name drew nothing"; failed=1; }
 }
-board() { # name, size, properties
-    shot "$1" "$ui/CameraBoard.qml" "$2" "$3"
-    grep -q 'shot: cameras [1-9]' "$shots/$1.log" || { echo "✗ $1 shows no camera"; failed=1; }
+board() {
+    local name=$1 size=$2 properties=$3
+    shot "$name" "$ui/CameraBoard.qml" "$size" "$properties"
+    grep -q 'shot: cameras [1-9]' "$shots/$name.log" || { echo "✗ $name shows no camera"; failed=1; }
 }
-applet() { # name, id, form factor
-    check "$1" timeout $(( delay / 1000 )) plasmoidviewer -f "$3" -a "$work/usr/share/plasma/plasmoids/$2"
+applet() {
+    local name=$1 id=$2 form_factor=$3
+    check "$name" timeout $(( delay / 1000 )) plasmoidviewer -f "$form_factor" -a "$work/usr/share/plasma/plasmoids/$id"
 }
 if [ $# -gt 0 ]; then
     "$@"
@@ -109,13 +98,13 @@ wallpaper=$work/usr/share/plasma/wallpapers/dev.johnmerchant.perch.wallpaper/con
 shot wallpaper-settings "$wallpaper/config.qml" 640x620 '{}'
 shot wallpaper "$PWD"/tools/plasma-check/Wallpaper.qml 800x450 \
     "{\"file\":\"$wallpaper/main.qml\",\"host\":\"plasmashell\"}"
-# As the lock screen, with pictures as Perch writes them (src/lock.rs).
-mkdir -p "$XDG_RUNTIME_DIR/perch-lock"
+lock_screen_pictures=$XDG_RUNTIME_DIR/perch-lock
+mkdir -p "$lock_screen_pictures"
 minute=$(( $(date +%s) / 60 ))
 for good_for in $(seq $minute $(( minute + 2 ))); do
-    cp target/mock-frigate/front_door/snapshot.jpg "$XDG_RUNTIME_DIR/perch-lock/$good_for-0"
-    cp target/mock-frigate/driveway/snapshot.jpg "$XDG_RUNTIME_DIR/perch-lock/$good_for-1"
-    printf 'P5 1 1 255 \0' > "$XDG_RUNTIME_DIR/perch-lock/$good_for-2"
+    cp target/mock-frigate/front_door/snapshot.jpg "$lock_screen_pictures/$good_for-0"
+    cp target/mock-frigate/driveway/snapshot.jpg "$lock_screen_pictures/$good_for-1"
+    printf 'P5 1 1 255 \0' > "$lock_screen_pictures/$good_for-2"
 done
 shot lock-screen "$PWD"/tools/plasma-check/Wallpaper.qml 800x450 \
     "{\"file\":\"$wallpaper/main.qml\",\"host\":\"kscreenlocker_greet\"}"
