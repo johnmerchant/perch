@@ -255,7 +255,7 @@ Kirigami.ScrollablePage {
                         readonly property var modelData: page.o.processors[index] || ({})
                         icon.name: "video-card"
                         text: modelData.name
-                        trailing: Sparkline { health: page.health; top: 100; series: "gpu:" + (page.o.processors[gpuRow.index]?.name ?? "") }
+                        trailing: Sparkline { health: page.health; most: 100; series: "gpu:" + (page.o.processors[gpuRow.index]?.name ?? "") }
                         description: [modelData.usage >= 0 ? (modelData.kind === "npu" ? qsTr("NPU %1") : qsTr("GPU %1")).arg(page.percent(modelData.usage)) : "",
                                       modelData.mem >= 0 ? qsTr("memory %1").arg(page.percent(modelData.mem)) : "",
                                       modelData.enc >= 0 ? qsTr("encoder %1").arg(page.percent(modelData.enc)) : "",

@@ -793,7 +793,6 @@ fn handle(state: &Mutex<State>, method: &str, url: &str, body: &str, range: Opti
             r
         }
         ("GET" | "POST", ["api", "logout" | "restart"]) => ok(),
-        ("GET", ["api", "profile"]) => json_reply(&json!({"username": "anonymous", "role": "admin"})),
         ("GET", ["api", "profiles"]) => json_reply(&json!({
             "profiles": [{"name": "away", "friendly_name": "Away"}, {"name": "night", "friendly_name": "Night"}],
             "active_profile": if s.profile.is_empty() { Value::Null } else { json!(s.profile) },

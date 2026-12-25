@@ -22,7 +22,7 @@ ColumnLayout {
 
     RecordedTime {
         id: time
-        camera: App.cameras[0] ?? ""
+        camera: App.cameras.length > 0 ? App.cameras[0] : ""
         onDayChanged: section.hour = -1
         onCameraChanged: section.hour = -1
     }

@@ -75,7 +75,7 @@ Kirigami.AbstractCard {
             Layout.minimumHeight: Kirigami.Units.gridUnit
             health: card.health
             series: card.series
-            top: card.chartMax
+            most: card.chartMax
             color: card.warning ? Kirigami.Theme.negativeTextColor : Kirigami.Theme.highlightColor
         }
         Controls.Label {
