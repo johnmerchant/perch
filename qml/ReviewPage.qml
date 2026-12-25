@@ -216,9 +216,16 @@ Kirigami.ScrollablePage {
         }
     }
 
+    footer: ThumbnailSizeBar {
+        id: sizeBar
+        from: 8; to: 32
+        value: App.settings.reviewTileSize
+        onMoved: App.settings.reviewTileSize = sizeBar.value
+    }
+
     GridView {
         id: grid
-        readonly property int columns: Math.max(1, Math.floor(width / (Kirigami.Units.gridUnit * 14)))
+        readonly property int columns: Math.max(1, Math.floor(width / (Kirigami.Units.gridUnit * App.settings.reviewTileSize)))
         cellWidth: Math.floor(width / columns)
         cellHeight: Math.round(cellWidth * 9 / 16)
         model: items

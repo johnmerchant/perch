@@ -245,18 +245,15 @@ Kirigami.Page {
                 checked: page.favorites
                 onToggled: page.favorites = keptBox.checked
             }
-            Kirigami.Separator { Layout.fillWidth: true; visible: !page.overview }
-            Controls.Label { text: qsTr("Thumbnail size"); visible: !page.overview }
-            Controls.Slider {
-                id: sizeSlider
-                Layout.fillWidth: true
-                visible: !page.overview
-                Accessible.name: qsTr("Thumbnail size")
-                from: 6; to: 20; stepSize: 1
-                value: App.settings.exploreTileSize
-                onMoved: App.settings.exploreTileSize = sizeSlider.value
-            }
         }
+    }
+
+    footer: ThumbnailSizeBar {
+        id: sizeBar
+        visible: !page.overview
+        from: 6; to: 20
+        value: App.settings.exploreTileSize
+        onMoved: App.settings.exploreTileSize = sizeBar.value
     }
 
     /// Open the menu for a tracked object; `index` is its place in the list.

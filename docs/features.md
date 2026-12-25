@@ -32,7 +32,8 @@
   why, and plays video for now when clicked. A camera opened on its own
   still plays live.
 - **Review**: a grid of alerts and detections, filtered by camera, day,
-  object and zone, with unreviewed counts; hover one for what happened; play an item, mark it reviewed (or not), save its clip,
+  object and zone, with unreviewed counts, at a thumbnail size you choose
+  below it; hover one for what happened; play an item, mark it reviewed (or not), save its clip,
   export it, or delete it.
 - **Explore**: the latest tracked objects of each kind, then by camera, object, zone, recognised name,
   license plate and time, or only those kept forever; by description, or
