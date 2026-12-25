@@ -112,7 +112,9 @@
   most; Frigate's processes, the busiest first; who is signed in; each camera's health (online or offline, camera,
   detection and skipped frame rates, process CPU, and its connection, with
   reconnects and stalls); Frigate's profile, which an admin can change here
-  (Frigate 0.18 or later); recordings by camera;
+  (Frigate 0.18 or later); recordings by camera,
+  which days have any, and a camera's day by the hour (how much is recorded,
+  tracked objects, motion);
   disks; version and updates, service logs, and restarting Frigate.
   Every figure follows Frigate's stats as it takes them (every 15 s),
   updated in place.

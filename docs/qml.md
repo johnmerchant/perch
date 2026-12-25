@@ -114,6 +114,8 @@ functions (33 untyped), 32 arrow functions, 52 `property var`s, 5 loops and
   open recording or live camera as a media player other programs can control.
 - `GamepadPtz`: moves a camera with a gamepad while `active`, and says which
   one is in use. Its commands do not pass through QML.
+- `RecordedTime`: which days Frigate has recordings of, and a `camera`'s
+  `day` by the hour.
 - `CameraTalk`: speaks through a camera while `held`, and says whether it
   can (`available`), is `onAir`, or what went wrong.
 - `GridPlayback`: History's grid of cameras; each tile reports to it, and

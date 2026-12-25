@@ -309,7 +309,7 @@ impl cxx_qt::Initialize for qobject::FrigateHealth {
                             // the charts. Admins only; fine without.
                             let keys = "service.last_updated,cpu_usages.cpu,cpu_usages.mem,\
                                         detectors.inference_speed,gpu_usages.gpu,npu_usages.npu,\
-                                        embeddings";
+                                        embeddings,camera_fps";
                             if let Some(h) = fetch(&format!("/api/stats/history?keys={keys}")) {
                                 readings.push(Reading::History(h));
                             }

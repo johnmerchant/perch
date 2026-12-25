@@ -581,6 +581,19 @@ fn stats_history(state: &State) -> Value {
     Value::Array(out)
 }
 
+/// A day since 1970 as "2026-12-25".
+fn date_of(day: i64) -> String {
+    let z = day + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{:02}", doy - (153 * mp + 2) / 5 + 1)
+}
+
 // ---- Requests ---------------------------------------------------------------
 
 fn decode(s: &str) -> String {
@@ -797,6 +810,33 @@ fn handle(state: &Mutex<State>, method: &str, url: &str, body: &str, range: Opti
         }
         ("GET", ["api", "stats"]) => json_reply(&stats(&s)),
         ("GET", ["api", "stats", "history"]) => json_reply(&stats_history(&s)),
+        // The last two weeks but a day, whatever zone is asked for.
+        ("GET", ["api", "recordings", "summary"]) => {
+            let today = (now() / 86_400.0) as i64;
+            json_reply(&Value::Object(
+                (0..14).filter(|d| *d != 5).map(|d| (date_of(today - d), json!(true))).collect(),
+            ))
+        }
+        ("GET", ["api", _, "recordings", "summary"]) => {
+            let today = (now() / 86_400.0) as i64;
+            let hour_now = (now() / 3600.0) as i64 % 24;
+            let days: Vec<Value> = (0..14)
+                .filter(|d| *d != 5)
+                .map(|d| {
+                    let last = if d == 0 { hour_now } else { 23 };
+                    let hours: Vec<Value> = (0..=last)
+                        .rev()
+                        .map(|h| {
+                            let seen = if (7..21).contains(&h) { (h * 7 + d) % 5 } else { 0 };
+                            json!({"hour": format!("{h:02}"), "events": seen, "objects": seen * 14,
+                                   "motion": 900 + seen * 4000, "duration": if d == 0 && h == last { 1300 } else { 3600 }})
+                        })
+                        .collect();
+                    json!({"day": date_of(today - d), "events": 20, "hours": hours})
+                })
+                .collect();
+            json_reply(&json!(days))
+        }
         // Keyed by friendly name, as Frigate does; the share is of the
         // recordings disk's total, and absent where there are none.
         ("GET", ["api", "recordings", "storage"]) => json_reply(&Value::Object(

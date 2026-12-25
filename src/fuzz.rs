@@ -830,6 +830,9 @@ fn server_stats_never_panic() {
         let _ = health::overview(&stats, &rows);
         let _ = health::enrichments(&stats, &history);
         let _ = health::processes(&stats, &cameras);
+        let summary = r.mutate(json!([{"day": "2026-12-25", "events": 1, "hours": [{"hour": "03", "duration": 9, "motion": 2}]}]));
+        let _ = crate::recorded::hours(&summary, "2026-12-25");
+        let _ = crate::recorded::days(&r.mutate(json!({"2026-12-20": true, "2026-12-25": true})));
         let answer =
             r.mutate(json!({"Front": {"usage": 10.0, "bandwidth": 2.0}, "back": {"usage": null}}));
         let _ = health::storage(&answer, &stats, &cameras);

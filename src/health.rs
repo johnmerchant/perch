@@ -515,6 +515,7 @@ pub fn overview(stats: &Value, rows: &[Value]) -> Value {
         "updateAvailable": !latest.is_empty() && latest != "disabled" && latest != "unknown"
             && !version.is_empty() && !version.starts_with(latest),
         "uptime": shown(number(&service["uptime"])),
+        "cameraFps": shown(number(&stats["camera_fps"])),
         "detectionFps": shown(number(&stats["detection_fps"])),
         "detectors": detectors(stats),
         "processors": processors,
@@ -584,7 +585,7 @@ pub struct Sample {
     pub detector: Option<f64>,
     pub gpu: Option<f64>,
     /// Each one's own: "detector:coral", "gpu:intel-vaapi" and
-    /// "enrichment:face_recognition".
+    /// "enrichment:face_recognition"; and "frames", all cameras' a second.
     pub each: BTreeMap<String, f64>,
 }
 
@@ -605,6 +606,7 @@ pub fn sample(stats: &Value) -> Option<Sample> {
                 Some((format!("{kind}:{}", r["name"].as_str()?), value))
             })
         })
+        .chain(number(&stats["camera_fps"]).map(|fps| ("frames".to_owned(), fps)))
         .chain(enrichment_speeds(stats).map(|(key, ms)| (format!("enrichment:{key}"), ms)))
         .collect();
     Some(Sample {

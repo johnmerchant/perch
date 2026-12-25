@@ -50,6 +50,8 @@ mod power_object;
 mod preroll;
 mod preroll_object;
 mod proxy;
+mod recorded;
+mod recorded_object;
 mod recording;
 mod request_object;
 mod servers;

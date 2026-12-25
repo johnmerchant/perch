@@ -41,7 +41,7 @@ Kirigami.ScrollablePage {
             icon.name: "view-refresh"; text: qsTr("Refresh")
             // The figures update by themselves; the logs don't.
             displayHint: page.tab === "logs" ? Kirigami.DisplayHint.NoPreference : Kirigami.DisplayHint.AlwaysHide
-            onTriggered: { page.health.refresh(); if (page.tab === "logs") logRequest.send() }
+            onTriggered: { page.health.refresh(); if (page.tab === "logs") logRequest.send(); (recordedDays.item as RecordingDays)?.times.refresh() }
         },
         Kirigami.Action {
             icon.name: "system-reboot"; text: qsTr("Restart Frigate…")
@@ -175,8 +175,10 @@ Kirigami.ScrollablePage {
                     value: qsTr("%1 of %2 online").arg(page.o.camerasOnline).arg(page.o.camerasTotal - page.o.camerasOff)
                     detail: page.o.camerasOffline > 0 ? qsTr("Offline: %1").arg(page.o.offlineNames)
                         : page.o.camerasOff > 0 ? qsTr("%n turned off", "", page.o.camerasOff)
-                        : qsTr("All receiving frames")
+                        : page.o.cameraFps >= 0 ? qsTr("%1 frames a second in all").arg(page.o.cameraFps) : qsTr("All receiving frames")
                     warning: page.o.camerasOffline > 0
+                    health: page.health
+                    series: "frames"
                     showClickFeedback: true
                     onClicked: page.tab = "cameras"
                 }
@@ -333,6 +335,13 @@ Kirigami.ScrollablePage {
             visible: page.tab === "storage"
             Layout.fillWidth: true
             spacing: 0
+            // Asked for when first looked at.
+            Loader {
+                id: recordedDays
+                Layout.fillWidth: true
+                active: page.tab === "storage" || item !== null
+                sourceComponent: RecordingDays {}
+            }
             FormCard.FormHeader { title: qsTr("Recordings by Camera") }
             FormCard.FormCard {
                 FormCard.FormTextDelegate {
