@@ -131,14 +131,10 @@ Kirigami.ScrollablePage {
                 rowSpacing: Kirigami.Units.largeSpacing
                 uniformCellWidths: true
 
-                HealthCard {
-                    title: qsTr("CPU")
-                    iconName: "cpu"
-                    value: page.percent(page.o.cpu)
-                    detail: page.o.mem >= 0 ? qsTr("Memory %1 · %2").arg(page.percent(page.o.mem)).arg(page.chartSpan) : page.chartSpan
+                LoadCard {
+                    Layout.columnSpan: cards.columns
                     health: page.health
-                    series: "cpu"
-                    chartMax: 100
+                    span: page.chartSpan
                 }
                 HealthCard {
                     title: page.o.detectorCount > 1 ? qsTr("Detectors") : qsTr("Detector")
@@ -186,6 +182,8 @@ Kirigami.ScrollablePage {
                 }
             }
 
+            EnrichmentCards { health: page.health; span: page.chartSpan }
+
             FormCard.FormHeader { title: qsTr("Frigate") }
             FormCard.FormCard {
                 FormCard.FormTextDelegate { text: qsTr("Version"); description: page.o.version || App.client.version }
@@ -198,10 +196,25 @@ Kirigami.ScrollablePage {
                 FormCard.FormTextDelegate { text: qsTr("Up for"); description: page.uptime(page.o.uptime) }
                 FormCard.FormDelegateSeparator {}
                 FormCard.FormTextDelegate { text: qsTr("Server"); description: App.client.serverUrl }
+                FormCard.FormDelegateSeparator { visible: page.o.user !== "" }
+                FormCard.FormTextDelegate {
+                    visible: page.o.user !== ""
+                    text: qsTr("Signed in as")
+                    description: page.o.role === "" ? page.o.user : qsTr("%1 (%2)").arg(page.o.user)
+                        .arg(page.o.role === "admin" ? qsTr("administrator") : page.o.role)
+                }
+                FormCard.FormDelegateSeparator { visible: page.o.detectionFps >= 0 }
+                FormCard.FormTextDelegate {
+                    visible: page.o.detectionFps >= 0
+                    text: qsTr("Detections"); description: qsTr("%1 a second").arg(page.o.detectionFps)
+                }
                 FormCard.FormDelegateSeparator {}
                 FormCard.FormTextDelegate {
                     text: qsTr("Live updates")
-                    description: App.client.online ? qsTr("Connected") : qsTr("Disconnected")
+                    description: page.o.updated > 0
+                        ? qsTr("%1 · figures from %2").arg(App.client.online ? qsTr("Connected") : qsTr("Disconnected"))
+                            .arg(App.time(page.o.updated))
+                        : App.client.online ? qsTr("Connected") : qsTr("Disconnected")
                     icon.name: App.client.online ? "network-connect" : "network-disconnect"
                 }
             }
@@ -212,11 +225,13 @@ Kirigami.ScrollablePage {
                     id: detectorRepeater
                     model: page.o.detectors.length
                     FormCard.FormTextDelegate {
+                        id: detectorRow
                         // By index, so each row updates in place with every reading.
                         required property int index
                         readonly property var modelData: page.o.detectors[index] || ({})
                         icon.name: "cpu"
                         text: modelData.name
+                        trailing: Sparkline { health: page.health; series: "detector:" + (page.o.detectors[detectorRow.index]?.name ?? "") }
                         description: [qsTr("Inference %1 ms").arg(modelData.speed >= 0 ? modelData.speed.toFixed(1) : "—"),
                                       modelData.temperature >= 0 ? page.celsius(modelData.temperature) : "",
                                       modelData.cpu >= 0 ? qsTr("CPU %1").arg(page.percent(modelData.cpu)) : "",
@@ -232,11 +247,13 @@ Kirigami.ScrollablePage {
                     id: gpuRepeater
                     model: page.o.processors.length
                     FormCard.FormTextDelegate {
+                        id: gpuRow
                         // By index, so each row updates in place with every reading.
                         required property int index
                         readonly property var modelData: page.o.processors[index] || ({})
                         icon.name: "video-card"
                         text: modelData.name
+                        trailing: Sparkline { health: page.health; top: 100; series: "gpu:" + (page.o.processors[gpuRow.index]?.name ?? "") }
                         description: [modelData.usage >= 0 ? (modelData.kind === "npu" ? qsTr("NPU %1") : qsTr("GPU %1")).arg(page.percent(modelData.usage)) : "",
                                       modelData.mem >= 0 ? qsTr("memory %1").arg(page.percent(modelData.mem)) : "",
                                       modelData.enc >= 0 ? qsTr("encoder %1").arg(page.percent(modelData.enc)) : "",
@@ -246,6 +263,11 @@ Kirigami.ScrollablePage {
                     }
                 }
             }
+        }
+
+        ProcessTable {
+            visible: page.tab === "overview" && count > 0
+            health: page.health
         }
 
         // ---- Cameras ----
