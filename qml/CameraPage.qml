@@ -152,6 +152,9 @@ Kirigami.Page {
                     width: side.availableWidth
                     spacing: 0
 
+                    FormCard.FormHeader { title: qsTr("Stream") }
+                    StreamCard { video: video }
+
                     FormCard.FormHeader { title: qsTr("Camera") }
                     FormCard.FormCard {
                         component Feature: FormCard.FormSwitchDelegate {

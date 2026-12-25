@@ -173,6 +173,8 @@ Kirigami.ApplicationWindow {
     // opens that page's filters, and "label:<label>" Explore's list of one.
     // "talk[:camera]" speaks through a camera (which saves that setting):
     // only a tone, with PERCH_TALK_TONE set.
+    // "stream[:camera]" opens a camera with its stream's details (which
+    // saves that setting), and
     // "preroll[:camera]" turns pre-roll on for a camera (saving that
     // setting) and plays what it has as soon as there is any.
     function _testPage(): void {
@@ -180,6 +182,7 @@ Kirigami.ApplicationWindow {
         if (page.length === 0) return
         const kind = page[0], arg = page[1]
         if (kind === "camera") openCamera(arg || App.cameras[0])
+        else if (kind === "stream") { App.settings.streamDetails = true; openCamera(arg || App.cameras[0]) }
         else if (kind === "zoom") { openCamera(App.cameras[0]); (pageStack.currentItem as CameraPage).view.zoomPan.zoomBy(Number(arg) || 6) }
         else if (kind === "talk") { App.settings.twoWayTalk = true; openCamera(arg || App.cameras[0]); (pageStack.currentItem as CameraPage).talkDemo = true }
         else if (kind === "popout") { go("live"); App.cameraWindow.createObject(App.client, { camera: arg || App.cameras[0] }) }

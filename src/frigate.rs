@@ -120,6 +120,19 @@ impl Config {
             .map_or(0.0, |d| f64::from(d.width) / f64::from(d.height))
     }
 
+    /// The size Frigate detects at, as shown, or "".
+    pub fn detect_size(&self, camera: &str) -> String {
+        self.camera(camera)
+            .map(|c| &c.detect)
+            .filter(|d| d.width > 0 && d.height > 0)
+            .map_or_else(String::new, |d| format!("{}×{}", d.width, d.height))
+    }
+
+    /// The frames a second Frigate is set to look at, or 0.
+    pub fn detect_fps(&self, camera: &str) -> u32 {
+        self.camera(camera).map_or(0, |c| c.detect.fps)
+    }
+
     /// The go2rtc stream to watch at `quality` ("auto", "main" or "sub"):
     /// "auto" is the sub-stream where the picture is small (a grid tile,
     /// the tray) and the main stream where it is `large`.
@@ -937,6 +950,8 @@ mod tests {
         assert_eq!(c.live_stream("yard", "sub"), "yard");
         assert!((c.aspect("front_door") - 16.0 / 9.0).abs() < 1e-9);
         assert!(c.aspect("yard").abs() < 1e-9);
+        assert_eq!(c.detect_size("yard"), "");
+        assert_eq!(c.detect_fps("yard"), 0);
         assert_eq!(c.live_stream_for("front_door", "auto", false), "front_sub");
         assert_eq!(c.live_stream_for("front_door", "auto", true), "front_main");
         assert_eq!(c.live_stream_for("front_door", "main", false), "front_main");

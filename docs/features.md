@@ -13,7 +13,9 @@
   pan (Ctrl and the wheel or a pinch, up to 8×; +, − and 0 on the
   keyboard), brightness, contrast and saturation kept per camera, the
   camera's switches (detection, recording, snapshots, audio, alerts,
-  detections), PTZ controls where the camera has them (and, if you turn
+  detections), what its stream is (which one, resolution, codec, frame and
+  bit rate as they arrive, sound, and how Frigate's detection keeps up),
+  PTZ controls where the camera has them (and, if you turn
   it on, a gamepad or joystick: see [Gamepad](#gamepad)), and its recent
   activity. Open any camera in a window of its own, as many as you like.
 - **Pre-roll** (Settings, off by default): Perch keeps the last seconds
