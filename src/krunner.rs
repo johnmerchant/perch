@@ -1,15 +1,3 @@
-//! Perch's results in KRunner and the application launcher, over KRunner's
-//! D-Bus interface for runners (`org.kde.krunner1`). KRunner finds Perch
-//! through `data/krunner/dbusplugins`, which asks for bus names that begin
-//! with [`BUS_NAME`]: only a running Perch has one, so typing in KRunner
-//! never starts Perch.
-//!
-//! One thread, asleep on the bus until KRunner calls, and only while the
-//! setting is on. Cameras are matched against what Perch already knows. A
-//! search of tracked objects (see `krunner_query`) waits for a pause in the
-//! typing, runs one at a time, is dropped when more is typed, and gives up
-//! after a few seconds.
-
 use crate::bus::{self, Bus};
 use crate::krunner_query::{self as query, Calendar, Known, Row, Search};
 use crate::{client_object, frigate, period, session};
@@ -22,94 +10,87 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// The bus name, under the app's own so a Flatpak may have it. The runner
-/// file names it with a `*`.
 const BUS_NAME: &str = "dev.johnmerchant.Perch.KRunner";
 const INTERFACE: &str = "org.kde.krunner1";
 
-/// A pause in the typing before Frigate is asked.
-const PAUSE: Duration = Duration::from_millis(200);
-/// The least time from one search to the next.
-const BETWEEN: Duration = Duration::from_millis(600);
-/// KRunner has its answer by now, with or without tracked objects.
-const GIVE_UP: Duration = Duration::from_secs(4);
-/// How long Frigate has to answer each request.
-const FRIGATE: Duration = Duration::from_secs(3);
-/// How long the last search is kept, for typing back to it.
-const KEEP: Duration = Duration::from_secs(20);
-/// While a search runs, how often to see whether it is done.
-const LOOK: Duration = Duration::from_millis(20);
-/// The longest side of a result's picture, in pixels.
-const PICTURE: i32 = 96;
+const TYPING_PAUSE_BEFORE_SEARCH: Duration = Duration::from_millis(200);
+const LEAST_TIME_BETWEEN_SEARCHES: Duration = Duration::from_millis(600);
+const ANSWER_KRUNNER_WITHIN: Duration = Duration::from_secs(4);
+const FRIGATE_REQUEST_TIMEOUT: Duration = Duration::from_secs(3);
+const KEEP_LAST_SEARCH_FOR: Duration = Duration::from_secs(20);
+const CHECK_RUNNING_SEARCH_EVERY: Duration = Duration::from_millis(20);
+const PICTURE_LONGEST_SIDE_PIXELS: i32 = 96;
 
-/// KRunner's `QueryMatch::CategoryRelevance`: High and Low.
-const HIGH: i32 = 70;
-const LOW: i32 = 30;
+const CATEGORY_RELEVANCE_HIGH: i32 = 70;
+const CATEGORY_RELEVANCE_LOW: i32 = 30;
 
-/// Asked to do something: a command of the app's, its argument, and the
-/// token that lets a window come forward.
-pub type Chosen = Box<dyn Fn(&'static str, String, String) + Send>;
+pub struct Chosen {
+    pub command: &'static str,
+    pub argument: String,
+    pub activation_token: String,
+}
 
-/// The runner, while this exists.
+pub type OnChosen = Box<dyn Fn(Chosen) + Send>;
+
 pub struct Runner {
-    /// Closing this end wakes the thread, which then ends.
-    _stop: UnixStream,
+    _closing_this_ends_the_thread: UnixStream,
 }
 
 impl Runner {
-    pub fn start(known: Arc<Mutex<Known>>, chosen: Chosen) -> std::io::Result<Self> {
+    pub fn start(known: Arc<Mutex<Known>>, on_chosen: OnChosen) -> std::io::Result<Self> {
         let (ours, theirs) = UnixStream::pair()?;
         std::thread::Builder::new()
             .name("krunner".into())
             .spawn(move || {
-                if let Err(e) = serve(known, chosen, &theirs) {
+                if let Err(e) = serve(known, on_chosen, &theirs) {
                     log::warn!("no results in KRunner: {e}");
                 }
             })?;
-        Ok(Self { _stop: ours })
+        Ok(Self {
+            _closing_this_ends_the_thread: ours,
+        })
     }
 }
 
-/// A test copy (`PERCH_INSTANCE`) has a name the installed runner file
-/// doesn't match, so the user's KRunner doesn't ask it.
 fn bus_name() -> String {
-    let instance: String = std::env::var("PERCH_INSTANCE")
-        .unwrap_or_default()
+    bus_name_for(&std::env::var("PERCH_INSTANCE").unwrap_or_default())
+}
+
+fn bus_name_for(test_copy: &str) -> String {
+    let test_copy: String = test_copy
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
         .collect();
-    if instance.is_empty() {
+    if test_copy.is_empty() {
         BUS_NAME.to_owned()
     } else {
-        format!("dev.johnmerchant.PerchTest.x{instance}.KRunner")
+        format!("dev.johnmerchant.PerchTest.x{test_copy}.KRunner")
     }
 }
 
-fn serve(known: Arc<Mutex<Known>>, chosen: Chosen, stop: &UnixStream) -> Result<(), String> {
+fn serve(known: Arc<Mutex<Known>>, on_chosen: OnChosen, stop: &UnixStream) -> Result<(), String> {
     let bus = Bus::session().map_err(|e| e.to_string())?;
     bus.take_name(&bus_name()).map_err(|e| e.to_string())?;
 
     let mut server = Server {
         known,
-        chosen,
-        token: String::new(),
+        on_chosen,
+        activation_token: String::new(),
         waiting: None,
         running: None,
-        kept: None,
-        searched: None,
+        last_search: None,
+        frigate_last_asked: None,
     };
-    // KRunner's connection, once it is known to be this user's.
-    let mut trusted = String::new();
+    let mut trusted_sender = String::new();
     loop {
         while let Some(message) = bus.pop_message() {
             if message.msg_type() != dbus::MessageType::MethodCall {
                 continue;
             }
-            // The session bus is the user's own, but a bus can be set up to
-            // let others in.
             let sender = message.sender().map(|s| s.to_string()).unwrap_or_default();
-            if sender != trusted {
-                if bus.user_of(&sender) != Some(crate::instance::uid()) {
+            if sender != trusted_sender {
+                let from_another_user = bus.user_of(&sender) != Some(crate::instance::uid());
+                if from_another_user {
                     let refused = message.error(
                         &"org.freedesktop.DBus.Error.AccessDenied".into(),
                         c"Not this user's",
@@ -117,7 +98,7 @@ fn serve(known: Arc<Mutex<Known>>, chosen: Chosen, stop: &UnixStream) -> Result<
                     let _ = bus.send(refused);
                     continue;
                 }
-                trusted = sender;
+                trusted_sender = sender;
             }
             for reply in server.handle(message, Instant::now()) {
                 let _ = bus.send(reply);
@@ -128,7 +109,7 @@ fn serve(known: Arc<Mutex<Known>>, chosen: Chosen, stop: &UnixStream) -> Result<
             let _ = bus.send(reply);
         }
         bus.flush();
-        if !bus::wait(stop, &[&bus], server.sleep(now)) {
+        if !bus::wait(stop, &[&bus], server.time_until_next_tick(now)) {
             return Ok(());
         }
         if bus.read_write(Some(Duration::ZERO)).is_err() {
@@ -137,7 +118,6 @@ fn serve(known: Arc<Mutex<Known>>, chosen: Chosen, stop: &UnixStream) -> Result<
     }
 }
 
-/// A tracked object found, with its picture.
 #[derive(Clone)]
 struct Found {
     row: Row,
@@ -148,21 +128,17 @@ struct Found {
 struct Picture {
     width: i32,
     height: i32,
-    /// Red, green and blue bytes, without padding.
-    rgb: Vec<u8>,
+    rgb_without_padding: Vec<u8>,
 }
 
-/// A query KRunner waits on while Frigate is asked.
 struct Waiting {
     call: Message,
     cameras: Vec<Row>,
     search: Search,
-    /// When Frigate may be asked, and when KRunner is answered regardless.
-    due: Instant,
-    give_up: Instant,
+    ask_frigate_after: Instant,
+    answer_krunner_by: Instant,
 }
 
-/// A search on its own thread.
 struct Running {
     key: String,
     done: mpsc::Receiver<Vec<Found>>,
@@ -171,18 +147,15 @@ struct Running {
 
 struct Server {
     known: Arc<Mutex<Known>>,
-    chosen: Chosen,
-    token: String,
+    on_chosen: OnChosen,
+    activation_token: String,
     waiting: Option<Waiting>,
     running: Option<Running>,
-    /// The last search and what it found.
-    kept: Option<(String, Vec<Found>, Instant)>,
-    /// When Frigate was last asked.
-    searched: Option<Instant>,
+    last_search: Option<(String, Vec<Found>, Instant)>,
+    frigate_last_asked: Option<Instant>,
 }
 
 impl Server {
-    /// Answer a call: the replies to send now, to it or to an earlier one.
     fn handle(&mut self, call: Message, now: Instant) -> Vec<Message> {
         let member = call.member().map(|m| m.to_string()).unwrap_or_default();
         if call.interface().is_some_and(|i| &*i != INTERFACE) {
@@ -190,26 +163,27 @@ impl Server {
         }
         match member.as_str() {
             "Match" => {
-                // More was typed: the query before is no longer wanted.
-                let mut replies = self.answer_waiting(&[]);
+                let mut replies = self.answer_waiting_without_objects();
                 let text = call.get1::<String>().unwrap_or_default();
                 let answer = {
                     let known = crate::sync::lock(&self.known);
-                    read(&text, &known)
+                    parse_with_todays_calendar(&text, &known)
                 };
                 let cameras = query::camera_rows(&answer);
                 match answer.search {
                     Some(search) => {
-                        let next = self.searched.map_or(now, |t| t + BETWEEN);
+                        let next = self
+                            .frigate_last_asked
+                            .map_or(now, |t| t + LEAST_TIME_BETWEEN_SEARCHES);
                         self.waiting = Some(Waiting {
                             call,
                             cameras,
                             search,
-                            due: next.max(now + PAUSE),
-                            give_up: now + GIVE_UP,
+                            ask_frigate_after: next.max(now + TYPING_PAUSE_BEFORE_SEARCH),
+                            answer_krunner_by: now + ANSWER_KRUNNER_WITHIN,
                         });
                     }
-                    None => replies.push(matches(&call, &cameras, &[])),
+                    None => replies.push(match_reply(&call, &cameras, &[])),
                 }
                 replies
             }
@@ -218,22 +192,25 @@ impl Server {
                 .append1(Vec::<(String, String, String)>::new())],
             "Config" => vec![call.method_return().append1(PropMap::new())],
             "SetActivationToken" => {
-                self.token = call.get1().unwrap_or_default();
+                self.activation_token = call.get1().unwrap_or_default();
                 vec![call.method_return()]
             }
             "Run" => {
                 let id = call.get1::<String>().unwrap_or_default();
-                let token = std::mem::take(&mut self.token);
-                if let Some((command, argument)) = query::chosen(&id) {
-                    (self.chosen)(command, argument.to_owned(), token);
+                let activation_token = std::mem::take(&mut self.activation_token);
+                if let Some((command, argument)) = query::command_and_argument(&id) {
+                    (self.on_chosen)(Chosen {
+                        command,
+                        argument: argument.to_owned(),
+                        activation_token,
+                    });
                 }
                 vec![call.method_return()]
             }
-            // KRunner was closed.
             "Teardown" => {
-                let mut replies = self.answer_waiting(&[]);
+                let mut replies = self.answer_waiting_without_objects();
                 self.cancel();
-                self.kept = None;
+                self.last_search = None;
                 replies.push(call.method_return());
                 replies
             }
@@ -241,13 +218,16 @@ impl Server {
         }
     }
 
-    /// Answer the query being waited on, if there is one, with `found`.
     fn answer_waiting(&mut self, found: &[Found]) -> Vec<Message> {
         self.waiting
             .take()
-            .map(|w| matches(&w.call, &w.cameras, found))
+            .map(|w| match_reply(&w.call, &w.cameras, found))
             .into_iter()
             .collect()
+    }
+
+    fn answer_waiting_without_objects(&mut self) -> Vec<Message> {
+        self.answer_waiting(&[])
     }
 
     fn cancel(&mut self) {
@@ -256,47 +236,53 @@ impl Server {
         }
     }
 
-    /// Move the search along: take in what one found, start the next.
     fn tick(&mut self, now: Instant) -> Vec<Message> {
         if let Some(running) = &self.running {
             match running.done.try_recv() {
                 Ok(found) => {
-                    self.kept = Some((running.key.clone(), found, now + KEEP));
+                    self.last_search =
+                        Some((running.key.clone(), found, now + KEEP_LAST_SEARCH_FOR));
                     self.running = None;
                 }
-                // Cancelled.
                 Err(mpsc::TryRecvError::Disconnected) => self.running = None,
                 Err(mpsc::TryRecvError::Empty) => {}
             }
         }
-        if self.kept.as_ref().is_some_and(|(.., until)| now >= *until) {
-            self.kept = None;
+        if self
+            .last_search
+            .as_ref()
+            .is_some_and(|(.., until)| now >= *until)
+        {
+            self.last_search = None;
         }
         let Some(waiting) = &self.waiting else {
             return Vec::new();
         };
         let Some(session) = session::current() else {
-            return self.answer_waiting(&[]);
+            return self.answer_waiting_without_objects();
         };
-        let path = waiting.search.path();
-        // The address too: another server's results are not this one's.
-        let key = format!("{}{path}", session.base);
-        if let Some((_, found, _)) = self.kept.as_ref().filter(|(k, ..)| *k == key) {
+        let path = waiting.search.newest_first_path();
+        let server_and_path = format!("{}{path}", session.base);
+        if let Some((_, found, _)) = self
+            .last_search
+            .as_ref()
+            .filter(|(k, ..)| *k == server_and_path)
+        {
             let found = found.clone();
             return self.answer_waiting(&found);
         }
-        if now >= waiting.give_up {
+        if now >= waiting.answer_krunner_by {
             self.cancel();
-            return self.answer_waiting(&[]);
+            return self.answer_waiting_without_objects();
         }
         match &self.running {
-            Some(running) if running.key != key => self.cancel(),
-            None if now >= waiting.due => {
-                self.searched = Some(now);
-                self.running = Some(search(
+            Some(running) if running.key != server_and_path => self.cancel(),
+            None if now >= waiting.ask_frigate_after => {
+                self.frigate_last_asked = Some(now);
+                self.running = Some(search_on_own_thread(
                     session,
                     path,
-                    key,
+                    server_and_path,
                     crate::sync::lock(&self.known).clone(),
                 ));
             }
@@ -305,24 +291,22 @@ impl Server {
         Vec::new()
     }
 
-    /// How long to sleep if nothing comes; None when only a call matters.
-    fn sleep(&self, now: Instant) -> Option<Duration> {
+    fn time_until_next_tick(&self, now: Instant) -> Option<Duration> {
         if self.running.is_some() {
-            return Some(LOOK);
+            return Some(CHECK_RUNNING_SEARCH_EVERY);
         }
-        let waiting = self.waiting.as_ref().map(|w| w.due);
-        let kept = self.kept.as_ref().map(|(.., until)| *until);
+        let waiting = self.waiting.as_ref().map(|w| w.ask_frigate_after);
+        let kept = self.last_search.as_ref().map(|(.., until)| *until);
+        let round_up_to_libdbus_millisecond = Duration::from_millis(1);
         waiting
             .into_iter()
             .chain(kept)
             .min()
-            // Rounded up: libdbus counts whole milliseconds.
-            .map(|t| t.saturating_duration_since(now) + Duration::from_millis(1))
+            .map(|t| t.saturating_duration_since(now) + round_up_to_libdbus_millisecond)
     }
 }
 
-/// `query::parse` with today's calendar.
-fn read(text: &str, known: &Known) -> query::Answer {
+fn parse_with_todays_calendar(text: &str, known: &Known) -> query::Answer {
     let today = QDateTime::current_date_time().date();
     let epoch = QDate::new(1970, 1, 1);
     let midnight = |day: i64| {
@@ -336,15 +320,14 @@ fn read(text: &str, known: &Known) -> query::Answer {
         text,
         known,
         &Calendar {
-            now: frigate::secs_f64(QDateTime::current_secs_since_epoch()),
-            today: epoch.days_to(today),
-            midnight: &midnight,
+            now_unix_seconds: frigate::secs_f64(QDateTime::current_secs_since_epoch()),
+            today_since_1970: epoch.days_to(today),
+            local_midnight_unix_seconds: &midnight,
         },
     )
 }
 
-/// "Today 14:05", in the user's locale's formats.
-fn when(known: &Known, ts: f64) -> String {
+fn day_and_time_in_users_formats(known: &Known, ts: f64) -> String {
     let now = QDateTime::current_date_time();
     let then = now.add_secs(frigate::whole_secs(ts) - QDateTime::current_secs_since_epoch());
     let day = match then.date().days_to(now.date()) {
@@ -352,17 +335,21 @@ fn when(known: &Known, ts: f64) -> String {
         1 => "Yesterday".to_owned(),
         _ => then
             .date()
-            .format(&QString::from(known.date_format.as_str()))
+            .format(&QString::from(known.qt_date_format.as_str()))
             .to_string(),
     };
     let time = then
         .time()
-        .format(&QString::from(known.time_format.as_str()));
+        .format(&QString::from(known.qt_time_format.as_str()));
     format!("{day} {time}")
 }
 
-/// Ask Frigate, on a thread of its own.
-fn search(session: Arc<session::Session>, path: String, key: String, known: Known) -> Running {
+fn search_on_own_thread(
+    session: Arc<session::Session>,
+    path: String,
+    key: String,
+    known: Known,
+) -> Running {
     let (tx, done) = mpsc::channel();
     let cancel = Arc::new(AtomicBool::new(false));
     let cancelled = cancel.clone();
@@ -371,13 +358,15 @@ fn search(session: Arc<session::Session>, path: String, key: String, known: Know
             .and_then(|body| serde_json::from_slice(&body).ok())
             .unwrap_or_default();
         let mut found = Vec::new();
-        for row in query::event_rows(&known, &events, &|ts| when(&known, ts)) {
+        for row in query::event_rows(&known, &events, &|ts| {
+            day_and_time_in_users_formats(&known, ts)
+        }) {
             if cancelled.load(Ordering::Relaxed) {
                 return;
             }
-            let picture = query::chosen(&row.id)
+            let picture = query::command_and_argument(&row.id)
                 .and_then(|(_, id)| get(&session, &format!("/api/events/{id}/thumbnail.webp")))
-                .and_then(|image| picture(&image));
+                .and_then(|image| small_picture(&image));
             found.push(Found { row, picture });
         }
         let _ = tx.send(found);
@@ -387,7 +376,7 @@ fn search(session: Arc<session::Session>, path: String, key: String, known: Know
 
 fn get(session: &session::Session, path: &str) -> Option<Vec<u8>> {
     let mut answer = session
-        .send_waiting("GET", path, None, &[], Some(FRIGATE))
+        .send_waiting("GET", path, None, &[], Some(FRIGATE_REQUEST_TIMEOUT))
         .inspect_err(|e| log::debug!("KRunner search: {e}"))
         .ok()?;
     if !client_object::success(i32::from(answer.status().as_u16())) {
@@ -401,11 +390,10 @@ fn get(session: &session::Session, path: &str) -> Option<Vec<u8>> {
         .ok()
 }
 
-/// A thumbnail as KRunner takes pictures: small, and as plain pixels.
-fn picture(image: &[u8]) -> Option<Picture> {
+fn small_picture(image: &[u8]) -> Option<Picture> {
     let image = QImage::from_data(image, None)?.scaled(
-        PICTURE,
-        PICTURE,
+        PICTURE_LONGEST_SIDE_PIXELS,
+        PICTURE_LONGEST_SIDE_PIXELS,
         AspectRatioMode::KeepAspectRatio,
         TransformationMode::SmoothTransformation,
     );
@@ -417,11 +405,14 @@ fn picture(image: &[u8]) -> Option<Picture> {
             [c.red(), c.green(), c.blue()].map(|v| u8::try_from(v).unwrap_or(0))
         })
         .collect::<Vec<u8>>();
-    (!rgb.is_empty()).then_some(Picture { width, height, rgb })
+    (!rgb.is_empty()).then_some(Picture {
+        width,
+        height,
+        rgb_without_padding: rgb,
+    })
 }
 
-/// The reply to a Match: `a(sssida{sv})`, a line each.
-fn matches(call: &Message, cameras: &[Row], found: &[Found]) -> Message {
+fn match_reply(call: &Message, cameras: &[Row], found: &[Found]) -> Message {
     let line = |row: &Row, picture: Option<&Picture>| {
         let mut extra = PropMap::new();
         let mut put = |key: &str, value: Box<dyn RefArg>| {
@@ -439,7 +430,7 @@ fn matches(call: &Message, cameras: &[Row], found: &[Found]) -> Message {
                     false,
                     8i32,
                     3i32,
-                    p.rgb.clone(),
+                    p.rgb_without_padding.clone(),
                 )),
             );
         }
@@ -447,7 +438,11 @@ fn matches(call: &Message, cameras: &[Row], found: &[Found]) -> Message {
             row.id.clone(),
             row.text.clone(),
             row.icon.to_owned(),
-            if row.whole { HIGH } else { LOW },
+            if row.exactly_what_was_typed {
+                CATEGORY_RELEVANCE_HIGH
+            } else {
+                CATEGORY_RELEVANCE_LOW
+            },
             row.relevance,
             extra,
         )
@@ -458,4 +453,60 @@ fn matches(call: &Message, cameras: &[Row], found: &[Found]) -> Message {
         .chain(found.iter().map(|f| line(&f.row, f.picture.as_ref())))
         .collect();
     call.method_return().append1(lines)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn match_call(text: &str, serial: u32) -> Message {
+        let mut call = Message::new_method_call("a.b", "/krunner", INTERFACE, "Match")
+            .unwrap()
+            .append1(text);
+        call.set_serial(serial);
+        call
+    }
+
+    #[test]
+    fn krunner_looks_only_for_a_running_perch() {
+        let runner_file =
+            include_str!("../data/krunner/dbusplugins/dev.johnmerchant.Perch.desktop");
+        let service = format!("X-Plasma-DBusRunner-Service={}*", bus_name_for(""));
+        assert!(runner_file.lines().any(|line| line == service));
+    }
+
+    #[test]
+    fn the_users_krunner_does_not_ask_a_test_copy() {
+        let name = bus_name_for("a-1");
+        assert_eq!(name, "dev.johnmerchant.PerchTest.xa_1.KRunner");
+        assert!(!name.starts_with(BUS_NAME));
+    }
+
+    #[test]
+    fn typing_more_answers_the_query_before() {
+        let known = Known {
+            tracked_labels: vec!["person".to_owned()],
+            ..Known::default()
+        };
+        let mut server = Server {
+            known: Arc::new(Mutex::new(known)),
+            on_chosen: Box::new(|_| {}),
+            activation_token: String::new(),
+            waiting: None,
+            running: None,
+            last_search: None,
+            frigate_last_asked: None,
+        };
+        let now = Instant::now();
+        assert!(server.handle(match_call("person", 1), now).is_empty());
+        let replies = server.handle(match_call("person today", 2), now);
+        let answered: Vec<_> = replies.iter().map(Message::get_reply_serial).collect();
+        assert_eq!(answered, [Some(1)]);
+    }
+
+    #[test]
+    fn a_match_reply_has_krunners_signature() {
+        let reply = match_reply(&match_call("x", 1), &[], &[]);
+        assert_eq!(&*reply.iter_init().signature(), "a(sssida{sv})");
+    }
 }

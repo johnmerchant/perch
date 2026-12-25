@@ -1,19 +1,10 @@
 #!/usr/bin/env bash
-# Check what Perch gives the task manager, as D-Bus sees it: the number of
-# alerts on its icon, playback controls that exist only while a recording is
-# open, and the menu's actions starting Perch. Against the mock Frigate, on
-# a session bus of its own. Needs `cargo build` first.
-#
-#   tools/taskbar-check.sh          (CI runs this, offscreen)
-#
-# Environment: PORT for the mock (default 5057). Runs beside a user's Perch.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-# A bus that starts no services: they would outlive this.
 if [ -z "${PERCH_TASKBAR_CHECK:-}" ]; then
     run=$(mktemp -d)
     trap 'rm -rf "$run"' EXIT
-    cat > "$run/bus.conf" <<CONF
+    cat > "$run/bus-without-services.conf" <<CONF
 <!DOCTYPE busconfig PUBLIC "-//freedesktop//DTD D-Bus Bus Configuration 1.0//EN"
  "http://www.freedesktop.org/standards/dbus/1.0/busconfig.dtd">
 <busconfig>
@@ -26,7 +17,7 @@ if [ -z "${PERCH_TASKBAR_CHECK:-}" ]; then
   </policy>
 </busconfig>
 CONF
-    PERCH_TASKBAR_CHECK=1 XDG_RUNTIME_DIR=$run dbus-run-session --config-file="$run/bus.conf" -- "$0" "$@"
+    PERCH_TASKBAR_CHECK=1 XDG_RUNTIME_DIR=$run dbus-run-session --config-file="$run/bus-without-services.conf" -- "$0" "$@"
     exit
 fi
 port=${PORT:-5057}
@@ -62,8 +53,9 @@ pids+=($!)
 player=org.mpris.MediaPlayer2.dev.johnmerchant.PerchTest
 
 failed=0
-within() { # seconds, what, then the test
-    local tries=$(( $1 * 5 )) what=$2
+within() {
+    local seconds=$1 what=$2
+    local tries=$(( seconds * 5 ))
     shift 2
     for _ in $(seq "$tries"); do
         if "$@"; then echo "✓ $what"; return; fi
@@ -72,9 +64,10 @@ within() { # seconds, what, then the test
     echo "✗ $what"
     failed=1
 }
-start() { # page, then arguments
+start() {
+    local page=$1
     : > "$heard"
-    PERCH_PAGE=$1 target/debug/perch "${@:2}" > "$work/perch.log" 2>&1 &
+    PERCH_PAGE=$page target/debug/perch "${@:2}" > "$work/perch.log" 2>&1 &
     perch=$!
 }
 stop() { kill "$perch" 2>/dev/null || true; wait "$perch" 2>/dev/null || true; perch=; }
@@ -129,18 +122,16 @@ within 5 "it pauses" has 'PlaybackStatus +variant +Paused'
 within 2 "and says so" said 'PropertiesChanged.*"Paused"'
 ask PlayPause
 within 5 "it plays again" has 'PlaybackStatus +variant +Playing'
-# Asked again: a player that has only just resumed may miss it.
-finished() { ask Seek int64:3600000000; sleep 1; unnamed; }
-within 20 "finished, it is no media player" finished
+finished_once_it_hears_the_seek() { ask Seek int64:3600000000; sleep 1; unnamed; }
+within 20 "finished, it is no media player" finished_once_it_hears_the_seek
 stop
 
 echo "== History"
 start history
 within 30 "it is a media player" named
 within 5 "there is a next one" has 'CanGoNext +variant +boolean true'
-# Asked again until the timeline has its items.
-previous() { ask Previous; sleep 1; said 'string "xesam:title" +variant +string "[^"]* detected"'; }
-within 5 "the one before plays" previous
+previous_once_the_timeline_has_items() { ask Previous; sleep 1; said 'string "xesam:title" +variant +string "[^"]* detected"'; }
+within 5 "the one before plays" previous_once_the_timeline_has_items
 target/debug/perch --tray section settings
 within 5 "left, it is no media player" unnamed
 stop

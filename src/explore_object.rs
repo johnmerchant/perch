@@ -1,17 +1,9 @@
-//! `ExploreQuery`: what Explore asks Frigate for. QML sets the filters (camera,
-//! object, zone, sub-label, license plate, time, favourites, a description to
-//! search for, or a tracked object to find others like); this builds the
-//! request, a page at a time, and says when the list is done.
-
-// cxx-qt's bridge needs `unsafe extern "C++"` and generates unsafe FFI glue,
-// and it takes no attribute on the bridge module, so the crate's
-// `unsafe_code = "deny"` is lifted for this file only. The generated code
-// also compares the f64 property for changes.
 #![allow(
     unsafe_code,
     clippy::multiple_unsafe_ops_per_block,
     clippy::unnecessary_box_returns,
-    clippy::float_cmp
+    clippy::float_cmp,
+    reason = "cxx-qt's bridge generates unsafe FFI glue and takes no attribute itself, and compares f64 properties"
 )]
 
 #[cxx_qt::bridge]
@@ -24,46 +16,31 @@ pub mod qobject {
     extern "RustQt" {
         #[qobject]
         #[qml_element]
-        /// Filters; "" for any.
         #[qproperty(QString, camera)]
         #[qproperty(QString, label)]
         #[qproperty(QString, zone)]
         #[qproperty(QString, sub_label, cxx_name = "subLabel")]
         #[qproperty(QString, plate)]
-        /// One day's local midnight (Unix seconds), overriding `range`; or 0.
         #[qproperty(f64, day)]
-        /// Index into the time ranges: the last hour, 24 hours, 7 days,
-        /// 30 days, or all time.
         #[qproperty(i32, range)]
-        /// Only tracked objects kept forever.
         #[qproperty(bool, favorites)]
-        /// A description to search for (semantic search), or "".
         #[qproperty(QString, search)]
-        /// A tracked object to find others like (semantic search), or "".
         #[qproperty(QString, similar_to, cxx_name = "similarTo")]
-        /// Index into the orders: newest first (or a search's best match),
-        /// oldest, highest score, lowest score.
         #[qproperty(i32, sort)]
         type ExploreQuery = super::ExploreQueryRust;
 
-        /// Nothing is filtered or searched for, so the first page is the
-        /// overview: the latest tracked objects of each label.
         #[qinvokable]
         #[cxx_name = "isOverview"]
         fn is_overview(&self) -> bool;
 
-        /// The first page's request, from now.
         #[qinvokable]
         #[cxx_name = "firstPage"]
         fn first_page(self: Pin<&mut Self>) -> QString;
 
-        /// The request for the page after the first `offset` objects, or ""
-        /// when the results come in one page (searches, the overview).
         #[qinvokable]
         #[cxx_name = "nextPage"]
         fn next_page(&self, offset: i32) -> QString;
 
-        /// After a page of `received` objects: there are no more.
         #[qinvokable]
         #[cxx_name = "isLast"]
         fn is_last(&self, ok: bool, received: i32) -> bool;
@@ -76,17 +53,13 @@ use cxx_qt::CxxQtType;
 use cxx_qt_lib::QString;
 use serde_json::{json, Value};
 
-/// The time ranges' lengths in seconds, as `range` indexes them; 0 is all
-/// time.
-const RANGES: [f64; 5] = [3600.0, 86_400.0, 7.0 * 86_400.0, 30.0 * 86_400.0, 0.0];
-/// What Frigate calls the orders, as `sort` indexes them; "" is its own.
-const SORTS: [&str; 4] = ["", "date_asc", "score_desc", "score_asc"];
-/// Tracked objects per page of the list.
-pub const PAGE: usize = 60;
-/// Tracked objects per label in the overview.
-const OVERVIEW: usize = 12;
-/// Results of a search, which come in one page.
-const SEARCH_LIMIT: usize = 50;
+const ALL_TIME: f64 = 0.0;
+const FRIGATES_OWN_ORDER: &str = "";
+const RANGE_SECONDS: [f64; 5] = [3600.0, 86_400.0, 7.0 * 86_400.0, 30.0 * 86_400.0, ALL_TIME];
+const FRIGATE_SORTS: [&str; 4] = [FRIGATES_OWN_ORDER, "date_asc", "score_desc", "score_asc"];
+pub const OBJECTS_PER_PAGE: usize = 60;
+const OVERVIEW_OBJECTS_PER_LABEL: usize = 12;
+const MAX_SEARCH_RESULTS: usize = 50;
 
 #[derive(Default)]
 pub struct ExploreQueryRust {
@@ -101,11 +74,9 @@ pub struct ExploreQueryRust {
     search: QString,
     similar_to: QString,
     sort: i32,
-    /// The time span of the pages since `first_page`: after, before.
-    span: (Option<f64>, Option<f64>),
+    first_page_span: (Option<f64>, Option<f64>),
 }
 
-/// The filters, as plain strings, for building requests.
 #[derive(Default, Debug, Clone)]
 pub struct Filters {
     pub camera: String,
@@ -116,18 +87,15 @@ pub struct Filters {
     pub favorites: bool,
     pub search: String,
     pub similar_to: String,
-    /// One of `SORTS`.
     pub sort: &'static str,
 }
 
 impl Filters {
-    /// The results come in one page, ranked by Frigate's semantic search.
     pub fn is_search(&self) -> bool {
         !self.search.trim().is_empty() || !self.similar_to.is_empty()
     }
 }
 
-/// Nothing narrows Explore down: no filter, all time, and Frigate's order.
 pub fn is_overview(f: &Filters, span: (Option<f64>, Option<f64>)) -> bool {
     span == (None, None)
         && !f.favorites
@@ -138,25 +106,22 @@ pub fn is_overview(f: &Filters, span: (Option<f64>, Option<f64>)) -> bool {
             .all(|s| s.is_empty())
 }
 
-/// The span a range or day covers at `now`: (after, before), None for open.
 pub fn span(day: f64, range: i32, now: f64) -> (Option<f64>, Option<f64>) {
     if day > 0.0 {
         return (Some(day), Some(day + 86_400.0));
     }
     let seconds = usize::try_from(range)
         .ok()
-        .and_then(|i| RANGES.get(i))
+        .and_then(|i| RANGE_SECONDS.get(i))
         .copied()
-        .unwrap_or(0.0);
-    if seconds > 0.0 {
+        .unwrap_or(ALL_TIME);
+    if seconds > ALL_TIME {
         (Some((now - seconds).floor()), None)
     } else {
         (None, None)
     }
 }
 
-/// The request for a page: the list of tracked objects from `offset`, or a
-/// search (by description, or for objects like another), which ignores it.
 pub fn path(f: &Filters, (after, before): (Option<f64>, Option<f64>), offset: usize) -> String {
     let num = |v: Option<f64>| v.map_or(Value::Null, |v| json!(frigate::whole_secs(v)));
     let mut q = json!({
@@ -167,27 +132,26 @@ pub fn path(f: &Filters, (after, before): (Option<f64>, Option<f64>), offset: us
     if !f.similar_to.is_empty() {
         q["search_type"] = json!("similarity");
         q["event_id"] = json!(f.similar_to);
-        q["limit"] = json!(SEARCH_LIMIT);
+        q["limit"] = json!(MAX_SEARCH_RESULTS);
         return format!("/api/events/search{}", frigate::query(&q));
     }
     if !f.search.trim().is_empty() {
         q["query"] = json!(f.search.trim());
         q["search_type"] = json!("description,thumbnail");
-        q["limit"] = json!(SEARCH_LIMIT);
+        q["limit"] = json!(MAX_SEARCH_RESULTS);
         return format!("/api/events/search{}", frigate::query(&q));
     }
     if f.favorites {
         q["favorites"] = json!(1);
     }
-    q["limit"] = json!(PAGE);
+    q["limit"] = json!(OBJECTS_PER_PAGE);
     q["include_thumbnails"] = json!(0);
     q["offset"] = json!(offset);
     format!("/api/events{}", frigate::query(&q))
 }
 
-/// After a page: whether that was the last one.
 pub fn is_last(f: &Filters, ok: bool, received: usize) -> bool {
-    !ok || f.is_search() || received < PAGE
+    !ok || f.is_search() || received < OBJECTS_PER_PAGE
 }
 
 fn now() -> f64 {
@@ -210,7 +174,7 @@ impl qobject::ExploreQuery {
             similar_to: r.similar_to.to_string(),
             sort: usize::try_from(r.sort)
                 .ok()
-                .and_then(|i| SORTS.get(i))
+                .and_then(|i| FRIGATE_SORTS.get(i))
                 .copied()
                 .unwrap_or_default(),
         }
@@ -225,25 +189,28 @@ impl qobject::ExploreQuery {
 
     pub fn first_page(mut self: Pin<&mut Self>) -> QString {
         let span = span(self.rust().day, self.rust().range, now());
-        self.as_mut().rust_mut().span = span;
+        self.as_mut().rust_mut().first_page_span = span;
         if is_overview(&self.filters(), span) {
-            return QString::from(format!("/api/events/explore?limit={OVERVIEW}").as_str());
+            return QString::from(
+                format!("/api/events/explore?limit={OVERVIEW_OBJECTS_PER_LABEL}").as_str(),
+            );
         }
         QString::from(path(&self.filters(), span, 0).as_str())
     }
 
     pub fn next_page(&self, offset: i32) -> QString {
         let f = self.filters();
-        if f.is_search() || is_overview(&f, self.rust().span) {
+        if f.is_search() || is_overview(&f, self.rust().first_page_span) {
             return QString::default();
         }
         let offset = usize::try_from(offset).unwrap_or(0);
-        QString::from(path(&f, self.rust().span, offset).as_str())
+        QString::from(path(&f, self.rust().first_page_span, offset).as_str())
     }
 
     pub fn is_last(&self, ok: bool, received: i32) -> bool {
         let f = self.filters();
-        is_overview(&f, self.rust().span) || is_last(&f, ok, usize::try_from(received).unwrap_or(0))
+        is_overview(&f, self.rust().first_page_span)
+            || is_last(&f, ok, usize::try_from(received).unwrap_or(0))
     }
 }
 
@@ -252,8 +219,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn spans_follow_the_day_or_range() {
+    fn a_day_overrides_the_range() {
         assert_eq!(span(1000.0, 1, 5e6), (Some(1000.0), Some(87_400.0)));
+    }
+
+    #[test]
+    fn a_range_ends_open_and_an_unknown_one_is_all_time() {
         assert_eq!(span(0.0, 0, 10_000.5), (Some(6400.0), None));
         assert_eq!(span(0.0, 4, 10_000.0), (None, None));
         assert_eq!(span(0.0, -1, 10_000.0), (None, None));

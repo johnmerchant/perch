@@ -6,12 +6,9 @@ import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 import dev.johnmerchant.perch
 
-// Pan, tilt, zoom and presets for an ONVIF camera, through the event
-// socket's `<camera>/ptz` topic, as Frigate's own UI does.
 ColumnLayout {
     id: pad
     required property string camera
-    /// Its page is the one shown.
     property bool current: true
     readonly property list<string> presets: info.ok && info.result.presets ? info.result.presets : []
 
@@ -22,7 +19,6 @@ ColumnLayout {
     component MoveButton: Controls.ToolButton {
         property string command
         display: Controls.AbstractButton.IconOnly
-        // Released, or no longer pressed for any other reason.
         onPressedChanged: pad.send(pressed ? command : "STOP")
         Component.onDestruction: if (pressed) pad.send("STOP")
         Controls.ToolTip.text: text

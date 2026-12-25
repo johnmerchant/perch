@@ -4,15 +4,11 @@ import QtQuick
 import QtQuick.Controls as Controls
 import dev.johnmerchant.perch
 
-// The Frigate profile in use, and a menu to change it (Frigate 0.18, where
-// the config has any): a named set of changes to every camera's settings.
 Controls.Button {
     id: button
-    /// Frigate lets this user change it.
     property bool allowed: true
     readonly property string active: list.ok ? list.result.active_profile ?? "" : ""
-    /// The one asked for, until Frigate says which is in use.
-    property string asked
+    property string askedProfile
     readonly property int count: list.ok ? list.result.profiles?.length ?? 0 : 0
     readonly property string _name: active === "" ? qsTr("Base config") : _title || active
     property string _title
@@ -30,9 +26,9 @@ Controls.Button {
         id: list
         auto: true
         path: "/api/profiles"
-        // Frigate says yes to a change before it knows: what it uses now tells.
         onFinished: {
-            if (change.pending && list.ok && button.active !== button.asked)
+            const acceptedButNotInUse = change.pending && list.ok && button.active !== button.askedProfile
+            if (acceptedButNotInUse)
                 App.errorRaised(qsTr("Frigate did not change the profile. Its log says why."))
             change.pending = false
         }
@@ -56,7 +52,7 @@ Controls.Button {
             icon.name: profile === button.active ? "checkmark" : ""
             font.bold: profile === button.active
             onTriggered: if (profile !== button.active) {
-                button.asked = profile
+                button.askedProfile = profile
                 button.changing.sendTo("PUT", "/api/camera/*/set/profile", { value: profile || "none" })
             }
         }

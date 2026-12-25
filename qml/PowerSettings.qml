@@ -3,7 +3,6 @@ import QtQuick.Layouts
 import org.kde.kirigamiaddons.formcard as FormCard
 import dev.johnmerchant.perch
 
-// Settings: when the camera grid shows snapshots to save power or data.
 ColumnLayout {
     spacing: 0
 

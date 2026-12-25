@@ -2,7 +2,6 @@ import QtQuick
 import org.kde.kirigamiaddons.formcard as FormCard
 import dev.johnmerchant.perch
 
-// Whether to look for a newer Perch. A package's updates are its system's.
 FormCard.FormCard {
     id: card
     readonly property bool packaged: App.updates.packaged()

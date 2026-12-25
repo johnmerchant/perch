@@ -1,18 +1,9 @@
-//! `ExportLibrary`: Frigate's exports and the cases that group them, for the
-//! Exports page and the export dialog: rows by case, case and export
-//! changes, saving a whole case to a folder, and starting an export.
-//! `RecordingCoverage`: how much of a period a camera has recordings for.
-//! The logic is in `cases`.
-
-// cxx-qt's bridge needs `unsafe extern "C++"` and generates unsafe FFI glue,
-// and it takes no attribute on the bridge module, so the crate's
-// `unsafe_code = "deny"` is lifted for this file only. The generated code
-// also boxes the Rust struct and compares the f64 properties for changes.
 #![allow(
     unsafe_code,
     clippy::multiple_unsafe_ops_per_block,
     clippy::unnecessary_box_returns,
-    clippy::float_cmp
+    clippy::float_cmp,
+    reason = "cxx-qt's bridge generates unsafe FFI glue and takes no attribute itself, boxes the Rust struct and compares f64 properties"
 )]
 
 #[cxx_qt::bridge]
@@ -27,39 +18,23 @@ pub mod qobject {
     extern "RustQt" {
         #[qobject]
         #[qml_element]
-        /// Frigate's version (`FrigateClient.version`): cases need 0.18.
         #[qproperty(QString, version, READ, WRITE = set_version, NOTIFY)]
-        /// Frigate has export cases.
         #[qproperty(bool, cases_available, cxx_name = "casesAvailable")]
-        /// Which exports `rows` holds: "" for all, "unassigned" for those in
-        /// no case, or a case's id.
         #[qproperty(QString, filter, READ, WRITE = set_filter, NOTIFY)]
-        /// What to call all exports, and those in no case, in `filters`.
         #[qproperty(QString, all_text, cxx_name = "allText")]
         #[qproperty(QString, unfiled_text, cxx_name = "unfiledText")]
-        /// The exports shown, newest first: {exportId, name, camera, date,
-        /// inProgress, video, thumb (paths on Frigate), caseId, caseName}.
         #[qproperty(QVariant, rows)]
-        /// The filters: {key, label, name, count}, all and unfiled first.
         #[qproperty(QVariant, filters)]
-        /// Where an export can go: {key, label}, no case ("") first.
         #[qproperty(QVariant, choices)]
-        /// Where `filter` is in `filters`.
         #[qproperty(i32, filter_index, cxx_name = "filterIndex")]
-        /// The case `filter` names, or "" when it names none.
         #[qproperty(QString, case_name, cxx_name = "caseName")]
-        /// The number of rows.
         #[qproperty(i32, count)]
         #[qproperty(bool, loading)]
-        /// Some export is still being made.
         #[qproperty(bool, any_in_progress, cxx_name = "anyInProgress")]
-        /// A case is being saved to a folder: how far along.
         #[qproperty(bool, downloading)]
         #[qproperty(i32, download_done, cxx_name = "downloadDone")]
         #[qproperty(i32, download_total, cxx_name = "downloadTotal")]
-        /// Where the last case was saved (a file:// URL).
         #[qproperty(QString, folder)]
-        /// Why the last action failed, for showing.
         #[qproperty(QString, error)]
         type ExportLibrary = super::ExportLibraryRust;
 
@@ -68,7 +43,6 @@ pub mod qobject {
         #[cxx_name = "setFilter"]
         fn set_filter(self: Pin<&mut Self>, filter: QString);
 
-        /// Fetch the exports, and the cases when Frigate has them.
         #[qinvokable]
         fn reload(self: Pin<&mut Self>);
 
@@ -78,11 +52,9 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "renameCase"]
         fn rename_case(self: Pin<&mut Self>, id: &QString, name: &QString);
-        /// Delete a case; its exports stay, unfiled, unless `with_exports`.
         #[qinvokable]
         #[cxx_name = "deleteCase"]
         fn delete_case(self: Pin<&mut Self>, id: &QString, with_exports: bool);
-        /// Put an export in a case, or in none ("").
         #[qinvokable]
         #[cxx_name = "fileExport"]
         fn file_export(self: Pin<&mut Self>, export_id: &QString, case_id: &QString);
@@ -92,13 +64,9 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "deleteExport"]
         fn delete_export(self: Pin<&mut Self>, export_id: &QString);
-        /// Save every finished export of a case to `folder` (a file:// URL
-        /// or a path), one MP4 each, named after the export.
         #[qinvokable]
         #[cxx_name = "downloadCase"]
         fn download_case(self: Pin<&mut Self>, case_id: &QString, folder: &QString);
-        /// Ask Frigate to export a camera's recordings, into a case ("" for
-        /// none).
         #[qinvokable]
         #[cxx_name = "startExport"]
         fn start_export(
@@ -110,13 +78,10 @@ pub mod qobject {
             case_id: &QString,
         );
 
-        /// An action failed: `error` says why.
         #[qsignal]
         fn failed(self: Pin<&mut Self>);
-        /// An export was started.
         #[qsignal]
         fn exported(self: Pin<&mut Self>);
-        /// A case was saved to `folder`.
         #[qsignal]
         fn downloaded(self: Pin<&mut Self>);
     }
@@ -124,18 +89,12 @@ pub mod qobject {
     extern "RustQt" {
         #[qobject]
         #[qml_element]
-        /// The camera and period to look at (Unix seconds); checked again
-        /// whenever one changes.
         #[qproperty(QString, camera, READ, WRITE = set_camera, NOTIFY)]
         #[qproperty(f64, start, READ, WRITE = set_start, NOTIFY)]
         #[qproperty(f64, end, READ, WRITE = set_end, NOTIFY)]
-        /// "" (nothing to check), "checking", "full", "partial", "none",
-        /// or "unknown" (Frigate did not say).
         #[qproperty(QString, state)]
-        /// Seconds of the period with recordings, and its length.
         #[qproperty(f64, covered)]
         #[qproperty(f64, length)]
-        /// Stretches of it without recordings.
         #[qproperty(i32, gaps)]
         type RecordingCoverage = super::RecordingCoverageRust;
 
@@ -146,12 +105,9 @@ pub mod qobject {
         #[cxx_name = "setEnd"]
         fn set_end(self: Pin<&mut Self>, end: f64);
 
-        /// The start, in Unix seconds, of a period typed as a day
-        /// ("2026-12-20") and two times ("21:00"); NaN if it isn't one.
         #[qinvokable]
         #[cxx_name = "periodStart"]
         fn period_start(&self, day: &QString, from: &QString, to: &QString) -> f64;
-        /// ... and its end, on the next day when not after the start.
         #[qinvokable]
         #[cxx_name = "periodEnd"]
         fn period_end(&self, day: &QString, from: &QString, to: &QString) -> f64;
@@ -171,6 +127,9 @@ use cxx_qt_lib::{QString, QVariant};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
+use std::time::Duration;
+
+const TYPING_PAUSE: Duration = Duration::from_millis(400);
 
 #[derive(Default)]
 pub struct ExportLibraryRust {
@@ -194,13 +153,10 @@ pub struct ExportLibraryRust {
     error: QString,
     exports: Vec<Export>,
     cases: Vec<Case>,
-    /// The exports and cases have come at least once.
-    loaded: bool,
-    /// Bumped by each reload, so only the latest one's answer is kept.
-    loads: u64,
+    loaded_once: bool,
+    latest_load: u64,
 }
 
-/// Why a request failed, for showing: what Frigate said, or its status.
 fn failure(status: i32, text: &str) -> String {
     match frigate::error_message(text) {
         m if !m.is_empty() && m.len() < 300 => m,
@@ -233,14 +189,13 @@ impl qobject::ExportLibrary {
         self.show();
     }
 
-    /// Work out what QML shows from the exports and cases held.
     fn show(mut self: Pin<&mut Self>) {
         let mut filter = self.filter.to_string();
         let known = filter.is_empty()
             || filter == cases::UNFILED
             || self.cases.iter().any(|c| c.id == filter);
-        if !known && self.loaded && !self.loading {
-            // The case is gone (deleted here or elsewhere): show them all.
+        let case_was_deleted = !known && self.loaded_once && !self.loading;
+        if case_was_deleted {
             filter.clear();
             self.as_mut().rust_mut().filter = QString::default();
             self.as_mut().filter_changed();
@@ -266,11 +221,13 @@ impl qobject::ExportLibrary {
         self.as_mut()
             .set_choices(to_variant(&Value::Array(choices)));
         self.as_mut().set_filter_index(i32_of(index));
-        // A new model resets the combo box's index: set it again even when
-        // it is the same.
-        self.as_mut().filter_index_changed();
+        self.as_mut().restore_index_a_new_model_resets();
         self.as_mut().set_case_name(QString::from(name.as_str()));
         self.as_mut().set_any_in_progress(busy);
+    }
+
+    fn restore_index_a_new_model_resets(self: Pin<&mut Self>) {
+        self.filter_index_changed();
     }
 
     fn fail(mut self: Pin<&mut Self>, message: &str) {
@@ -279,8 +236,8 @@ impl qobject::ExportLibrary {
     }
 
     pub fn reload(mut self: Pin<&mut Self>) {
-        self.as_mut().rust_mut().loads += 1;
-        let load = self.loads;
+        self.as_mut().rust_mut().latest_load += 1;
+        let load = self.latest_load;
         let with_cases = self.cases_available;
         self.as_mut().set_loading(true);
         let qt_thread = self.qt_thread();
@@ -299,7 +256,7 @@ impl qobject::ExportLibrary {
             };
             let message = failure(status, &text);
             let _ = qt_thread.queue(move |mut this| {
-                if this.loads != load {
+                if this.latest_load != load {
                     return;
                 }
                 this.as_mut().set_loading(false);
@@ -309,7 +266,7 @@ impl qobject::ExportLibrary {
                         r.exports = exports;
                         if let Some(found) = found {
                             r.cases = found;
-                            r.loaded = true;
+                            r.loaded_once = true;
                         }
                         this.as_mut().show();
                     }
@@ -319,7 +276,6 @@ impl qobject::ExportLibrary {
         });
     }
 
-    /// Send a change to Frigate; reload on success, say why on failure.
     fn change(self: Pin<&mut Self>, method: &'static str, path: String, body: Value, what: String) {
         let qt_thread = self.qt_thread();
         std::thread::spawn(move || {
@@ -528,8 +484,7 @@ pub struct RecordingCoverageRust {
     covered: f64,
     length: f64,
     gaps: i32,
-    /// Bumped by each change, so only the latest check's answer is kept.
-    checks: u64,
+    latest_check: u64,
 }
 
 impl qobject::RecordingCoverage {
@@ -537,7 +492,7 @@ impl qobject::RecordingCoverage {
         if self.camera != camera {
             self.as_mut().rust_mut().camera = camera;
             self.as_mut().camera_changed();
-            self.schedule();
+            self.check_after_typing_pause();
         }
     }
 
@@ -545,7 +500,7 @@ impl qobject::RecordingCoverage {
         if self.start.to_bits() != start.to_bits() {
             self.as_mut().rust_mut().start = start;
             self.as_mut().start_changed();
-            self.schedule();
+            self.check_after_typing_pause();
         }
     }
 
@@ -553,7 +508,7 @@ impl qobject::RecordingCoverage {
         if self.end.to_bits() != end.to_bits() {
             self.as_mut().rust_mut().end = end;
             self.as_mut().end_changed();
-            self.schedule();
+            self.check_after_typing_pause();
         }
     }
 
@@ -565,16 +520,14 @@ impl qobject::RecordingCoverage {
         period::local_period(&day.to_string(), &from.to_string(), &to.to_string()).1
     }
 
-    /// Check once every property set together has been set: next time round
-    /// the event loop, and a moment later, so typing a time is one check.
-    fn schedule(mut self: Pin<&mut Self>) {
-        self.as_mut().rust_mut().checks += 1;
-        let check = self.checks;
+    fn check_after_typing_pause(mut self: Pin<&mut Self>) {
+        self.as_mut().rust_mut().latest_check += 1;
+        let check = self.latest_check;
         let qt_thread = self.qt_thread();
         std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_millis(400));
+            std::thread::sleep(TYPING_PAUSE);
             let _ = qt_thread.queue(move |this| {
-                if this.checks == check {
+                if this.latest_check == check {
                     this.check(check);
                 }
             });
@@ -602,7 +555,7 @@ impl qobject::RecordingCoverage {
                 .filter(|v| success(status) && v.is_array())
                 .map(|v| cases::coverage(&v, start, end));
             let _ = qt_thread.queue(move |mut this| {
-                if this.checks != check {
+                if this.latest_check != check {
                     return;
                 }
                 let Some(c) = found else {

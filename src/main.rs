@@ -50,6 +50,8 @@ mod power_object;
 mod preroll;
 mod preroll_object;
 mod proxy;
+#[cfg(test)]
+mod qml_parts;
 mod recorded;
 mod recorded_object;
 mod recording;
@@ -74,17 +76,16 @@ mod view;
 mod watch;
 
 fn main() {
-    // The tray applet's commands: answered by the running copy.
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if let Some(code) = tray::cli(&args) {
-        std::process::exit(code);
+    if let Some(exit_code_from_running_copy) = tray::cli(&args) {
+        std::process::exit(exit_code_from_running_copy);
     }
-    memory::limit();
+    memory::limit_before_any_thread_starts();
     logger::init();
-    if !instance::claim() {
-        // Another copy started meanwhile: the command is for it.
+    let another_copy_started_meanwhile = !instance::claim();
+    if another_copy_started_meanwhile {
         tray::cli(&args);
-        return; // the running copy shows its window instead
+        return;
     }
     session::init_tls();
     client_object::migrate_autostart();

@@ -1,13 +1,7 @@
-//! Motion search (Frigate 0.18 and later): find when something moved in one
-//! region of a camera's picture. Frigate runs the search as a job over the
-//! recordings; Perch draws the region, starts the job, polls it, and shows
-//! what it found. Saved regions ("presets") live in Perch's settings.
-
 use crate::model::lenient;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-/// A region of the picture, in fractions of its width and height.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct Region {
     #[serde(default, deserialize_with = "lenient")]
@@ -20,8 +14,7 @@ pub struct Region {
     pub h: f64,
 }
 
-/// Smaller than this (a click rather than a drag) is no region.
-const SMALLEST: f64 = 0.02;
+const SMALLEST_REGION_SIDE: f64 = 0.02;
 
 fn unit(v: f64) -> f64 {
     if v.is_nan() {
@@ -32,7 +25,6 @@ fn unit(v: f64) -> f64 {
 }
 
 impl Region {
-    /// The box between two corners, either way round, kept in the picture.
     pub fn between(ax: f64, ay: f64, bx: f64, by: f64) -> Self {
         let (ax, ay, bx, by) = (unit(ax), unit(ay), unit(bx), unit(by));
         Self {
@@ -43,7 +35,6 @@ impl Region {
         }
     }
 
-    /// Kept in the picture, as a preset from settings might not be.
     pub fn clamped(self) -> Self {
         let (x, y) = (unit(self.x), unit(self.y));
         Self {
@@ -55,35 +46,29 @@ impl Region {
     }
 
     pub fn is_usable(&self) -> bool {
-        self.w >= SMALLEST && self.h >= SMALLEST
+        self.w >= SMALLEST_REGION_SIDE && self.h >= SMALLEST_REGION_SIDE
     }
 
-    /// The region as Frigate's polygon: its corners, clockwise.
     pub fn polygon(&self) -> Value {
         let (x2, y2) = (self.x + self.w, self.y + self.h);
         json!([[self.x, self.y], [x2, self.y], [x2, y2], [self.x, y2]])
     }
 }
 
-/// How hard to look.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Settings {
-    /// How much a pixel must change to count (1-255).
-    pub threshold: i32,
-    /// How much of the region must change, in percent (0.1-100).
-    pub min_area: f64,
-    /// At most this many moments (1-200).
+    pub pixel_threshold: i32,
+    pub min_area_percent: f64,
     pub max_results: i32,
 }
 
-/// The body of `POST /api/{camera}/search/motion`, inside Frigate's limits.
 pub fn request_body(start: f64, end: f64, region: &Region, s: &Settings) -> Value {
     json!({
         "start_time": start,
         "end_time": end,
         "polygon_points": region.polygon(),
-        "threshold": s.threshold.clamp(1, 255),
-        "min_area": if s.min_area.is_nan() { 5.0 } else { s.min_area.clamp(0.1, 100.0) },
+        "threshold": s.pixel_threshold.clamp(1, 255),
+        "min_area": if s.min_area_percent.is_nan() { 5.0 } else { s.min_area_percent.clamp(0.1, 100.0) },
         "max_results": s.max_results.clamp(1, 200),
         "parallel": false,
     })
@@ -97,16 +82,13 @@ pub struct Hit {
     pub change_percentage: f64,
 }
 
-/// `GET /api/{camera}/search/motion/{job_id}`, with Frigate's names.
 #[allow(clippy::struct_field_names)]
 #[derive(Deserialize, Default, Debug, Clone, PartialEq)]
 pub struct Status {
-    /// "queued", "running", "success", "failed" or "cancelled".
     #[serde(default, deserialize_with = "lenient")]
     pub status: String,
     #[serde(default, deserialize_with = "lenient")]
     pub results: Option<Vec<Hit>>,
-    /// 0 to 1.
     #[serde(default, deserialize_with = "lenient")]
     pub progress: Option<f64>,
     #[serde(default, deserialize_with = "lenient")]
@@ -122,7 +104,6 @@ impl Status {
         matches!(self.status.as_str(), "success" | "failed" | "cancelled")
     }
 
-    /// Why it failed, for showing; "" if it did not.
     pub fn failure(&self) -> String {
         if self.status != "failed" {
             return String::new();
@@ -140,9 +121,6 @@ impl Status {
     }
 }
 
-/// The moments found, in time order, as rows for QML: `time`, `change` (the
-/// percentage of the region that changed), and `thumb`, the recording's
-/// picture at that moment.
 pub fn rows(camera: &str, hits: &[Hit]) -> Vec<Value> {
     let mut hits: Vec<&Hit> = hits.iter().filter(|h| h.timestamp > 0.0).collect();
     hits.sort_by(|a, b| a.timestamp.total_cmp(&b.timestamp));
@@ -161,7 +139,6 @@ pub fn rows(camera: &str, hits: &[Hit]) -> Vec<Value> {
         .collect()
 }
 
-/// A saved region of a camera.
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Preset {
     #[serde(default, deserialize_with = "lenient")]
@@ -172,7 +149,6 @@ pub struct Preset {
     pub region: Region,
 }
 
-/// Presets from the setting's JSON; anything unusable is left out.
 pub fn presets(json: &str) -> Vec<Preset> {
     serde_json::from_str::<Value>(json)
         .ok()
@@ -192,8 +168,6 @@ fn to_json(list: &[Preset]) -> String {
     serde_json::to_string(list).unwrap_or_else(|_| "[]".to_owned())
 }
 
-/// The setting with `preset` saved, replacing one of the same name on the
-/// same camera.
 pub fn with_preset(json: &str, preset: Preset) -> String {
     let mut list = presets(json);
     let preset = Preset {
@@ -214,7 +188,6 @@ pub fn with_preset(json: &str, preset: Preset) -> String {
     to_json(&list)
 }
 
-/// The setting without the preset at `index` (of `presets`).
 pub fn without_preset(json: &str, index: i32) -> String {
     let mut list = presets(json);
     if let Ok(i) = usize::try_from(index) {
@@ -225,9 +198,6 @@ pub fn without_preset(json: &str, index: i32) -> String {
     to_json(&list)
 }
 
-/// Rows for QML: every preset, or those of `camera`, with `key` (its index
-/// in the setting), `name`, `camera` and the region (`rx`, `ry`, `rw`, `rh`:
-/// an item's `x` and `y` are its own).
 pub fn preset_rows(json: &str, camera: &str) -> Vec<Value> {
     presets(json)
         .into_iter()
@@ -251,10 +221,18 @@ mod tests {
         let r = Region::between(0.8, 0.9, 0.2, 0.1);
         assert!((r.x - 0.2).abs() < 1e-9 && (r.y - 0.1).abs() < 1e-9);
         assert!((r.w - 0.6).abs() < 1e-9 && (r.h - 0.8).abs() < 1e-9);
-        // Dragged out of the picture: kept in it.
+        assert!(!Region::between(0.5, 0.5, 0.51, 0.9).is_usable());
+    }
+
+    #[test]
+    fn a_click_is_no_region() {
+        assert!(!Region::between(0.5, 0.5, 0.5, 0.5).is_usable());
+    }
+
+    #[test]
+    fn regions_are_kept_in_the_picture() {
         let r = Region::between(-0.5, 0.5, 1.5, f64::NAN);
         assert_eq!((r.x, r.y, r.w, r.h), (0.0, 0.0, 1.0, 0.5));
-        assert!(!Region::between(0.5, 0.5, 0.51, 0.9).is_usable());
         let c = Region {
             x: 0.9,
             y: 0.5,
@@ -274,8 +252,8 @@ mod tests {
             h: 0.25,
         };
         let s = Settings {
-            threshold: 900,
-            min_area: 0.0,
+            pixel_threshold: 900,
+            min_area_percent: 0.0,
             max_results: 25,
         };
         let body = request_body(100.0, 200.0, &r, &s);
@@ -338,27 +316,38 @@ mod tests {
                 region,
             },
         );
-        // Same name and camera: replaced.
-        let moved = Region { x: 0.5, ..region };
-        let two = with_preset(
-            &two,
-            Preset {
-                name: "Gate".into(),
-                camera: "front".into(),
-                region: moved,
-            },
-        );
         let list = presets(&two);
         assert_eq!(list.len(), 2);
         assert_eq!(list[0].name, "Gate");
-        assert!((list[0].region.x - 0.5).abs() < 1e-9);
         let rows = preset_rows(&two, "back");
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0]["key"], 1);
         assert_eq!(preset_rows(&two, "").len(), 2);
         assert_eq!(presets(&without_preset(&two, 0))[0].name, "Path");
         assert_eq!(presets(&without_preset(&two, 7)).len(), 2);
-        // A preset with no usable region is not saved.
+        assert_eq!(presets("{not json"), []);
+        assert_eq!(presets(r#"[1, {"name": "n"}, null]"#), []);
+    }
+
+    #[test]
+    fn a_preset_replaces_its_namesake_on_the_same_camera() {
+        let gate = |camera: &str, x: f64| Preset {
+            name: "Gate".into(),
+            camera: camera.into(),
+            region: Region {
+                x,
+                y: 0.2,
+                w: 0.3,
+                h: 0.4,
+            },
+        };
+        let saved = with_preset(&with_preset("", gate("front", 0.1)), gate("back", 0.1));
+        let list = presets(&with_preset(&saved, gate("front", 0.5)));
+        assert_eq!(list, [gate("front", 0.5), gate("back", 0.1)]);
+    }
+
+    #[test]
+    fn a_preset_without_a_usable_region_is_not_saved() {
         let none = with_preset(
             "[]",
             Preset {
@@ -368,7 +357,5 @@ mod tests {
             },
         );
         assert_eq!(none, "[]");
-        assert_eq!(presets("{not json"), []);
-        assert_eq!(presets(r#"[1, {"name": "n"}, null]"#), []);
     }
 }

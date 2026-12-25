@@ -5,12 +5,10 @@ import QtQuick.Layouts
 import org.kde.kirigamiaddons.formcard as FormCard
 import dev.johnmerchant.perch
 
-// Settings for pre-roll: the last seconds of video, kept on this computer.
 ColumnLayout {
     id: root
     spacing: 0
 
-    /// What is being used is measured only while it is on show.
     Timer {
         interval: 2000
         repeat: true
@@ -73,7 +71,6 @@ ColumnLayout {
             FormCard.FormCheckDelegate {
                 required property string modelData
                 text: App.client.cameraName(modelData)
-                // (Written for the muted cameras: a list with a name in it.)
                 checked: App.client.isCameraMuted(App.settings.preRollCameras, modelData)
                 onToggled: App.settings.preRollCameras = App.client.withCameraMuted(App.settings.preRollCameras, modelData, checked)
             }

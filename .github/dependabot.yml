@@ -1,8 +1,3 @@
-# Weekly update pull requests for Cargo crates and GitHub Actions; security
-# updates come as soon as an advisory lands, whatever this says. Minor and
-# patch bumps come grouped, one pull request per ecosystem. After a Cargo
-# update, CI's cargo-sources check fails until
-# packaging/flatpak/update-cargo-sources.sh is run on the branch.
 version: 2
 updates:
   - package-ecosystem: cargo

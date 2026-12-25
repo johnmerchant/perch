@@ -4,19 +4,12 @@ import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 import dev.johnmerchant.perch
 
-// Hold to speak through a camera, by pointer or with Space (the button
-// takes the focus when it appears). Shown only for cameras that take
-// sound. CameraPage loads it only when the setting is on.
 ColumnLayout {
     id: talk
     required property string camera
-    /// Its page is the one shown.
     property bool current: true
-    /// Hold it, for tests: only with PERCH_TALK_TONE set.
     property bool demo: false
-    /// Silence the camera, so it is not heard through the microphone; and
-    /// for a moment after, as its sound comes late.
-    readonly property bool hush: camtalk.held || after.running
+    readonly property bool hush: camtalk.held || lateSound.running
 
     visible: camtalk.available
     spacing: Kirigami.Units.smallSpacing
@@ -25,10 +18,10 @@ ColumnLayout {
         id: camtalk
         streams: App.client.liveStreamNames(talk.camera)
         held: (button.pressed || (talk.demo && camtalk.testing && camtalk.available)) && talk.current && talk.Window.active
-        onHeldChanged: if (!held) after.restart()
+        onHeldChanged: if (!held) lateSound.restart()
         onAvailableChanged: if (available && talk.current) button.forceActiveFocus()
     }
-    Timer { id: after; interval: 2000 }
+    Timer { id: lateSound; interval: 2000 }
 
     Kirigami.InlineMessage {
         Layout.preferredWidth: Math.min(implicitWidth, Kirigami.Units.gridUnit * 22)

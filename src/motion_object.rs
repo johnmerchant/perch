@@ -1,18 +1,9 @@
-//! `MotionSearch`: one camera's motion search. QML draws the region with
-//! `beginRegion` and `dragRegion` (in fractions of the picture), then
-//! `start`s a search over a period; Frigate runs it as a job, which this
-//! polls, showing the moments found as they come. `MotionPresets`: the
-//! regions saved in settings. The logic is in `motion`.
-
-// cxx-qt's bridge needs `unsafe extern "C++"` and generates unsafe FFI glue,
-// and it takes no attribute on the bridge module, so the crate's
-// `unsafe_code = "deny"` is lifted for this file only. The generated code
-// also boxes the Rust struct and compares the f64 properties for changes.
 #![allow(
     unsafe_code,
     clippy::multiple_unsafe_ops_per_block,
     clippy::unnecessary_box_returns,
-    clippy::float_cmp
+    clippy::float_cmp,
+    reason = "cxx-qt's bridge generates unsafe FFI glue and takes no attribute itself, boxes the Rust struct and compares f64 properties"
 )]
 
 #[cxx_qt::bridge]
@@ -27,52 +18,35 @@ pub mod qobject {
     extern "RustQt" {
         #[qobject]
         #[qml_element]
-        /// Frigate's version (`FrigateClient.version`): this needs 0.18.
         #[qproperty(QString, version, READ, WRITE = set_version, NOTIFY)]
-        /// Frigate can search for motion.
         #[qproperty(bool, available)]
-        /// The camera to search.
         #[qproperty(QString, camera)]
-        /// How much a pixel must change to count (1-255; Frigate's default
-        /// is 30), and how much of the region (percent).
         #[qproperty(i32, threshold)]
         #[qproperty(f64, min_area, cxx_name = "minArea")]
-        /// At most this many moments (1-200).
         #[qproperty(i32, max_results, cxx_name = "maxResults")]
-        /// The region, in fractions of the picture.
         #[qproperty(f64, region_x, cxx_name = "regionX")]
         #[qproperty(f64, region_y, cxx_name = "regionY")]
         #[qproperty(f64, region_w, cxx_name = "regionW")]
         #[qproperty(f64, region_h, cxx_name = "regionH")]
-        /// The region is big enough to search.
         #[qproperty(bool, has_region, cxx_name = "hasRegion")]
-        /// A search is on its way.
         #[qproperty(bool, running)]
-        /// How far it has got (0 to 1), and the time it is looking at.
         #[qproperty(f64, progress)]
         #[qproperty(f64, scanning)]
-        /// A search has been started since the page opened.
         #[qproperty(bool, searched)]
-        /// The moments found: {time, change (percent of the region),
-        /// thumb (the recording's picture then, a path on Frigate)}.
         #[qproperty(QVariant, results)]
         #[qproperty(i32, count)]
-        /// Why the last search failed, for showing.
         #[qproperty(QString, error)]
         type MotionSearch = super::MotionSearchRust;
 
         #[cxx_name = "setVersion"]
         fn set_version(self: Pin<&mut Self>, version: QString);
 
-        /// Start drawing the region at a point of the picture.
         #[qinvokable]
         #[cxx_name = "beginRegion"]
         fn begin_region(self: Pin<&mut Self>, x: f64, y: f64);
-        /// Drag its other corner to a point.
         #[qinvokable]
         #[cxx_name = "dragRegion"]
         fn drag_region(self: Pin<&mut Self>, x: f64, y: f64);
-        /// Set the whole region (from a preset).
         #[qinvokable]
         #[cxx_name = "setRegion"]
         fn set_region(self: Pin<&mut Self>, x: f64, y: f64, w: f64, h: f64);
@@ -80,25 +54,18 @@ pub mod qobject {
         #[cxx_name = "clearRegion"]
         fn clear_region(self: Pin<&mut Self>);
 
-        /// Search the region between two times (Unix seconds), stopping any
-        /// search before.
         #[qinvokable]
         fn start(self: Pin<&mut Self>, start: f64, end: f64);
-        /// Stop the search; what it found stays.
         #[qinvokable]
         fn cancel(self: Pin<&mut Self>);
 
-        /// The start, in Unix seconds, of a period typed as a day
-        /// ("2026-12-20") and two times ("21:00"); NaN if it isn't one.
         #[qinvokable]
         #[cxx_name = "periodStart"]
         fn period_start(&self, day: &QString, from: &QString, to: &QString) -> f64;
-        /// ... and its end, on the next day when not after the start.
         #[qinvokable]
         #[cxx_name = "periodEnd"]
         fn period_end(&self, day: &QString, from: &QString, to: &QString) -> f64;
 
-        /// The search failed: `error` says why.
         #[qsignal]
         fn failed(self: Pin<&mut Self>);
     }
@@ -106,11 +73,8 @@ pub mod qobject {
     extern "RustQt" {
         #[qobject]
         #[qml_element]
-        /// The setting that holds them (`AppSettings.motionPresets`).
         #[qproperty(QString, json, READ, WRITE = set_json, NOTIFY)]
-        /// Only this camera's, or every camera's when empty.
         #[qproperty(QString, camera, READ, WRITE = set_camera, NOTIFY)]
-        /// {key, name, camera, rx, ry, rw, rh}; `key` names it to `withoutPreset`.
         #[qproperty(QVariant, rows)]
         #[qproperty(i32, count)]
         type MotionPresets = super::MotionPresetsRust;
@@ -120,8 +84,6 @@ pub mod qobject {
         #[cxx_name = "setCamera"]
         fn set_camera(self: Pin<&mut Self>, camera: QString);
 
-        /// The setting with a region saved under `name` for `camera`
-        /// (replacing one of that name).
         #[qinvokable]
         #[cxx_name = "withPreset"]
         fn with_preset(
@@ -133,7 +95,6 @@ pub mod qobject {
             w: f64,
             h: f64,
         ) -> QString;
-        /// The setting without the preset `key`.
         #[qinvokable]
         #[cxx_name = "withoutPreset"]
         fn without_preset(&self, key: i32) -> QString;
@@ -175,11 +136,12 @@ pub struct MotionSearchRust {
     results: QVariant,
     count: i32,
     error: QString,
-    /// Where the region's drag began.
-    anchor: (f64, f64),
-    /// Set to stop the running search.
+    drag_start: (f64, f64),
     stop: Option<Arc<AtomicBool>>,
 }
+
+const FRIGATE_WEB_UI_THRESHOLD: i32 = 30;
+const FRIGATE_WEB_UI_MIN_AREA_PERCENT: f64 = 20.0;
 
 impl Default for MotionSearchRust {
     fn default() -> Self {
@@ -187,9 +149,8 @@ impl Default for MotionSearchRust {
             version: QString::default(),
             available: false,
             camera: QString::default(),
-            // Frigate's web UI starts here.
-            threshold: 30,
-            min_area: 20.0,
+            threshold: FRIGATE_WEB_UI_THRESHOLD,
+            min_area: FRIGATE_WEB_UI_MIN_AREA_PERCENT,
             max_results: 50,
             region_x: 0.0,
             region_y: 0.0,
@@ -203,7 +164,7 @@ impl Default for MotionSearchRust {
             results: QVariant::default(),
             count: 0,
             error: QString::default(),
-            anchor: (0.0, 0.0),
+            drag_start: (0.0, 0.0),
             stop: None,
         }
     }
@@ -211,18 +172,21 @@ impl Default for MotionSearchRust {
 
 impl Drop for MotionSearchRust {
     fn drop(&mut self) {
-        // The page closed: its search's thread cancels the job.
+        self.tell_thread_to_cancel_the_job();
+    }
+}
+
+impl MotionSearchRust {
+    fn tell_thread_to_cancel_the_job(&self) {
         if let Some(stop) = &self.stop {
             stop.store(true, Ordering::Relaxed);
         }
     }
 }
 
-/// A change to the search's object, from its thread.
-type Update = Box<dyn FnOnce(Pin<&mut qobject::MotionSearch>) + Send>;
+type SearchUpdate = Box<dyn FnOnce(Pin<&mut qobject::MotionSearch>) + Send>;
 
-/// How often to ask how the search is going.
-const POLL: Duration = Duration::from_millis(1000);
+const POLL_INTERVAL: Duration = Duration::from_millis(1000);
 
 impl qobject::MotionSearch {
     pub fn set_version(mut self: Pin<&mut Self>, version: QString) {
@@ -253,12 +217,12 @@ impl qobject::MotionSearch {
     }
 
     pub fn begin_region(mut self: Pin<&mut Self>, x: f64, y: f64) {
-        self.as_mut().rust_mut().anchor = (x, y);
+        self.as_mut().rust_mut().drag_start = (x, y);
         self.show_region(Region::between(x, y, x, y));
     }
 
     pub fn drag_region(self: Pin<&mut Self>, x: f64, y: f64) {
-        let (ax, ay) = self.anchor;
+        let (ax, ay) = self.drag_start;
         self.show_region(Region::between(ax, ay, x, y));
     }
 
@@ -308,8 +272,8 @@ impl qobject::MotionSearch {
             return self.fail("The search's end must come after its start.");
         }
         let settings = Settings {
-            threshold: self.threshold,
-            min_area: self.min_area,
+            pixel_threshold: self.threshold,
+            min_area_percent: self.min_area,
             max_results: self.max_results,
         };
         let body = motion::request_body(start, end, &region, &settings);
@@ -324,12 +288,15 @@ impl qobject::MotionSearch {
         let qt_thread = self.qt_thread();
         std::thread::spawn(move || {
             let base = format!("/api/{}/search/motion", frigate::encode(&camera));
-            // Updates for this search only: a newer one replaces `stop`.
-            let current = stop.clone();
-            let update = move |f: Update| {
-                let current = current.clone();
+            let this_search = stop.clone();
+            let update_unless_superseded = move |f: SearchUpdate| {
+                let this_search = this_search.clone();
                 let _ = qt_thread.queue(move |this| {
-                    if this.stop.as_ref().is_some_and(|s| Arc::ptr_eq(s, &current)) {
+                    if this
+                        .stop
+                        .as_ref()
+                        .is_some_and(|s| Arc::ptr_eq(s, &this_search))
+                    {
                         f(this);
                     }
                 });
@@ -344,13 +311,13 @@ impl qobject::MotionSearch {
                     m if !m.is_empty() && m.len() < 300 => m,
                     _ => format!("Frigate answered HTTP {status}."),
                 };
-                return update(Box::new(move |this| {
+                return update_unless_superseded(Box::new(move |this| {
                     this.fail(&format!("Could not start the search: {message}"));
                 }));
             };
             let status_path = format!("{base}/{}", frigate::encode(&job));
             loop {
-                std::thread::sleep(POLL);
+                std::thread::sleep(POLL_INTERVAL);
                 if stop.load(Ordering::Relaxed) {
                     let _ = http_json("POST", &format!("{status_path}/cancel"), &Value::Null);
                     return;
@@ -361,7 +328,7 @@ impl qobject::MotionSearch {
                         m if !m.is_empty() && m.len() < 300 => m,
                         _ => format!("Frigate answered HTTP {code}."),
                     };
-                    return update(Box::new(move |this| {
+                    return update_unless_superseded(Box::new(move |this| {
                         this.fail(&format!("The search stopped: {message}"));
                     }));
                 }
@@ -370,7 +337,7 @@ impl qobject::MotionSearch {
                     .unwrap_or_default();
                 let finished = s.finished();
                 let camera = camera.clone();
-                update(Box::new(move |mut this| {
+                update_unless_superseded(Box::new(move |mut this| {
                     if let Some(hits) = &s.results {
                         this.as_mut().show_results(motion::rows(&camera, hits));
                     }

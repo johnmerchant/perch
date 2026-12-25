@@ -3,9 +3,9 @@ import QtQuick.Layouts
 import org.kde.kirigamiaddons.formcard as FormCard
 import dev.johnmerchant.perch
 
-// Settings: Perch's results in KRunner. A Snap can't add any: hidden there.
 ColumnLayout {
-    visible: App.client.env("SNAP") === ""
+    readonly property bool snapCannotAddResults: App.client.env("SNAP") !== ""
+    visible: !snapCannotAddResults
     spacing: 0
 
     FormCard.FormHeader { title: qsTr("Search") }

@@ -1,10 +1,3 @@
-//! The Frigate servers Perch knows, and which one is in use. Each has a
-//! home address, tried first, and optionally an away address (a VPN or
-//! reverse proxy) used when home doesn't answer; a username; and custom
-//! HTTP headers for a proxy in front of it. Passwords and header values are
-//! in the desktop's secret store (see `session`), never in the list, which
-//! is kept as `servers.json` beside Perch's settings.
-
 use crate::session;
 use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
@@ -13,36 +6,30 @@ use std::path::PathBuf;
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Server {
     pub id: String,
-    /// What to call it; empty for its host.
     #[serde(default)]
     pub name: String,
-    /// The home address, tried first.
-    pub local: String,
-    /// The away address, or "".
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub remote: String,
+    #[serde(rename = "local")]
+    pub home_address: String,
+    #[serde(default, rename = "remote", skip_serializing_if = "String::is_empty")]
+    pub away_address: String,
     #[serde(default)]
     pub user: String,
-    /// Custom header names, for what is shown; their values are in the
-    /// secret store.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub headers: Vec<String>,
+    #[serde(default, rename = "headers", skip_serializing_if = "Vec::is_empty")]
+    pub header_names: Vec<String>,
 }
 
 impl Server {
-    /// Its name, or else its home address's host.
     pub fn title(&self) -> String {
         if self.name.trim().is_empty() {
-            host(&self.local)
+            host(&self.home_address)
         } else {
             self.name.trim().to_owned()
         }
     }
 
-    /// The addresses to try, home first, normalized and without repeats.
     pub fn addresses(&self) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
-        for a in [&self.local, &self.remote] {
+        for a in [&self.home_address, &self.away_address] {
             if a.trim().is_empty() {
                 continue;
             }
@@ -54,15 +41,11 @@ impl Server {
         out
     }
 
-    /// The secret store's key for the password: the home address's origin,
-    /// as Perch used before it knew more than one server, so a saved
-    /// password carries over.
-    pub fn key(&self) -> String {
-        session::normalize_base(&self.local)
+    pub fn password_key(&self) -> String {
+        session::normalize_base(&self.home_address)
     }
 }
 
-/// Every server, and the id of the one in use.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Servers {
     #[serde(default)]
@@ -75,7 +58,7 @@ impl Servers {
     pub fn parse(text: &str) -> Self {
         let mut s: Self = serde_json::from_str(text).unwrap_or_default();
         s.servers
-            .retain(|x| !x.id.is_empty() && !x.local.trim().is_empty());
+            .retain(|x| !x.id.is_empty() && !x.home_address.trim().is_empty());
         s.fix_active();
         s
     }
@@ -92,7 +75,6 @@ impl Servers {
         self.get(&self.active)
     }
 
-    /// The active id names a server, unless there are none.
     fn fix_active(&mut self) {
         if self.get(&self.active).is_none() {
             self.active = self
@@ -103,26 +85,22 @@ impl Servers {
         }
     }
 
-    /// Before Perch kept a list, it had one address and username in its
-    /// settings: make them the first server. Only when there is no list
-    /// yet (`existed` is false), so removing every server sticks.
-    pub fn migrate(&mut self, existed: bool, url: &str, user: &str, id: String) -> bool {
-        if existed || !self.servers.is_empty() || url.trim().is_empty() {
+    pub fn migrate(&mut self, list_ever_saved: bool, url: &str, user: &str, id: String) -> bool {
+        if list_ever_saved || !self.servers.is_empty() || url.trim().is_empty() {
             return false;
         }
         self.servers.push(Server {
             id: id.clone(),
             name: String::new(),
-            local: session::normalize_base(url),
-            remote: String::new(),
+            home_address: session::normalize_base(url),
+            away_address: String::new(),
             user: user.trim().to_owned(),
-            headers: Vec::new(),
+            header_names: Vec::new(),
         });
         self.active = id;
         true
     }
 
-    /// Add `server`, or replace the one with its id.
     pub fn put(&mut self, server: Server) {
         match self.servers.iter_mut().find(|s| s.id == server.id) {
             Some(s) => *s = server,
@@ -139,7 +117,6 @@ impl Servers {
     }
 }
 
-/// Where the list is kept: beside Perch's settings.
 fn file() -> Option<PathBuf> {
     let config = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
@@ -147,7 +124,6 @@ fn file() -> Option<PathBuf> {
     Some(config.join("perch").join("servers.json"))
 }
 
-/// The saved list, and whether there was one.
 pub fn load() -> (Servers, bool) {
     match file().and_then(|f| std::fs::read_to_string(f).ok()) {
         Some(text) => (Servers::parse(&text), true),
@@ -166,8 +142,6 @@ pub fn save(servers: &Servers) -> Result<(), session::BoxError> {
     Ok(())
 }
 
-/// A new server's id: random, so it stays the same when it is renamed or
-/// its addresses change.
 pub fn new_id() -> String {
     let mut bytes = [0u8; 8];
     if getrandom::fill(&mut bytes).is_err() {
@@ -185,7 +159,6 @@ pub fn new_id() -> String {
     })
 }
 
-/// The host (and port) of an address, for showing.
 pub fn host(base: &str) -> String {
     let origin = session::origin(base);
     origin
@@ -193,8 +166,7 @@ pub fn host(base: &str) -> String {
         .map_or(origin.clone(), |(_, h)| h.to_owned())
 }
 
-/// Headers Perch sets itself, which a custom one may not replace.
-const RESERVED: [&str; 8] = [
+const HEADERS_PERCH_SETS: [&str; 8] = [
     "authorization",
     "connection",
     "content-length",
@@ -205,8 +177,6 @@ const RESERVED: [&str; 8] = [
     "upgrade",
 ];
 
-/// Custom headers typed one per line as `Name: value`; blank lines are
-/// skipped. An error names the line that is wrong, but never its value.
 pub fn parse_headers(text: &str) -> Result<Vec<(String, String)>, String> {
     let mut out: Vec<(String, String)> = Vec::new();
     for (n, line) in text.lines().enumerate() {
@@ -226,7 +196,7 @@ pub fn parse_headers(text: &str) -> Result<Vec<(String, String)>, String> {
             return Err(format!("The header {name} has no valid value."));
         }
         let lower = name.to_ascii_lowercase();
-        if RESERVED.contains(&lower.as_str()) {
+        if HEADERS_PERCH_SETS.contains(&lower.as_str()) {
             return Err(format!("Perch sets the {name} header itself."));
         }
         if out.iter().any(|(n, _)| n.eq_ignore_ascii_case(name)) {
@@ -245,8 +215,6 @@ pub fn headers_text(headers: &[(String, String)]) -> String {
         .join("\n")
 }
 
-/// Which address to use: the first that `answers`, tried in order (home
-/// first); the first of all when none does, so its error is the one shown.
 pub fn choose(addresses: &[String], mut answers: impl FnMut(usize, &str) -> bool) -> usize {
     if addresses.len() < 2 {
         return 0;
@@ -265,8 +233,8 @@ mod tests {
     fn server(id: &str, local: &str, remote: &str) -> Server {
         Server {
             id: id.into(),
-            local: local.into(),
-            remote: remote.into(),
+            home_address: local.into(),
+            away_address: remote.into(),
             ..Server::default()
         }
     }
@@ -276,13 +244,33 @@ mod tests {
         let mut s = Servers::default();
         assert!(s.migrate(false, " frigate.lan:8971/ ", "admin", "a1".into()));
         assert_eq!(s.active, "a1");
-        assert_eq!(s.servers[0].local, "http://frigate.lan:8971");
+        assert_eq!(s.servers[0].home_address, "http://frigate.lan:8971");
         assert_eq!(s.servers[0].user, "admin");
-        assert_eq!(s.servers[0].key(), "http://frigate.lan:8971");
-        // Not again, nor over a list, nor from nothing.
-        assert!(!s.migrate(false, "other", "", "a2".into()));
-        assert!(!Servers::default().migrate(true, "frigate.lan", "", "a3".into()));
+        assert_eq!(s.servers[0].password_key(), "http://frigate.lan:8971");
+        assert!(
+            !s.migrate(false, "other", "", "a2".into()),
+            "not over a list"
+        );
         assert!(!Servers::default().migrate(false, "  ", "", "a4".into()));
+    }
+
+    #[test]
+    fn removing_every_server_does_not_bring_back_the_old_setting() {
+        let mut emptied = Servers::default();
+        let list_ever_saved = true;
+        assert!(!emptied.migrate(list_ever_saved, "frigate.lan", "", "a3".into()));
+    }
+
+    #[test]
+    fn a_saved_list_reads_by_its_original_field_names() {
+        let saved = r#"{"active":"a","servers":[{"id":"a","name":"","local":"http://h",
+            "remote":"https://away","user":"admin","headers":["X-Token"]}]}"#;
+        let list = Servers::parse(saved);
+        assert_eq!(list.servers[0].home_address, "http://h");
+        assert_eq!(list.servers[0].away_address, "https://away");
+        assert_eq!(list.servers[0].header_names, ["X-Token"]);
+        let json = |text: &str| serde_json::from_str::<serde_json::Value>(text).unwrap();
+        assert_eq!(json(&list.to_json()), json(saved));
     }
 
     #[test]
@@ -332,7 +320,7 @@ mod tests {
     }
 
     #[test]
-    fn chooses_the_first_that_answers() {
+    fn chooses_the_first_that_answers_else_home() {
         let both = ["http://home".to_owned(), "https://away".to_owned()];
         let mut tried = Vec::new();
         assert_eq!(
@@ -345,8 +333,8 @@ mod tests {
         assert_eq!(tried, [0], "home answered: away isn't tried");
         assert_eq!(choose(&both, |_, a| a == "https://away"), 1);
         assert_eq!(choose(&both, |_, _| false), 0, "neither: home's error");
-        // One address: nothing to choose, nothing tried.
-        assert_eq!(choose(&both[..1], |_, _| unreachable!()), 0);
+        let only_home = &both[..1];
+        assert_eq!(choose(only_home, |_, _| unreachable!("not tried")), 0);
     }
 
     #[test]

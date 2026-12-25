@@ -9,7 +9,6 @@ X-KDE-PluginInfo-Author=John Merchant
 X-KDE-PluginInfo-License=GPL-3.0-or-later
 X-KDE-PluginInfo-EnabledByDefault=true
 X-Plasma-API=DBus
-# With a *, KRunner looks for a running Perch and never starts one.
 X-Plasma-DBusRunner-Service=dev.johnmerchant.Perch.KRunner*
 X-Plasma-DBusRunner-Path=/krunner
 X-Plasma-Request-Actions-Once=true

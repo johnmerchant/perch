@@ -1,70 +1,63 @@
-//! The picture in a review item's notification: the tracked object's
-//! snapshot, cut to the shape of Plasma's preview strip.
-
 use crate::{client_object::cache_dir, frigate, native, session};
 use cxx_qt_lib::{QImage, QRect, TransformationMode};
 use serde_json::Value;
 
-/// Plasma's preview strip, width by height: a popup 18 grid units (324)
-/// wide and an "enormous" icon (128) high, less the small spacing (4) around
-/// the picture. A picture of this shape leaves no bars beside it.
-const STRIP: f64 = 324.0 / 128.0;
-/// The buttons cover the strip's right, from here on, and its top.
-const BUTTONS_LEFT: f64 = 0.55;
-/// Where the middle of the object goes, from the left.
-const OBJECT_AT: f64 = 0.33;
-/// The least of the frame's width to show, so that a small object keeps its
-/// surroundings and its sharpness.
-const LEAST_WIDTH: f64 = 0.5;
-/// Room around the object, as a share of its size.
-const ROOM: f64 = 0.08;
-/// Enough for the popup on a 2x screen.
-const WIDEST: i32 = 648;
+const PLASMA_GRID_UNIT: f64 = 18.0;
+const PLASMA_POPUP_WIDTH: f64 = 18.0 * PLASMA_GRID_UNIT;
+const PLASMA_ENORMOUS_ICON: f64 = 128.0;
+const PREVIEW_STRIP_ASPECT: f64 = PLASMA_POPUP_WIDTH / PLASMA_ENORMOUS_ICON;
+const BUTTONS_START_AT_SHARE: f64 = 0.55;
+const OBJECT_MIDDLE_AT_SHARE: f64 = 0.33;
+const LEAST_SHARE_OF_FRAME_WIDTH: f64 = 0.5;
+const ROOM_AS_SHARE_OF_OBJECT: f64 = 0.08;
+const POPUP_WIDTH_ON_2X_SCREEN: i32 = 648;
 
-/// A part of a picture, in pixels.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Cut {
+pub struct CutInPixels {
     pub x: f64,
     pub y: f64,
     pub width: f64,
     pub height: f64,
 }
 
-/// What to show of a `width` by `height` frame with an object at `at`
-/// ([x, y, width, height], as shares of the frame): all of the object, left
-/// of the buttons where there is room, else as low as it goes. An object too
-/// tall for the strip keeps its height. None without a sensible object.
-pub fn cut(width: f64, height: f64, at: [f64; 4]) -> Option<Cut> {
-    let [x, y, w, h] = at;
-    if !(width >= 1.0 && height >= 1.0 && at.iter().all(|v| v.is_finite()) && w > 0.0 && h > 0.0) {
+pub fn cut(width: f64, height: f64, object_in_shares: [f64; 4]) -> Option<CutInPixels> {
+    let [x, y, w, h] = object_in_shares;
+    if !(width >= 1.0
+        && height >= 1.0
+        && object_in_shares.iter().all(|v| v.is_finite())
+        && w > 0.0
+        && h > 0.0)
+    {
         return None;
     }
-    let left = ((x - w * ROOM) * width).clamp(0.0, width);
-    let right = ((x + w * (1.0 + ROOM)) * width).clamp(0.0, width);
-    let top = ((y - h * ROOM) * height).clamp(0.0, height);
-    let bottom = ((y + h * (1.0 + ROOM)) * height).clamp(0.0, height);
+    let left = ((x - w * ROOM_AS_SHARE_OF_OBJECT) * width).clamp(0.0, width);
+    let right = ((x + w * (1.0 + ROOM_AS_SHARE_OF_OBJECT)) * width).clamp(0.0, width);
+    let top = ((y - h * ROOM_AS_SHARE_OF_OBJECT) * height).clamp(0.0, height);
+    let bottom = ((y + h * (1.0 + ROOM_AS_SHARE_OF_OBJECT)) * height).clamp(0.0, height);
     if right - left < 1.0 || bottom - top < 1.0 {
         return None;
     }
-    let cut_width = (width * LEAST_WIDTH)
-        .max((right - left) / BUTTONS_LEFT)
-        .max((bottom - top) * STRIP)
+    let cut_width = (width * LEAST_SHARE_OF_FRAME_WIDTH)
+        .max((right - left) / BUTTONS_START_AT_SHARE)
+        .max((bottom - top) * PREVIEW_STRIP_ASPECT)
         .min(width)
-        .min((height * STRIP).max(right - left));
-    let cut_height = (cut_width / STRIP).max(bottom - top).min(height);
+        .min((height * PREVIEW_STRIP_ASPECT).max(right - left));
+    let cut_height = (cut_width / PREVIEW_STRIP_ASPECT)
+        .max(bottom - top)
+        .min(height);
 
-    let cut_x = (f64::midpoint(left, right) - cut_width * OBJECT_AT)
+    let cut_x = (f64::midpoint(left, right) - cut_width * OBJECT_MIDDLE_AT_SHARE)
         .min(left)
         .max(right - cut_width)
         .min(width - cut_width)
         .max(0.0);
-    let under_buttons = right - cut_x > cut_width * BUTTONS_LEFT;
+    let under_buttons = right - cut_x > cut_width * BUTTONS_START_AT_SHARE;
     let cut_y = if under_buttons {
         bottom - cut_height
     } else {
         f64::midpoint(top, bottom) - cut_height / 2.0
     };
-    Some(Cut {
+    Some(CutInPixels {
         x: cut_x,
         y: cut_y.min(height - cut_height).max(0.0),
         width: cut_width,
@@ -72,13 +65,11 @@ pub fn cut(width: f64, height: f64, at: [f64; 4]) -> Option<Cut> {
     })
 }
 
-/// The first tracked object of a review item: its id.
-fn object_id(review: &Value) -> Option<&str> {
+fn first_object_id(review: &Value) -> Option<&str> {
     review["data"]["detections"].as_array()?.first()?.as_str()
 }
 
-/// Its box in the snapshot, as shares of the frame.
-fn object_box(event: &Value) -> Option<[f64; 4]> {
+fn object_box_in_shares(event: &Value) -> Option<[f64; 4]> {
     let b = event["data"]["box"].as_array()?;
     let mut at = [0.0; 4];
     if b.len() != at.len() {
@@ -90,11 +81,9 @@ fn object_box(event: &Value) -> Option<[f64; 4]> {
     Some(at)
 }
 
-/// The picture for a review item's notification, saved in the cache: its
-/// file:// URL. None when Frigate has no snapshot of the object (yet).
 pub fn picture(review: &Value) -> Option<String> {
     let review_id = review["id"].as_str()?;
-    let event = format!("/api/events/{}", frigate::encode(object_id(review)?));
+    let event = format!("/api/events/{}", frigate::encode(first_object_id(review)?));
     let session = session::current()?;
     let get = |path: &str, limit: u64| {
         let mut r = session.send("GET", path, None, &[]).ok()?;
@@ -104,15 +93,21 @@ pub fn picture(review: &Value) -> Option<String> {
         r.body_mut().with_config().limit(limit).read_to_vec().ok()
     };
     let bytes = get(&format!("{event}/snapshot.jpg?height=720&bbox=0"), 16 << 20)?;
-    let at = object_box(&serde_json::from_slice(&get(&event, 1 << 20)?).ok()?)?;
+    let at = object_box_in_shares(&serde_json::from_slice(&get(&event, 1 << 20)?).ok()?)?;
 
     let image = QImage::from_data(&bytes, None)?;
     let part = cut(f64::from(image.width()), f64::from(image.height()), at)?;
-    #[allow(clippy::cast_possible_truncation)] // Inside the image.
+    #[allow(
+        clippy::cast_possible_truncation,
+        reason = "the cut is inside the image"
+    )]
     let [x, y, width, height] = [part.x, part.y, part.width, part.height].map(|v| v.round() as i32);
     let mut image = image.copy(&QRect::new(x, y, width, height));
-    if width > WIDEST {
-        image = image.scaled_to_width(WIDEST, TransformationMode::SmoothTransformation);
+    if width > POPUP_WIDTH_ON_2X_SCREEN {
+        image = image.scaled_to_width(
+            POPUP_WIDTH_ON_2X_SCREEN,
+            TransformationMode::SmoothTransformation,
+        );
     }
     let name: String = review_id
         .chars()
@@ -133,8 +128,7 @@ mod tests {
     const W: f64 = 1280.0;
     const H: f64 = 720.0;
 
-    /// The cut, checked to be in the frame and to hold the object.
-    fn checked(at: [f64; 4]) -> Cut {
+    fn cut_in_frame_holding_object(at: [f64; 4]) -> CutInPixels {
         let c = cut(W, H, at).unwrap();
         let near = 1e-6;
         assert!(c.x >= 0.0 && c.y >= 0.0, "{c:?}");
@@ -153,8 +147,8 @@ mod tests {
         c
     }
 
-    fn fills_strip(c: Cut) -> bool {
-        (c.width / c.height - STRIP).abs() < 0.01
+    fn fills_strip(c: CutInPixels) -> bool {
+        (c.width / c.height - PREVIEW_STRIP_ASPECT).abs() < 0.01
     }
 
     #[test]
@@ -168,28 +162,28 @@ mod tests {
             [0.9, 0.0, 0.1, 0.2],
             [0.2, 0.3, 0.7, 0.5],
         ] {
-            assert!(fills_strip(checked(at)), "{at:?}");
+            assert!(fills_strip(cut_in_frame_holding_object(at)), "{at:?}");
         }
     }
 
     #[test]
     fn an_object_is_left_of_the_buttons_when_there_is_room() {
         let at = [0.45, 0.4, 0.1, 0.2];
-        let c = checked(at);
-        assert!(((at[0] + at[2]) * W - c.x) / c.width < BUTTONS_LEFT);
+        let c = cut_in_frame_holding_object(at);
+        assert!(((at[0] + at[2]) * W - c.x) / c.width < BUTTONS_START_AT_SHARE);
     }
 
     #[test]
     fn an_object_at_the_right_edge_sits_low() {
         let at = [0.9, 0.4, 0.1, 0.2];
-        let c = checked(at);
+        let c = cut_in_frame_holding_object(at);
         let below = c.y + c.height - (at[1] + at[3]) * H;
         assert!(below < at[3] * H * 0.1, "{c:?}");
     }
 
     #[test]
     fn a_tall_object_keeps_its_height() {
-        let c = checked([0.4, 0.02, 0.2, 0.96]);
+        let c = cut_in_frame_holding_object([0.4, 0.02, 0.2, 0.96]);
         assert!(!fills_strip(c));
         assert!((c.width - W).abs() < 1e-6 && (c.height - H).abs() < 1e-6);
     }
@@ -218,11 +212,14 @@ mod tests {
     #[test]
     fn the_object_of_a_review_item() {
         let review = json!({"data": {"detections": ["1.2-abc", "3.4-def"]}});
-        assert_eq!(object_id(&review), Some("1.2-abc"));
-        assert_eq!(object_id(&json!({"data": {"detections": []}})), None);
+        assert_eq!(first_object_id(&review), Some("1.2-abc"));
+        assert_eq!(first_object_id(&json!({"data": {"detections": []}})), None);
         let event = json!({"data": {"box": [0.1, 0.2, 0.3, 0.4]}});
-        assert_eq!(object_box(&event), Some([0.1, 0.2, 0.3, 0.4]));
-        assert_eq!(object_box(&json!({"data": {"box": null}})), None);
-        assert_eq!(object_box(&json!({"data": {"box": [1, 2]}})), None);
+        assert_eq!(object_box_in_shares(&event), Some([0.1, 0.2, 0.3, 0.4]));
+        assert_eq!(object_box_in_shares(&json!({"data": {"box": null}})), None);
+        assert_eq!(
+            object_box_in_shares(&json!({"data": {"box": [1, 2]}})),
+            None
+        );
     }
 }

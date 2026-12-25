@@ -1,28 +1,18 @@
-//! What the live streams on their way to the player are: codecs and size as
-//! the stream says, frame and bit rate as they come. `matroska` measures
-//! while it repacks, so watching costs no second look at the video.
-
 use crate::sync::lock;
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 
-/// Rates are over this many seconds of video: several key frames, which are
-/// much larger than the rest.
-const WINDOW: f64 = 10.0;
-/// Less than this says little.
-const ENOUGH: f64 = 2.0;
-/// Without a frame for this long, there is no rate.
-const QUIET: Duration = Duration::from_secs(3);
-/// The most frames kept, whatever their times say.
-const MOST: usize = 2000;
+const WINDOW_OF_SEVERAL_KEY_FRAMES_SECONDS: f64 = 10.0;
+const LEAST_MEASURED_SECONDS: f64 = 2.0;
+const STOPPED_AFTER: Duration = Duration::from_secs(3);
+const MOST_FRAMES_KEPT: usize = 2000;
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct About {
     pub codec: &'static str,
     pub width: u16,
     pub height: u16,
-    /// The sound's codec and samples per second.
     pub audio: Option<(&'static str, u32)>,
 }
 
@@ -32,12 +22,15 @@ pub struct Rates {
     pub bits: f64,
 }
 
-/// One stream on its way to one player.
+struct Frame {
+    shown_at: f64,
+    bytes: usize,
+}
+
 #[derive(Default)]
 pub struct Meter {
     about: About,
-    /// When each of the last frames is shown, and its bytes.
-    frames: VecDeque<(f64, usize)>,
+    frames: VecDeque<Frame>,
     last: Option<Instant>,
 }
 
@@ -48,21 +41,19 @@ impl Meter {
         self.about = about;
     }
 
-    pub fn frame(&mut self, time: f64, bytes: usize, now: Instant) {
-        // The camera's clock was set, or the stream left some out.
-        if self
+    pub fn frame(&mut self, shown_at: f64, bytes: usize, now: Instant) {
+        let clock_set_or_frames_left_out = self
             .frames
             .back()
-            .is_some_and(|(last, _)| (time - last).abs() > ENOUGH)
-        {
+            .is_some_and(|last| (shown_at - last.shown_at).abs() > LEAST_MEASURED_SECONDS);
+        if clock_set_or_frames_left_out {
             self.frames.clear();
         }
-        self.frames.push_back((time, bytes));
-        while self.frames.len() > MOST
-            || self
-                .frames
-                .front()
-                .is_some_and(|(first, _)| time - first > WINDOW)
+        self.frames.push_back(Frame { shown_at, bytes });
+        while self.frames.len() > MOST_FRAMES_KEPT
+            || self.frames.front().is_some_and(|first| {
+                shown_at - first.shown_at > WINDOW_OF_SEVERAL_KEY_FRAMES_SECONDS
+            })
         {
             self.frames.pop_front();
         }
@@ -70,19 +61,18 @@ impl Meter {
     }
 
     fn rates(&self, now: Instant) -> Option<Rates> {
-        if now.saturating_duration_since(self.last?) > QUIET {
+        if now.saturating_duration_since(self.last?) > STOPPED_AFTER {
             return None;
         }
-        // Frames may come out of order.
-        let times = || self.frames.iter().map(|(t, _)| *t);
+        let times = || self.frames.iter().map(|f| f.shown_at);
         let span = times().fold(f64::MIN, f64::max) - times().fold(f64::MAX, f64::min);
-        if span < ENOUGH {
+        if span < LEAST_MEASURED_SECONDS {
             return None;
         }
-        #[allow(clippy::cast_precision_loss)] // A few seconds of video.
+        #[allow(clippy::cast_precision_loss, reason = "a few seconds of video")]
         let (count, bytes) = (
             self.frames.len() as f64,
-            self.frames.iter().map(|(_, b)| b).sum::<usize>() as f64,
+            self.frames.iter().map(|f| f.bytes).sum::<usize>() as f64,
         );
         let frames = (count - 1.0) / span;
         Some(Rates {
@@ -92,13 +82,12 @@ impl Meter {
     }
 }
 
-/// The players of each stream; gone when their players are.
-static PLAYING: Mutex<BTreeMap<String, Vec<Weak<Mutex<Meter>>>>> = Mutex::new(BTreeMap::new());
+static PLAYERS_BY_STREAM: Mutex<BTreeMap<String, Vec<Weak<Mutex<Meter>>>>> =
+    Mutex::new(BTreeMap::new());
 
-/// A meter for a player that opens `stream`.
 pub fn open(stream: &str) -> Shared {
     let meter = Shared::default();
-    let mut playing = lock(&PLAYING);
+    let mut playing = lock(&PLAYERS_BY_STREAM);
     playing.retain(|_, meters| {
         meters.retain(|m| m.strong_count() > 0);
         !meters.is_empty()
@@ -110,9 +99,8 @@ pub fn open(stream: &str) -> Shared {
     meter
 }
 
-/// What `stream` is, if it plays, and its rates once they are known.
 pub fn read(stream: &str) -> Option<(About, Option<Rates>)> {
-    let meter = lock(&PLAYING)
+    let meter = lock(&PLAYERS_BY_STREAM)
         .get(stream)?
         .iter()
         .rev()
@@ -143,7 +131,7 @@ mod tests {
         assert!((rates.frames - 20.0).abs() < 0.01, "{rates:?}");
         assert!((rates.bits - 160_000.0).abs() < 100.0, "{rates:?}");
         assert!(meter.frames.len() <= 202, "{}", meter.frames.len());
-        assert_eq!(meter.rates(now + QUIET * 2), None, "it stopped");
+        assert_eq!(meter.rates(now + STOPPED_AFTER * 2), None, "it stopped");
     }
 
     #[test]
@@ -154,6 +142,16 @@ mod tests {
             meter.frame(f64::from(i ^ 1) / 25.0, 500, now);
         }
         assert!((meter.rates(now).unwrap().frames - 25.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn frames_kept_are_bounded_whatever_their_times_say() {
+        let now = Instant::now();
+        let mut meter = Meter::default();
+        for _ in 0..MOST_FRAMES_KEPT + 10 {
+            meter.frame(1.0, 500, now);
+        }
+        assert_eq!(meter.frames.len(), MOST_FRAMES_KEPT);
     }
 
     #[test]

@@ -7,15 +7,12 @@ import org.kde.kirigami as Kirigami
 import org.kde.kirigamiaddons.formcard as FormCard
 import dev.johnmerchant.perch
 
-// How long each of Frigate's enrichments takes: descriptions, semantic
-// search, faces, license plates and classification. Nothing without any.
 ColumnLayout {
     id: section
     required property FrigateHealth health
-    /// How long the charts cover, in words.
     property string span
 
-    visible: cards.count > 0
+    visible: cardsUpdatedInPlace.count > 0
     Layout.fillWidth: true
     spacing: 0
 
@@ -29,10 +26,9 @@ ColumnLayout {
         rowSpacing: Kirigami.Units.largeSpacing
         uniformCellWidths: true
         Repeater {
-            id: cards
+            id: cardsUpdatedInPlace
             model: section.health.overview.enrichments.length
             HealthCard {
-                // By index, so each card updates in place with every reading.
                 required property int index
                 readonly property real rate: section.health.overview.enrichments[index]?.rate ?? -1
                 title: section.health.overview.enrichments[index]?.name ?? ""

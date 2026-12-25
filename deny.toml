@@ -1,11 +1,7 @@
-# cargo deny check: what Perch may depend on. Advisories are cargo audit's
-# job in Security; this checks licences, duplicates and sources.
-
 [graph]
 targets = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]
 
 [licenses]
-# Each is compatible with Perch's GPL-3.0-or-later.
 allow = [
     "MIT",
     "Apache-2.0",
@@ -23,8 +19,13 @@ confidence-threshold = 0.9
 multiple-versions = "warn"
 wildcards = "deny"
 allow-wildcard-paths = true
+deny = [
+    { name = "rustls", reason = "TLS goes through the system's OpenSSL, which the distribution patches and which trusts its certificates" },
+    { name = "openssl-src", reason = "OpenSSL is linked dynamically, so its security updates reach Perch" },
+    { name = "tokio", reason = "Perch runs threads that sleep, with no async runtime" },
+    { name = "zbus", reason = "D-Bus goes through the system's libdbus, in src/bus.rs" },
+]
 
 [sources]
-# crates.io only: no git dependencies or other registries.
 unknown-registry = "deny"
 unknown-git = "deny"

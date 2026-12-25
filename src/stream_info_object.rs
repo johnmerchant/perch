@@ -1,15 +1,9 @@
-//! `StreamInfo`: what the live video a player has open is (see
-//! `stream_info`).
-
-// cxx-qt's bridge needs `unsafe extern "C++"` and generates unsafe FFI glue,
-// and it takes no attribute on the bridge module, so the crate's
-// `unsafe_code = "deny"` is lifted for this file only. The generated glue
-// also compares f64 properties for changes.
 #![allow(
     unsafe_code,
     clippy::multiple_unsafe_ops_per_block,
     clippy::unnecessary_box_returns,
-    clippy::float_cmp
+    clippy::float_cmp,
+    reason = "cxx-qt generates unsafe FFI glue that boxes and compares, and takes no attribute on the bridge"
 )]
 
 #[cxx_qt::bridge]
@@ -24,24 +18,17 @@ pub mod qobject {
     extern "RustQt" {
         #[qobject]
         #[qml_element]
-        /// The player's source: a live URL.
         #[qproperty(QUrl, source)]
-        /// go2rtc's name for the stream, or "" when it does not play. So
-        /// are the others, or 0.
         #[qproperty(QString, stream)]
         #[qproperty(QString, codec)]
         #[qproperty(i32, width)]
         #[qproperty(i32, height)]
         #[qproperty(QString, audio)]
-        /// The sound's samples per second, in thousands.
         #[qproperty(f64, audio_rate, cxx_name = "audioRate")]
-        /// Frames a second, to one decimal; 0 until measured.
         #[qproperty(f64, frame_rate, cxx_name = "frameRate")]
-        /// The video's megabits a second, to two decimals; 0 until measured.
         #[qproperty(f64, bit_rate, cxx_name = "bitRate")]
         type StreamInfo = super::StreamInfoRust;
 
-        /// Look again.
         #[qinvokable]
         fn refresh(self: Pin<&mut Self>);
     }
@@ -71,13 +58,16 @@ impl qobject::StreamInfo {
         let (stream, (about, rates)) = playing.unwrap_or_default();
         let (audio, audio_rate) = about.audio.unwrap_or_default();
         let (frames, bits) = rates.map_or((0.0, 0.0), |r| (r.frames, r.bits));
+        let kilohertz = f64::from(audio_rate) / 1000.0;
+        let frames_to_one_decimal = (frames * 10.0).round() / 10.0;
+        let megabits_to_two_decimals = (bits / 10_000.0).round() / 100.0;
         self.as_mut().set_stream(QString::from(&stream));
         self.as_mut().set_codec(QString::from(about.codec));
         self.as_mut().set_width(about.width.into());
         self.as_mut().set_height(about.height.into());
         self.as_mut().set_audio(QString::from(audio));
-        self.as_mut().set_audio_rate(f64::from(audio_rate) / 1000.0);
-        self.as_mut().set_frame_rate((frames * 10.0).round() / 10.0);
-        self.set_bit_rate((bits / 10_000.0).round() / 100.0);
+        self.as_mut().set_audio_rate(kilohertz);
+        self.as_mut().set_frame_rate(frames_to_one_decimal);
+        self.set_bit_rate(megabits_to_two_decimals);
     }
 }

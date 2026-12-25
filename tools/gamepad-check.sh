@@ -1,8 +1,4 @@
 #!/usr/bin/env bash
-# Move the mock Frigate's PTZ camera with a made-up gamepad, and check that
-# every way of letting go stops it. No device is needed or touched: Perch
-# reads a stand-in tree (PERCH_INPUT_ROOT) whose gamepad is a pipe.
-# Needs `cargo build` first. Environment: PORT for the mock (default 5056).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
@@ -48,11 +44,12 @@ export PERCH_INPUT_ROOT=$work/root QT_FORCE_STDERR_LOGGING=1
 
 plug() { exec 3<>"$pad"; }
 unplug() { exec 3>&-; }
-# js_event: time, value (little-endian hex), type 2 (axis), number.
-stick() { printf "\\x00\\x00\\x00\\x00\\x$1\\x$2\\x02\\x$3" >&3; }
+stick() {
+    local low_byte=$1 high_byte=$2 axis=$3 at='\x00\x00\x00\x00' axis_event='\x02'
+    printf "$at\\x$low_byte\\x$high_byte$axis_event\\x$axis" >&3
+}
 heard=0
-# The next command the mock hears must be this one.
-expect() {
+expect_next() {
     heard=$((heard + 1))
     for _ in $(seq 100); do
         got=$(grep '^driveway/ptz ' "$work/mock.log" | sed -n "${heard}p" || true)
@@ -66,22 +63,21 @@ expect() {
         echo "All it heard:"; grep '/ptz ' "$work/mock.log"; cat "$work/perch.log"; exit 1
     fi
 }
-start() { # quits by itself after $1 ms
-    PERCH_PAGE=camera:driveway PERCH_SCREENSHOT=$work/shot.png PERCH_SCREENSHOT_DELAY=$1 \
+start() {
+    local quits_after_ms=$1
+    PERCH_PAGE=camera:driveway PERCH_SCREENSHOT=$work/shot.png PERCH_SCREENSHOT_DELAY=$quits_after_ms \
         target/debug/perch 3>&- > "$work/perch.log" 2>&1 &
     perch_pid=$!
-    ready 0
+    opened_for_good_after 0
 }
-# Wait for Perch to open the pad (more than $1 times in all) and to keep it
-# open: a page opens it again as it loads, and a pipe, unlike a device,
-# does not then say where its sticks are.
 opened() { grep -c 'gamepad: using Test Pad' "$work/perch.log" || true; }
-ready() {
-    last=$1 same=0
+opened_for_good_after() {
+    local times_before=$1
+    last=$times_before same=0
     for _ in $(seq 120); do
         sleep 0.5
         now=$(opened)
-        if [ "$now" -gt "$1" ] && [ "$now" = "$last" ]; then same=$((same + 1)); else same=0; fi
+        if [ "$now" -gt "$times_before" ] && [ "$now" = "$last" ]; then same=$((same + 1)); else same=0; fi
         last=$now
         [ "$same" -ge 6 ] && return
     done
@@ -91,25 +87,26 @@ ready() {
 plug
 start 60000
 stick 00 00 00
-stick 01 80 00; expect MOVE_LEFT "stick pushed left"
-stick 00 00 00; expect STOP "stick let go"
-stick ff 7f 00; expect MOVE_RIGHT "stick pushed right"
+stick 01 80 00; expect_next MOVE_LEFT "stick pushed left"
+stick 00 00 00; expect_next STOP "stick let go"
+stick ff 7f 00; expect_next MOVE_RIGHT "stick pushed right"
 before=$(opened)
-unplug;         expect STOP "gamepad unplugged"
+unplug;         expect_next STOP "gamepad unplugged"
 plug
-ready "$before"
+opened_for_good_after "$before"
 stick 00 00 01
-stick ff 7f 01; expect MOVE_DOWN "plugged in again"
+stick ff 7f 01; expect_next MOVE_DOWN "plugged in again"
 before=$(opened)
 target/debug/perch --tray section live 3>&-
-expect STOP "page left with the stick held"
+expect_next STOP "page left with the stick held"
 target/debug/perch --tray camera driveway 3>&-
-ready "$before"
-stick ff 7f 01 # still held: nothing, until let go
+opened_for_good_after "$before"
+still_held_moves_nothing() { stick ff 7f 01; }
+still_held_moves_nothing
 sleep 1
 stick 00 00 01
-stick 01 80 01; expect MOVE_UP "page opened again, let go, pushed up"
+stick 01 80 01; expect_next MOVE_UP "page opened again, let go, pushed up"
 wait "$perch_pid" || { echo "✗ Perch failed"; cat "$work/perch.log"; exit 1; }
 perch_pid=
-expect STOP "Perch quit with the stick held"
+expect_next STOP "Perch quit with the stick held"
 if grep -E 'qrc:|\.qml:[0-9]+' "$work/perch.log" | grep -v 'was not placed in the graphics scene'; then exit 1; fi

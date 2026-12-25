@@ -1,7 +1,3 @@
-//! JSON to and from `QVariant`, so Rust can hand QML Frigate's answers as
-//! real values (objects, arrays, numbers) and take QML's back, with no JSON
-//! text for QML to parse.
-
 use cxx_qt_lib::{QList, QMap, QMapPair_QString_QVariant, QString, QStringList, QVariant};
 use serde_json::{Map, Number, Value};
 
@@ -54,26 +50,26 @@ pub fn from_variant(variant: &QVariant) -> Value {
                 .map(|s| Value::String(s.to_string()))
                 .collect(),
         ),
-        _ => {
-            // QVariantMap, QVariantList, and what QML passes for its own
-            // objects and arrays (QJSValue), which converts to them.
-            if let Some(map) = variant.value::<QVariantMap>() {
-                if !map.is_empty() || variant.type_name() == "QVariantMap" {
-                    return Value::Object(
-                        map.iter()
-                            .map(|(k, v)| (k.to_string(), from_variant(v)))
-                            .collect::<Map<_, _>>(),
-                    );
-                }
-            }
-            if let Some(list) = variant.value::<QList<QVariant>>() {
-                return Value::Array(list.iter().map(from_variant).collect());
-            }
-            match variant.value::<QString>() {
-                Some(s) => Value::String(s.to_string()),
-                None => Value::Null,
-            }
+        _ => from_map_list_or_qjsvalue(variant),
+    }
+}
+
+fn from_map_list_or_qjsvalue(variant: &QVariant) -> Value {
+    if let Some(map) = variant.value::<QVariantMap>() {
+        if !map.is_empty() || variant.type_name() == "QVariantMap" {
+            return Value::Object(
+                map.iter()
+                    .map(|(k, v)| (k.to_string(), from_variant(v)))
+                    .collect::<Map<_, _>>(),
+            );
         }
+    }
+    if let Some(list) = variant.value::<QList<QVariant>>() {
+        return Value::Array(list.iter().map(from_variant).collect());
+    }
+    match variant.value::<QString>() {
+        Some(s) => Value::String(s.to_string()),
+        None => Value::Null,
     }
 }
 
@@ -99,7 +95,7 @@ mod tests {
     }
 
     #[test]
-    fn json_survives_the_trip_to_qml_and_back() {
+    fn json_survives_the_trip_to_qml_with_whole_numbers_whole() {
         let v = json!({
             "id": "1718000000.1-abc", "count": 3, "big": 9_000_000_000_i64,
             "time": 1.718e9, "half": 0.5, "on": true, "off": false, "none": null,
@@ -107,8 +103,6 @@ mod tests {
             "nested": {"a": {"b": []}},
         });
         let back = round_trip(&v);
-        // Numbers come back as numbers, whole ones whole (i32 or f64 on the
-        // way through), and nothing else changes.
         assert_eq!(back["count"], json!(3));
         assert_eq!(back["big"].as_f64(), Some(9e9));
         assert_eq!(back["time"].as_f64(), Some(1.718e9));

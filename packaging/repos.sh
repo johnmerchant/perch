@@ -1,32 +1,13 @@
 #!/usr/bin/env bash
-# Build Perch's package repositories, for GitHub Pages, from release assets:
-#
-#   PERCH_SIGNING_KEY=<armored secret key> [PERCH_SIGNING_PASSPHRASE=...] \
-#     packaging/repos.sh OUT URL RELEASE_DIR...
-#
-# RELEASE_DIR holds one release's assets each, newest first; URL is where OUT
-# will be served. It writes, all signed with the release key:
-#
-#   OUT/apt/       an APT repository, a suite per distribution (debian13,
-#                  ubuntu26.04, ...), with every release given
-#   OUT/rpm/<os>/  a dnf/zypper repository per distribution (fc44, lp160,
-#                  tw, ...), and perch-<os>.repo to add it
-#   OUT/arch/      a pacman repository, "perch"
-#   OUT/flatpak/   a Flatpak repository with the newest release, its
-#                  runtime from Flathub; perch.flatpakrepo and
-#                  dev.johnmerchant.Perch.flatpakref to add it
-#   OUT/perch-release-key.asc, and OUT/index.html saying how to use each.
-#
-# Needs gpg, apt-ftparchive, createrepo_c, repo-add (pacman) and flatpak.
 set -euo pipefail
 
+usage="usage: PERCH_SIGNING_KEY=<armored secret key> [PERCH_SIGNING_PASSPHRASE=...] repos.sh OUT URL NEWEST_RELEASE_DIR [OLDER_RELEASE_DIR...]"
+[ $# -ge 3 ] || { echo "$usage" >&2; exit 2; }
 out=$1 url=${2%/}
 shift 2
-releases=("$@")
+newest_first=("$@")
 [ -n "${PERCH_SIGNING_KEY:-}" ] || { echo "error: PERCH_SIGNING_KEY is not set" >&2; exit 1; }
 
-# The key in a throwaway keyring, its passphrase given to the agent ahead,
-# so tools that sign through it (ostree, repo-add) need no prompt.
 GNUPGHOME=$(mktemp -d)
 export GNUPGHOME
 trap 'gpgconf --kill gpg-agent >/dev/null 2>&1 || true; rm -rf "$GNUPGHOME"' EXIT
@@ -34,22 +15,21 @@ chmod 700 "$GNUPGHOME"
 echo allow-preset-passphrase > "$GNUPGHOME/gpg-agent.conf"
 printf '%s\n' "$PERCH_SIGNING_KEY" | gpg --batch --quiet --import
 fpr=$(gpg --batch --with-colons --list-secret-keys | awk -F: '/^fpr:/ { print $10; exit }')
-if [ -n "${PERCH_SIGNING_PASSPHRASE:-}" ]; then
+give_the_agent_the_passphrase_so_nothing_prompts() {
     preset=$(gpgconf --list-dirs libexecdir)/gpg-preset-passphrase
     for grip in $(gpg --batch --with-colons --with-keygrip --list-secret-keys | awk -F: '/^grp:/ { print $10 }'); do
         printf '%s' "$PERCH_SIGNING_PASSPHRASE" | "$preset" --preset "$grip"
     done
-fi
+}
+[ -z "${PERCH_SIGNING_PASSPHRASE:-}" ] || give_the_agent_the_passphrase_so_nothing_prompts
 sign() { gpg --batch --yes --local-user "$fpr" "$@"; }
 
 rm -rf "$out"
 mkdir -p "$out"
 gpg --batch --armor --export "$fpr" > "$out/perch-release-key.asc"
 
-# ---- APT ---------------------------------------------------------------------
-# Packages are named perch_<version>.<suite>_amd64.deb (debian13, ...): each
-# suite gets its own pool directory.
-for r in "${releases[@]}"; do
+echo "== APT"
+for r in "${newest_first[@]}"; do
     for deb in "$r"/*.deb; do
         [ -e "$deb" ] || continue
         suite=$(basename "$deb" | sed -E 's/.*\.([a-z]+[0-9.]*[a-z]*)_amd64\.deb$/\1/')
@@ -78,9 +58,8 @@ suites=$(ls "$out/apt/pool" 2>/dev/null || true)
     done
 )
 
-# ---- RPM ---------------------------------------------------------------------
-# perch-<version>-1.<os>.x86_64.rpm; the RPMs carry their own signatures.
-for r in "${releases[@]}"; do
+echo "== RPM"
+for r in "${newest_first[@]}"; do
     for rpm in "$r"/*.x86_64.rpm; do
         [ -e "$rpm" ] || continue
         os=$(basename "$rpm" | sed -E 's/.*-[0-9]+\.([a-z]+[0-9]*)\.x86_64\.rpm$/\1/')
@@ -104,9 +83,9 @@ gpgkey=$url/perch-release-key.asc
 EOF
 done
 
-# ---- Arch --------------------------------------------------------------------
+echo "== Arch"
 mkdir -p "$out/arch/x86_64"
-for r in "${releases[@]}"; do
+for r in "${newest_first[@]}"; do
     for pkg in "$r"/*.pkg.tar.zst; do
         [ -e "$pkg" ] || continue
         cp "$pkg" "$pkg.sig" "$out/arch/x86_64/"
@@ -115,19 +94,18 @@ done
 if ls "$out"/arch/x86_64/*.pkg.tar.zst >/dev/null 2>&1; then
     (
         cd "$out/arch/x86_64"
-        # Newest first in RELEASE_DIR, so add oldest first: the last wins.
-        mapfile -t pkgs < <(ls -1 ./*.pkg.tar.zst | sort -V)
-        repo-add --quiet perch.db.tar.gz "${pkgs[@]}"
-        # Pages serves no symlinks: real files under the names pacman asks for.
-        for f in perch.db perch.files; do rm -f "$f"; cp "$f.tar.gz" "$f"; done
+        mapfile -t oldest_first < <(ls -1 ./*.pkg.tar.zst | sort -V)
+        repo-add --quiet perch.db.tar.gz "${oldest_first[@]}"
+        replace_symlink_that_pages_would_not_serve() { rm -f "$1"; cp "$1.tar.gz" "$1"; }
+        for f in perch.db perch.files; do replace_symlink_that_pages_would_not_serve "$f"; done
         for f in perch.db perch.db.tar.gz perch.files perch.files.tar.gz; do
             sign --detach-sign --output "$f.sig" "$f"
         done
     )
 fi
 
-# ---- Flatpak -----------------------------------------------------------------
-newest=${releases[0]}
+echo "== Flatpak"
+newest=${newest_first[0]}
 if [ -e "$newest/dev.johnmerchant.Perch.flatpak" ]; then
     repo=$out/flatpak/repo
     mkdir -p "$repo"
@@ -159,7 +137,7 @@ GPGKey=$key
 EOF
 fi
 
-# ---- How to use them ---------------------------------------------------------
+echo "== How to use them"
 cat > "$out/index.html" <<EOF
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>Perch packages</title>

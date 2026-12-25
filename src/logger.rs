@@ -1,16 +1,10 @@
-//! Perch's own messages (`log::warn!` and the rest) on standard error,
-//! beside Qt's. `PERCH_LOG` sets how much: `error`, `warn`, `info` (the
-//! default) or `debug`, or `trace`. The libraries Perch uses say only their
-//! warnings and errors unless it is `trace`.
-
 use log::{Level, LevelFilter, Log, Metadata, Record};
 
 struct Logger;
 
 static LOGGER: Logger = Logger;
 
-/// The level named by `PERCH_LOG`'s value; `info` when unset or unknown.
-fn level(setting: Option<&str>) -> LevelFilter {
+fn level_or_info(setting: Option<&str>) -> LevelFilter {
     match setting
         .map(str::trim)
         .map(str::to_ascii_lowercase)
@@ -25,9 +19,6 @@ fn level(setting: Option<&str>) -> LevelFilter {
     }
 }
 
-/// Whether a message from `target` at `at` is shown at `level`: Perch's
-/// own up to the level, other crates' only warnings and errors (all of
-/// them at `trace`).
 fn shows(level: LevelFilter, target: &str, at: Level) -> bool {
     let ours = target == "perch" || target.starts_with("perch::");
     if ours || level == LevelFilter::Trace {
@@ -55,9 +46,8 @@ impl Log for Logger {
     fn flush(&self) {}
 }
 
-/// Send `log` messages to standard error; once, at start.
 pub fn init() {
-    let level = level(std::env::var("PERCH_LOG").ok().as_deref());
+    let level = level_or_info(std::env::var("PERCH_LOG").ok().as_deref());
     if log::set_logger(&LOGGER).is_ok() {
         log::set_max_level(level);
     }
@@ -68,15 +58,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reads_the_level() {
-        assert_eq!(level(None), LevelFilter::Info);
-        assert_eq!(level(Some("DEBUG")), LevelFilter::Debug);
-        assert_eq!(level(Some(" warn ")), LevelFilter::Warn);
-        assert_eq!(level(Some("nonsense")), LevelFilter::Info);
+    fn the_level_is_info_when_unset_or_unknown() {
+        assert_eq!(level_or_info(None), LevelFilter::Info);
+        assert_eq!(level_or_info(Some("DEBUG")), LevelFilter::Debug);
+        assert_eq!(level_or_info(Some(" warn ")), LevelFilter::Warn);
+        assert_eq!(level_or_info(Some("nonsense")), LevelFilter::Info);
     }
 
     #[test]
-    fn libraries_say_only_warnings() {
+    fn libraries_say_only_warnings_and_errors_except_at_trace() {
         assert!(shows(LevelFilter::Info, "perch::events", Level::Info));
         assert!(!shows(LevelFilter::Info, "perch::events", Level::Debug));
         assert!(!shows(LevelFilter::Debug, "ureq::unit", Level::Debug));

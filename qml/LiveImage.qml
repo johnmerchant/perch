@@ -1,8 +1,6 @@
 import QtQuick
 import dev.johnmerchant.perch
 
-// A camera's latest frame, refreshed every `interval` seconds without
-// flicker: the next frame loads behind the current one, then they swap.
 Item {
     id: root
     property string camera

@@ -5,7 +5,6 @@ import QtQuick.Layouts
 import org.kde.kirigamiaddons.formcard as FormCard
 import dev.johnmerchant.perch
 
-// Settings: the live pop-up on detection.
 ColumnLayout {
     id: section
     Layout.fillWidth: true
@@ -63,7 +62,6 @@ ColumnLayout {
         }
     }
 
-    // Comma-separated lists, as the notifications' muted cameras are.
     FormCard.FormHeader { visible: App.settings.livePopup; title: qsTr("Pop up for These Objects") }
     FormCard.FormCard {
         visible: App.settings.livePopup

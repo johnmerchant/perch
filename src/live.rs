@@ -1,17 +1,8 @@
-//! The Live grid's rules: Frigate's camera groups, how the user arranged
-//! each group (order, wide tiles, column count), where each tile goes, each
-//! camera's latest activity and whether it is streaming, per-camera picture
-//! adjustments, and the zoom and pan of a camera's picture. `live_object`
-//! hands these to QML.
-
 use crate::frigate;
 use crate::model::{self, Review};
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
-// ---- Camera groups ---------------------------------------------------------
-
-/// A camera group from Frigate's config (`camera_groups`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Group {
     pub name: String,
@@ -19,8 +10,6 @@ pub struct Group {
     pub order: i64,
 }
 
-/// Frigate's camera groups, as its UI orders them: by `order`, then name.
-/// `cameras` is a list, or one name, or names separated by commas.
 pub fn groups(config: &Value) -> Vec<Group> {
     let Some(map) = config["camera_groups"].as_object() else {
         return Vec::new();
@@ -53,8 +42,6 @@ pub fn groups(config: &Value) -> Vec<Group> {
     out
 }
 
-/// The cameras shown for `group` ("" for all of them), in `cameras`' order
-/// (Frigate's). An unknown group shows every camera.
 pub fn members(cameras: &[String], groups: &[Group], group: &str) -> Vec<String> {
     match groups.iter().find(|g| g.name == group) {
         Some(g) => cameras
@@ -66,14 +53,12 @@ pub fn members(cameras: &[String], groups: &[Group], group: &str) -> Vec<String>
     }
 }
 
-// ---- Arrangement -----------------------------------------------------------
+const UNKNOWN_ASPECT: f64 = 16.0 / 9.0;
+const NARROWEST_USABLE_ASPECT: f64 = 0.4;
+const WIDEST_USABLE_ASPECT: f64 = 4.0;
 
-/// The picture adjustments a camera can have, each from -1 to 1.
 pub const ADJUSTMENTS: [&str; 3] = ["brightness", "contrast", "saturation"];
 
-/// How the user arranged the grid, kept in Perch's settings as JSON:
-/// `{"order": {group: [camera]}, "wide": [camera], "picture": {camera:
-/// {brightness, contrast, saturation}}}`. The "" group is all cameras.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Arrangement {
     pub order: BTreeMap<String, Vec<String>>,
@@ -134,8 +119,6 @@ impl Arrangement {
         json!({"order": self.order, "wide": self.wide, "picture": picture}).to_string()
     }
 
-    /// `members` in the order saved for `group`: those saved first, as
-    /// saved, then the rest in Frigate's order.
     pub fn arranged(&self, group: &str, members: &[String]) -> Vec<String> {
         let saved = self.order.get(group).map(Vec::as_slice).unwrap_or_default();
         let mut seen = BTreeSet::new();
@@ -156,7 +139,6 @@ impl Arrangement {
             .unwrap_or(0.0)
     }
 
-    /// Set one adjustment (clamped; unknown kinds ignored): true if it changed.
     pub fn set_adjustment(&mut self, camera: &str, kind: &str, value: f64) -> bool {
         if !ADJUSTMENTS.contains(&kind) || !value.is_finite() {
             return false;
@@ -178,8 +160,6 @@ impl Arrangement {
     }
 }
 
-/// Each camera's picture shape, width over height, from Frigate's config
-/// (what it detects on, as in `Config::aspect`).
 pub fn aspects(config: &Value) -> BTreeMap<String, f64> {
     let Some(cameras) = config["cameras"].as_object() else {
         return BTreeMap::new();
@@ -193,46 +173,35 @@ pub fn aspects(config: &Value) -> BTreeMap<String, f64> {
         .collect()
 }
 
-/// The room the grid has, in pixels.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Room {
     pub width: f64,
-    /// What shows without scrolling.
     pub height: f64,
-    /// Around each picture, inside its tile.
     pub margin: f64,
-    /// A picture is no narrower than this if that can be helped.
     pub min_width: f64,
 }
 
-/// A camera to place.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Tile {
-    /// Its picture's width over its height.
     pub aspect: f64,
-    /// The user gave it more room.
     pub wide: bool,
 }
 
 impl Tile {
-    /// `aspect` is 0 where Frigate doesn't say: 16:9. A shape too extreme
-    /// to use well keeps some black.
     pub fn new(aspect: f64, wide: bool) -> Tile {
         let aspect = if aspect.is_finite() && aspect > 0.0 {
-            aspect.clamp(0.4, 4.0)
+            aspect.clamp(NARROWEST_USABLE_ASPECT, WIDEST_USABLE_ASPECT)
         } else {
-            16.0 / 9.0
+            UNKNOWN_ASPECT
         };
         Tile { aspect, wide }
     }
 
-    /// How much of a row it asks for.
-    fn weight(self) -> f64 {
+    fn share_of_row(self) -> f64 {
         self.aspect * if self.wide { 2.0 } else { 1.0 }
     }
 }
 
-/// A tile's place in the grid, in pixels, its margins included.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Cell {
     pub x: f64,
@@ -247,58 +216,64 @@ impl Cell {
     }
 }
 
-/// How many rows more must gain in picture, against filling the width.
-const WORTH_NARROWING: f64 = 1.25;
-/// To fit without scrolling, pictures may be this much of `min_width` on
-/// the whole, and the smallest (a tall one, say) this much.
-const FIT_WIDTH: f64 = 2.0 / 3.0;
-const FIT_SMALLEST: f64 = 0.5;
+const FULL_WIDTH: f64 = 1.0;
+const AREA_GAIN_WORTH_ANOTHER_ROW: f64 = 1.25;
+const MIN_WIDTH_SHARE_ON_AVERAGE: f64 = 2.0 / 3.0;
+const MIN_WIDTH_SHARE_OF_SMALLEST: f64 = 0.5;
 
-/// Places for `tiles`, in order, each in its picture's own shape so that
-/// none has black borders: the tiles of a row share a height, and a row
-/// fills the width. With `columns` (1 to 4) rows have that many tiles, a
-/// wide one counting as two; with 0, as many as shows the pictures largest
-/// without scrolling, or where they would be too small, with it.
 pub fn layout(tiles: &[Tile], columns: i32, room: Room) -> Vec<Cell> {
     if tiles.is_empty() || !(room.width.is_finite() && room.width > 0.0) {
         return Vec::new();
     }
     if columns > 0 {
-        return place(tiles, &by_columns(tiles, columns.min(4)), room, 1.0, true);
+        return place(
+            tiles,
+            &rows_of_columns(tiles, columns.min(4)),
+            room,
+            FULL_WIDTH,
+            true,
+        );
     }
+    let one_tile_a_row = || place(tiles, &rows_of_columns(tiles, 1), room, FULL_WIDTH, true);
     let mut best: Option<(f64, Vec<Cell>)> = None;
-    let mut scrolled: Option<Vec<Cell>> = None;
+    let mut fewest_rows_when_scrolling: Option<Vec<Cell>> = None;
     for count in 1..=tiles.len() {
-        let rows = by_weight(tiles, count);
-        let full = place(tiles, &rows, room, 1.0, true);
-        // The most tiles a row that are still a good size.
-        if scrolled.is_none() && narrowest(&full, room) >= room.min_width {
-            scrolled = Some(full);
+        let rows = rows_of_equal_share(tiles, count);
+        let full = place(tiles, &rows, room, FULL_WIDTH, true);
+        if fewest_rows_when_scrolling.is_none()
+            && smallest_picture_width(&full, room) >= room.min_width
+        {
+            fewest_rows_when_scrolling = Some(full);
         }
         for cells in [
-            place(tiles, &rows, room, fitting(tiles, &rows, room), false),
-            even(tiles, &rows, room),
+            place(
+                tiles,
+                &rows,
+                room,
+                width_share_without_scrolling(tiles, &rows, room),
+                false,
+            ),
+            place_equally_tall(tiles, &rows, room),
         ] {
             let area: f64 = cells.iter().map(|c| c.width * c.height).sum();
-            let good = usual(&cells, room) >= room.min_width * FIT_WIDTH
-                && narrowest(&cells, room) >= room.min_width * FIT_SMALLEST;
+            let good = average_picture_width(&cells, room)
+                >= room.min_width * MIN_WIDTH_SHARE_ON_AVERAGE
+                && smallest_picture_width(&cells, room)
+                    >= room.min_width * MIN_WIDTH_SHARE_OF_SMALLEST;
             let better = best
                 .as_ref()
-                .is_none_or(|(most, _)| area > most * WORTH_NARROWING);
+                .is_none_or(|(most, _)| area > most * AREA_GAIN_WORTH_ANOTHER_ROW);
             if good && better {
                 best = Some((area, cells));
             }
         }
     }
     best.map(|(_, cells)| cells)
-        .or(scrolled)
-        // Narrower than one tile: one a row.
-        .unwrap_or_else(|| place(tiles, &by_columns(tiles, 1), room, 1.0, true))
+        .or(fewest_rows_when_scrolling)
+        .unwrap_or_else(one_tile_a_row)
 }
 
-/// How much of the width `rows` may take to show without scrolling, at most
-/// all of it. Only pictures shrink: margins keep their size.
-fn fitting(tiles: &[Tile], rows: &[usize], room: Room) -> f64 {
+fn width_share_without_scrolling(tiles: &[Tile], rows: &[usize], room: Room) -> f64 {
     let gaps = 2.0 * room.margin;
     let (mut start, mut pictures, mut margins) = (0, 0.0, 0.0);
     for &n in rows {
@@ -316,34 +291,28 @@ fn fitting(tiles: &[Tile], rows: &[usize], room: Room) -> f64 {
     }
 }
 
-/// Each picture's size, without its margins.
-fn sizes(cells: &[Cell], room: Room) -> impl Iterator<Item = f64> + '_ {
+fn picture_areas(cells: &[Cell], room: Room) -> impl Iterator<Item = f64> + '_ {
     cells.iter().map(move |c| {
         let (w, h) = (c.width - 2.0 * room.margin, c.height - 2.0 * room.margin);
         w.max(0.0) * h.max(0.0)
     })
 }
 
-/// How wide a 16:9 picture of this size is.
-fn as_wide(size: f64) -> f64 {
-    (size * 16.0 / 9.0).sqrt()
+fn width_at_16_by_9(area: f64) -> f64 {
+    (area * 16.0 / 9.0).sqrt()
 }
 
-/// The narrowest picture, a tall one judged as 16:9 of the same size.
-fn narrowest(cells: &[Cell], room: Room) -> f64 {
-    as_wide(sizes(cells, room).fold(f64::INFINITY, f64::min))
+fn smallest_picture_width(cells: &[Cell], room: Room) -> f64 {
+    width_at_16_by_9(picture_areas(cells, room).fold(f64::INFINITY, f64::min))
 }
 
-/// The pictures' width on the whole, judged likewise.
-fn usual(cells: &[Cell], room: Room) -> f64 {
+fn average_picture_width(cells: &[Cell], room: Room) -> f64 {
     #[allow(clippy::cast_precision_loss)]
     let count = cells.len().max(1) as f64;
-    as_wide(sizes(cells, room).sum::<f64>() / count)
+    width_at_16_by_9(picture_areas(cells, room).sum::<f64>() / count)
 }
 
-/// How many tiles go in each row of `columns`; a tile that doesn't fit at
-/// the end of a row starts the next.
-fn by_columns(tiles: &[Tile], columns: i32) -> Vec<usize> {
+fn rows_of_columns(tiles: &[Tile], columns: i32) -> Vec<usize> {
     let mut rows = Vec::new();
     let (mut count, mut used) = (0, 0);
     for tile in tiles {
@@ -359,15 +328,13 @@ fn by_columns(tiles: &[Tile], columns: i32) -> Vec<usize> {
     rows
 }
 
-/// How many tiles go in each of at most `count` rows of about equal weight:
-/// each tile goes in the row its middle falls in.
-fn by_weight(tiles: &[Tile], count: usize) -> Vec<usize> {
-    let total: f64 = tiles.iter().map(|t| t.weight()).sum();
+fn rows_of_equal_share(tiles: &[Tile], count: usize) -> Vec<usize> {
+    let total: f64 = tiles.iter().map(|t| t.share_of_row()).sum();
     let mut rows = vec![0; count];
     let mut before = 0.0;
     for tile in tiles {
-        let middle = before + tile.weight() / 2.0;
-        before += tile.weight();
+        let middle = before + tile.share_of_row() / 2.0;
+        before += tile.share_of_row();
         #[allow(
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,
@@ -380,10 +347,7 @@ fn by_weight(tiles: &[Tile], count: usize) -> Vec<usize> {
     rows
 }
 
-/// The cells of `rows` (tiles in each), every row `scale` of the width and
-/// centred. With `capped`, no row is taller than what shows at once, nor a
-/// last one with fewer tiles than the row above it.
-fn place(tiles: &[Tile], rows: &[usize], room: Room, scale: f64, capped: bool) -> Vec<Cell> {
+fn place(tiles: &[Tile], rows: &[usize], room: Room, width_share: f64, capped: bool) -> Vec<Cell> {
     let mut cells = Vec::with_capacity(tiles.len());
     let gaps = 2.0 * room.margin;
     let (mut start, mut y) = (0, 0.0);
@@ -394,7 +358,7 @@ fn place(tiles: &[Tile], rows: &[usize], room: Room, scale: f64, capped: bool) -
         #[allow(clippy::cast_precision_loss)]
         let margins = gaps * n as f64;
         let shapes: f64 = row.iter().map(|t| t.aspect).sum();
-        let mut tall = (room.width * scale - margins).max(1.0) / shapes;
+        let mut tall = (room.width * width_share - margins).max(1.0) / shapes;
         if capped {
             if room.height > gaps {
                 tall = tall.min(room.height - gaps);
@@ -420,9 +384,7 @@ fn place(tiles: &[Tile], rows: &[usize], room: Room, scale: f64, capped: bool) -
     cells
 }
 
-/// The cells of `rows`, all pictures as tall as each other and each row
-/// centred: for shapes so unlike that filling the width makes some tiny.
-fn even(tiles: &[Tile], rows: &[usize], room: Room) -> Vec<Cell> {
+fn place_equally_tall(tiles: &[Tile], rows: &[usize], room: Room) -> Vec<Cell> {
     let gaps = 2.0 * room.margin;
     #[allow(clippy::cast_precision_loss)]
     let mut tall = if room.height > 0.0 {
@@ -461,27 +423,23 @@ fn even(tiles: &[Tile], rows: &[usize], room: Room) -> Vec<Cell> {
     cells
 }
 
-/// How tall the cells are together.
 pub fn height(cells: &[Cell]) -> f64 {
     cells.last().map_or(0.0, |c| c.y + c.height)
 }
 
-/// Where a tile dragged from `from` (its index in `order`) by `dx`, `dy`
-/// pixels lands: the index of the tile under its centre, or the end when it
-/// is past the last; None over a gap.
 pub fn drop_index(cells: &[Cell], from: usize, dx: f64, dy: f64) -> Option<usize> {
     let origin = cells.get(from)?;
-    let x = origin.x + origin.width / 2.0 + dx;
-    let y = origin.y + origin.height / 2.0 + dy;
-    if let Some(i) = cells.iter().position(|c| c.contains(x, y)) {
+    let centre_x = origin.x + origin.width / 2.0 + dx;
+    let centre_y = origin.y + origin.height / 2.0 + dy;
+    if let Some(i) = cells.iter().position(|c| c.contains(centre_x, centre_y)) {
         return Some(i);
     }
     let last = cells.last()?;
-    let past = y >= last.y + last.height || (y >= last.y && x >= last.x + last.width);
-    past.then(|| cells.len() - 1)
+    let past_the_last =
+        centre_y >= last.y + last.height || (centre_y >= last.y && centre_x >= last.x + last.width);
+    past_the_last.then(|| cells.len() - 1)
 }
 
-/// `order` with the item at `from` moved to `to`.
 pub fn moved(order: &[String], from: usize, to: usize) -> Vec<String> {
     let mut out = order.to_vec();
     if from < out.len() {
@@ -491,30 +449,25 @@ pub fn moved(order: &[String], from: usize, to: usize) -> Vec<String> {
     out
 }
 
-// ---- Activity and status ---------------------------------------------------
-
-/// The latest review item for each camera.
 #[derive(Debug, Default)]
 pub struct Activity(pub BTreeMap<String, Review>);
 
 impl Activity {
-    /// Keep `item` if it is its camera's latest (or a newer copy of it).
     pub fn see(&mut self, item: &Value) -> bool {
         let r: Review = model::from_value(item);
         if r.camera.is_empty() || r.id.is_empty() {
             return false;
         }
-        let newer = self
+        let latest_or_same = self
             .0
             .get(&r.camera)
             .is_none_or(|old| old.id == r.id || r.start_time >= old.start_time);
-        if newer {
+        if latest_or_same {
             self.0.insert(r.camera.clone(), r);
         }
-        newer
+        latest_or_same
     }
 
-    /// "Person" while something goes on at the camera, or "".
     pub fn happening(&self, camera: &str, motion: &str) -> String {
         match self.0.get(camera) {
             Some(r) if r.end_time.is_none() => what(r, motion),
@@ -522,7 +475,6 @@ impl Activity {
         }
     }
 
-    /// "Person · 2 min ago", or "" when the camera has none.
     pub fn text(&self, camera: &str, now: f64, motion: &str) -> String {
         let Some(r) = self.0.get(camera) else {
             return String::new();
@@ -544,16 +496,12 @@ fn what(r: &Review, motion: &str) -> String {
     }
 }
 
-/// The camera `by` places after `camera` (before it if negative), going
-/// round.
 pub fn neighbour<'a>(cameras: &[&'a str], camera: &str, by: i32) -> Option<&'a str> {
     let at = i64::try_from(cameras.iter().position(|c| *c == camera)?).ok()?;
     let to = (at + i64::from(by)).rem_euclid(i64::try_from(cameras.len()).ok()?);
     cameras.get(usize::try_from(to).ok()?).copied()
 }
 
-/// "just now", "5 min ago", "3 h ago", "2 d ago". In English for now, as
-/// Perch's other messages from Rust.
 pub fn ago(seconds: f64) -> String {
     let s = if seconds.is_finite() {
         seconds.max(0.0)
@@ -573,38 +521,29 @@ pub fn ago(seconds: f64) -> String {
     }
 }
 
-/// Whether a camera streams, for the dot on its tile.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Status {
-    /// Not known yet (no stats).
     Unknown = 0,
     Online = 1,
-    /// Frigate gets no frames from it.
-    Offline = 2,
-    /// Turned off in Frigate.
-    Off = 3,
+    NoFrames = 2,
+    TurnedOff = 3,
 }
 
-/// A camera's status from Frigate's stats (`cameras.<name>.camera_fps`,
-/// below 0.1 is offline, as Frigate's own rule) and live state (`enabled`).
+const FRIGATE_CALLS_OFFLINE_BELOW_FPS: f64 = 0.1;
+
 pub fn status(stats: &Value, live: &Value, camera: &str) -> Status {
     if live[camera]["config"]["enabled"] == Value::Bool(false) {
-        return Status::Off;
+        return Status::TurnedOff;
     }
     match stats["cameras"][camera]["camera_fps"].as_f64() {
-        Some(fps) if fps >= 0.1 => Status::Online,
-        Some(_) => Status::Offline,
+        Some(fps) if fps >= FRIGATE_CALLS_OFFLINE_BELOW_FPS => Status::Online,
+        Some(_) => Status::NoFrames,
         None => Status::Unknown,
     }
 }
 
-// ---- Zoom and pan ----------------------------------------------------------
-
 pub const MAX_ZOOM: f64 = 8.0;
 
-/// A picture's zoom and pan: `zoom` from 1 to `MAX_ZOOM`, and the point of
-/// the picture at the view's centre, as fractions of its width and height.
-/// Shown as `picture point * zoom + pan`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct View {
     pub zoom: f64,
@@ -623,7 +562,6 @@ impl Default for View {
 }
 
 impl View {
-    /// The same view, zoom and centre kept within the picture.
     pub fn clamped(self) -> View {
         let zoom = if self.zoom.is_finite() {
             self.zoom.clamp(1.0, MAX_ZOOM)
@@ -645,7 +583,6 @@ impl View {
         }
     }
 
-    /// The pan, in pixels, for a view `width` by `height`.
     pub fn pan(&self, width: f64, height: f64) -> (f64, f64) {
         (
             width * (0.5 - self.cx * self.zoom),
@@ -653,8 +590,6 @@ impl View {
         )
     }
 
-    /// Zoom by `factor`, keeping the picture's point under (`x`, `y`) (in
-    /// pixels, in a view `width` by `height`) where it is.
     pub fn zoom_at(self, factor: f64, x: f64, y: f64, width: f64, height: f64) -> View {
         if !(width > 0.0 && height > 0.0 && factor.is_finite() && factor > 0.0) {
             return View {
@@ -663,23 +598,20 @@ impl View {
             }
             .clamped();
         }
-        let (px, py) = self.pan(width, height);
-        // The picture's point under the pointer, as fractions.
-        let ux = (x - px) / (width * self.zoom);
-        let uy = (y - py) / (height * self.zoom);
+        let (pan_x, pan_y) = self.pan(width, height);
+        let picture_x = (x - pan_x) / (width * self.zoom);
+        let picture_y = (y - pan_y) / (height * self.zoom);
         let zoom = (self.zoom * factor).clamp(1.0, MAX_ZOOM);
-        // Keep it under the pointer: pan' = x - u * width * zoom'.
-        let nx = x - ux * width * zoom;
-        let ny = y - uy * height * zoom;
+        let new_pan_x = x - picture_x * width * zoom;
+        let new_pan_y = y - picture_y * height * zoom;
         View {
             zoom,
-            cx: (width / 2.0 - nx) / (width * zoom),
-            cy: (height / 2.0 - ny) / (height * zoom),
+            cx: (width / 2.0 - new_pan_x) / (width * zoom),
+            cy: (height / 2.0 - new_pan_y) / (height * zoom),
         }
         .clamped()
     }
 
-    /// Drag the picture by `dx`, `dy` pixels from `self`.
     pub fn dragged(self, dx: f64, dy: f64, width: f64, height: f64) -> View {
         if !(width > 0.0 && height > 0.0) {
             return self;
@@ -702,7 +634,7 @@ mod tests {
     }
 
     #[test]
-    fn groups_in_frigates_order() {
+    fn groups_sort_by_order_then_name_from_lists_or_text() {
         let config = json!({"camera_groups": {
             "zeta": {"cameras": ["a", "b"], "order": 1, "icon": "LuCar"},
             "alpha": {"cameras": "c", "order": 1},
@@ -725,11 +657,17 @@ mod tests {
         let g = groups(&json!({"camera_groups": {"g": {"cameras": ["c", "a", "birdseye"]}}}));
         assert_eq!(members(&cameras, &g, "g"), names(&["a", "c"]));
         assert_eq!(members(&cameras, &g, ""), cameras);
+    }
+
+    #[test]
+    fn an_unknown_group_shows_every_camera() {
+        let cameras = names(&["a", "b", "c"]);
+        let g = groups(&json!({"camera_groups": {"g": {"cameras": ["c", "a", "birdseye"]}}}));
         assert_eq!(members(&cameras, &g, "gone"), cameras);
     }
 
     #[test]
-    fn arrangement_round_trips_and_fills_in() {
+    fn arrangement_round_trips_with_adjustments_from_minus_one_to_one() {
         let mut a = Arrangement::parse("not json");
         assert_eq!(a, Arrangement::default());
         a.order
@@ -742,11 +680,24 @@ mod tests {
         assert!((a.adjustment("b", "brightness") - 1.0).abs() < f64::EPSILON);
         let back = Arrangement::parse(&a.to_json());
         assert_eq!(back, a);
-        // Saved first (without the gone and the repeat), then the rest.
+        assert!(a.set_adjustment("b", "brightness", -7.0));
+        assert!((a.adjustment("b", "brightness") + 1.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn saved_cameras_come_first_then_the_rest_in_frigates_order() {
+        let mut a = Arrangement::default();
+        a.order
+            .insert(String::new(), names(&["c", "gone", "a", "c"]));
         let members = names(&["a", "b", "c", "d"]);
         assert_eq!(a.arranged("", &members), names(&["c", "a", "b", "d"]));
         assert_eq!(a.arranged("other", &members), members);
-        // Back to zero drops the camera's entry.
+    }
+
+    #[test]
+    fn an_adjustment_back_at_zero_is_forgotten() {
+        let mut a = Arrangement::default();
+        assert!(a.set_adjustment("a", "contrast", 0.3));
         assert!(a.set_adjustment("a", "contrast", 0.0));
         assert!(!a.picture.contains_key("a"));
     }
@@ -763,16 +714,14 @@ mod tests {
         shapes.iter().map(|a| Tile::new(*a, false)).collect()
     }
 
-    /// Tiles in each row.
-    fn rows(cells: &[Cell]) -> Vec<usize> {
+    fn tiles_in_each_row(cells: &[Cell]) -> Vec<usize> {
         cells
             .chunk_by(|a, b| close(a.y, b.y))
             .map(<[Cell]>::len)
             .collect()
     }
 
-    /// Every picture has its camera's shape, inside the width, in order.
-    fn check(tiles: &[Tile], cells: &[Cell], room: Room) {
+    fn check_shapes_order_and_width(tiles: &[Tile], cells: &[Cell], room: Room) {
         assert_eq!(tiles.len(), cells.len());
         for (t, c) in tiles.iter().zip(cells) {
             let (w, h) = (c.width - 2.0 * room.margin, c.height - 2.0 * room.margin);
@@ -796,24 +745,31 @@ mod tests {
                         height,
                         ..ROOM
                     };
-                    check(&mixed[..n], &layout(&mixed[..n], columns, room), room);
+                    check_shapes_order_and_width(
+                        &mixed[..n],
+                        &layout(&mixed[..n], columns, room),
+                        room,
+                    );
                 }
             }
         }
         assert_eq!(layout(&[], 0, ROOM), []);
         assert_eq!(layout(&mixed, 0, Room { width: 0.0, ..ROOM }), []);
-        // What Frigate doesn't say, or can't mean.
+    }
+
+    #[test]
+    fn an_unknown_shape_is_16_by_9_and_an_extreme_one_is_limited() {
         assert!(close(Tile::new(0.0, false).aspect, HD));
         assert!(close(Tile::new(f64::NAN, false).aspect, HD));
         assert!(close(Tile::new(100.0, false).aspect, 4.0));
     }
 
     #[test]
-    fn automatic_shows_the_pictures_largest() {
+    fn automatic_shows_the_pictures_largest_without_scrolling() {
         let rows_of = |n: usize| {
             let cells = layout(&tiles(&vec![HD; n]), 0, ROOM);
             assert!(height(&cells) < ROOM.height + 0.01, "{n} scroll");
-            rows(&cells)
+            tiles_in_each_row(&cells)
         };
         assert_eq!(rows_of(1), [1]);
         assert_eq!(rows_of(2), [2]);
@@ -821,54 +777,83 @@ mod tests {
         assert_eq!(rows_of(4), [2, 2]);
         assert_eq!(rows_of(6), [3, 3]);
         assert_eq!(rows_of(9), [3, 3, 3]);
-        // Too many to see at once at a good size: full width, scrolled.
+    }
+
+    #[test]
+    fn too_many_to_fit_at_a_good_size_fill_the_width_and_scroll() {
         let many = layout(&tiles(&[HD; 40]), 0, ROOM);
         assert!(height(&many) > ROOM.height);
         assert!(many.iter().all(|c| c.width >= ROOM.min_width));
-        // A tall window stacks them.
+    }
+
+    #[test]
+    fn a_tall_window_stacks_the_tiles() {
         let tall = Room {
             width: 700.0,
             height: 1200.0,
             ..ROOM
         };
-        assert_eq!(rows(&layout(&tiles(&[HD; 3]), 0, tall)), [1, 1, 1]);
-        // One tall camera doesn't make the rest scroll.
+        assert_eq!(
+            tiles_in_each_row(&layout(&tiles(&[HD; 3]), 0, tall)),
+            [1, 1, 1]
+        );
+    }
+
+    #[test]
+    fn one_tall_camera_does_not_make_the_rest_scroll() {
         let window = Room {
             width: 900.0,
             height: 560.0,
             ..ROOM
         };
         let mixed = layout(&tiles(&[0.75, 32.0 / 9.0, 4.0 / 3.0]), 0, window);
-        assert_eq!(rows(&mixed), [2, 1]);
+        assert_eq!(tiles_in_each_row(&mixed), [2, 1]);
         assert!(height(&mixed) < window.height + 0.01);
-        // A panorama gets a row to itself.
+    }
+
+    #[test]
+    fn a_panorama_gets_a_row_to_itself() {
         assert_eq!(
-            rows(&layout(&tiles(&[32.0 / 9.0, HD, HD]), 0, ROOM)),
+            tiles_in_each_row(&layout(&tiles(&[32.0 / 9.0, HD, HD]), 0, ROOM)),
             [1, 2]
         );
     }
 
     #[test]
-    fn chosen_columns_and_wide_tiles() {
+    fn rows_have_the_chosen_columns_up_to_four() {
         let four = tiles(&[HD; 4]);
-        let rows_for = |n| rows(&layout(&four, n, ROOM));
+        let rows_for = |n| tiles_in_each_row(&layout(&four, n, ROOM));
         assert_eq!(rows_for(1), [1, 1, 1, 1]);
         assert_eq!(rows_for(2), [2, 2]);
         assert_eq!(rows_for(3), [3, 1]);
         assert_eq!(rows_for(4), [4]);
         assert_eq!(rows_for(9), [4]);
-        // One left over is no bigger than those above it.
+    }
+
+    #[test]
+    fn a_shorter_last_row_is_no_taller_than_the_one_above() {
+        let four = tiles(&[HD; 4]);
         let cells = layout(&four, 3, ROOM);
         assert!(close(cells[3].width, cells[0].width));
-        // One camera a row still fits the window.
+    }
+
+    #[test]
+    fn one_camera_a_row_still_fits_the_window() {
+        let four = tiles(&[HD; 4]);
         assert!(layout(&four, 1, ROOM)[0].height <= ROOM.height);
-        // A wide one counts as two.
-        let mut wide = four;
+    }
+
+    #[test]
+    fn a_wide_tile_counts_as_two_columns() {
+        let mut wide = tiles(&[HD; 4]);
         wide[1].wide = true;
-        assert_eq!(rows(&layout(&wide, 3, ROOM)), [2, 2]);
-        assert_eq!(rows(&layout(&wide, 2, ROOM)), [1, 1, 2]);
-        assert_eq!(rows(&layout(&wide, 1, ROOM)), [1, 1, 1, 1]);
-        // And has more room when the layout is automatic.
+        assert_eq!(tiles_in_each_row(&layout(&wide, 3, ROOM)), [2, 2]);
+        assert_eq!(tiles_in_each_row(&layout(&wide, 2, ROOM)), [1, 1, 2]);
+        assert_eq!(tiles_in_each_row(&layout(&wide, 1, ROOM)), [1, 1, 1, 1]);
+    }
+
+    #[test]
+    fn a_wide_tile_has_more_room_when_automatic() {
         let mut five = tiles(&[HD; 5]);
         five[0].wide = true;
         let cells = layout(&five, 0, ROOM);
@@ -876,7 +861,7 @@ mod tests {
     }
 
     #[test]
-    fn shapes_from_the_config() {
+    fn aspects_are_the_width_over_height_frigate_detects_on() {
         let shapes = aspects(&json!({"cameras": {
             "a": {"detect": {"width": 1280, "height": 720}},
             "b": {"detect": {"width": 0, "height": 720}},
@@ -887,22 +872,34 @@ mod tests {
     }
 
     #[test]
-    fn dragging_finds_the_tile_underneath() {
-        let order = names(&["a", "b", "c", "d"]);
+    fn dragging_finds_the_tile_under_the_centre() {
         let cells = layout(&tiles(&[HD; 4]), 2, ROOM);
         let (w, h) = (cells[0].width, cells[0].height);
-        // Not moved: itself.
         assert_eq!(drop_index(&cells, 0, 0.0, 0.0), Some(0));
-        // a one tile right: over b. Down a row: over c.
         assert_eq!(drop_index(&cells, 0, w, 0.0), Some(1));
         assert_eq!(drop_index(&cells, 0, 0.1 * w, h), Some(2));
-        // Past the last: the end.
+    }
+
+    #[test]
+    fn a_tile_dropped_past_the_last_goes_to_the_end() {
+        let cells = layout(&tiles(&[HD; 4]), 2, ROOM);
+        let (w, h) = (cells[0].width, cells[0].height);
         assert_eq!(drop_index(&cells, 0, 3.0 * w, h), Some(3));
         assert_eq!(drop_index(&cells, 0, 0.0, 5.0 * h), Some(3));
-        // Off to the left, above: nothing.
+    }
+
+    #[test]
+    fn a_tile_dropped_beside_or_above_the_grid_lands_nowhere() {
+        let cells = layout(&tiles(&[HD; 4]), 2, ROOM);
+        let (w, h) = (cells[0].width, cells[0].height);
         assert_eq!(drop_index(&cells, 0, -3.0 * w, 0.0), None);
         assert_eq!(drop_index(&cells, 3, 0.0, -2.0 * h), None);
         assert_eq!(drop_index(&cells, 9, 0.0, 0.0), None);
+    }
+
+    #[test]
+    fn a_moved_item_takes_the_place_it_was_moved_to() {
+        let order = names(&["a", "b", "c", "d"]);
         assert_eq!(moved(&order, 0, 3), names(&["b", "c", "d", "a"]));
         assert_eq!(moved(&order, 3, 0), names(&["d", "a", "b", "c"]));
         assert_eq!(moved(&order, 9, 0), order);
@@ -920,17 +917,15 @@ mod tests {
     }
 
     #[test]
-    fn latest_activity_per_camera() {
+    fn only_the_latest_activity_or_a_newer_copy_of_it_is_kept() {
         let mut a = Activity::default();
         let item = |id: &str, camera: &str, start: f64, end: Value, objects: Value| {
             json!({"id": id, "camera": camera, "start_time": start, "end_time": end,
                    "data": {"objects": objects}})
         };
         assert!(a.see(&item("1", "door", 1000.0, json!(1010.0), json!(["person"]))));
-        // Older: kept out.
         assert!(!a.see(&item("0", "door", 900.0, json!(910.0), json!(["car"]))));
         assert_eq!(a.text("door", 1130.0, "Motion"), "Person · 2 min ago");
-        // A newer one, still going.
         assert!(a.see(&item(
             "2",
             "door",
@@ -940,7 +935,6 @@ mod tests {
         )));
         assert_eq!(a.text("door", 1230.0, "Motion"), "Dog, Person · now");
         assert_eq!(a.happening("door", "Motion"), "Dog, Person");
-        // The same one ending.
         assert!(a.see(&item("2", "door", 1200.0, json!(1250.0), json!([]))));
         assert_eq!(a.text("door", 1250.0, "Motion"), "Motion · just now");
         assert_eq!(a.happening("door", "Motion"), "");
@@ -966,9 +960,17 @@ mod tests {
         let stats = json!({"cameras": {"a": {"camera_fps": 15.0}, "b": {"camera_fps": 0.0}}});
         let live = json!({"a": {"config": {"enabled": true}}, "c": {"config": {"enabled": false}}});
         assert_eq!(status(&stats, &live, "a"), Status::Online);
-        assert_eq!(status(&stats, &live, "b"), Status::Offline);
-        assert_eq!(status(&stats, &live, "c"), Status::Off);
+        assert_eq!(status(&stats, &live, "b"), Status::NoFrames);
+        assert_eq!(status(&stats, &live, "c"), Status::TurnedOff);
         assert_eq!(status(&json!({}), &json!({}), "a"), Status::Unknown);
+    }
+
+    #[test]
+    fn qml_compares_these_status_numbers() {
+        assert_eq!(Status::Unknown as i32, 0);
+        assert_eq!(Status::Online as i32, 1);
+        assert_eq!(Status::NoFrames as i32, 2);
+        assert_eq!(Status::TurnedOff as i32, 3);
     }
 
     fn close(a: f64, b: f64) -> bool {
@@ -980,11 +982,15 @@ mod tests {
         let (w, h) = (800.0, 450.0);
         let v = View::default().zoom_at(2.0, 200.0, 100.0, w, h);
         assert!(close(v.zoom, 2.0));
-        // The picture point that was under (200, 100) still is.
-        let (px, py) = v.pan(w, h);
-        assert!(close((200.0 - px) / (w * 2.0), 200.0 / w));
-        assert!(close((100.0 - py) / (h * 2.0), 100.0 / h));
-        // At most 8x, at least 1x, and 1x is centred.
+        let (pan_x, pan_y) = v.pan(w, h);
+        assert!(close((200.0 - pan_x) / (w * 2.0), 200.0 / w));
+        assert!(close((100.0 - pan_y) / (h * 2.0), 100.0 / h));
+    }
+
+    #[test]
+    fn zoom_is_from_one_to_the_most_and_centred_at_one() {
+        let (w, h) = (800.0, 450.0);
+        let v = View::default().zoom_at(2.0, 200.0, 100.0, w, h);
         assert!(close(v.zoom_at(100.0, 0.0, 0.0, w, h).zoom, MAX_ZOOM));
         let out = v.zoom_at(0.01, 0.0, 0.0, w, h);
         assert_eq!(out, View::default());
@@ -995,18 +1001,23 @@ mod tests {
     fn pan_stays_inside_the_picture() {
         let (w, h) = (800.0, 450.0);
         let v = View::default().zoom_at(4.0, 400.0, 225.0, w, h);
-        // Dragged far right: the left edge, no further.
         let left = v.dragged(10_000.0, 0.0, w, h);
         assert!(close(left.cx, 0.125));
         assert!(close(left.pan(w, h).0, 0.0));
         let right = v.dragged(-10_000.0, -10_000.0, w, h);
         assert!(close(right.pan(w, h).0, w - w * 4.0));
         assert!(close(right.pan(w, h).1, h - h * 4.0));
-        // At 1x nothing moves.
         assert_eq!(View::default().dragged(50.0, 50.0, w, h), View::default());
-        // No size yet: zoom still applies, about the centre.
+    }
+
+    #[test]
+    fn a_view_without_a_size_zooms_about_the_centre() {
         let blind = View::default().zoom_at(2.0, 10.0, 10.0, 0.0, 0.0);
         assert!(close(blind.zoom, 2.0) && close(blind.cx, 0.5));
+    }
+
+    #[test]
+    fn a_view_that_is_no_number_is_the_whole_picture() {
         let nan = View {
             zoom: f64::NAN,
             cx: f64::INFINITY,

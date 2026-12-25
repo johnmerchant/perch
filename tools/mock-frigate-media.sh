@@ -1,9 +1,4 @@
 #!/usr/bin/env bash
-# The mock Frigate's media (examples/mock_frigate.rs), all test patterns:
-# per camera, live and sub-stream video as fragmented MP4, a clip, HLS
-# recordings, and still images.
-#
-#   tools/mock-frigate-media.sh DIR
 set -euo pipefail
 dir=${1:?usage: $0 DIR}
 ff=(ffmpeg -hide_banner -loglevel error -y)
@@ -17,32 +12,27 @@ for cam in "${!pattern[@]}"; do
     out=$dir/$cam
     mkdir -p "$out/hls"
     src=(-f lavfi -i "${pattern[$cam]}")
-    # Ten minutes of live video, a fragment for each frame, as go2rtc sends it.
-    frag=(-movflags frag_every_frame+empty_moov+default_base_moof)
-    "${ff[@]}" "${src[@]}" -t 600 "${h264[@]}" -b:v 600k "${frag[@]}" "$out/live.mp4"
-    "${ff[@]}" "${src[@]}" -t 600 -vf scale=640:360 "${h264[@]}" -b:v 200k "${frag[@]}" "$out/sub.mp4"
-    # A minute of recording: a clip, and the same as HLS.
+    a_fragment_per_frame_as_go2rtc_sends=(-movflags frag_every_frame+empty_moov+default_base_moof)
+    "${ff[@]}" "${src[@]}" -t 600 "${h264[@]}" -b:v 600k "${a_fragment_per_frame_as_go2rtc_sends[@]}" "$out/live.mp4"
+    "${ff[@]}" "${src[@]}" -t 600 -vf scale=640:360 "${h264[@]}" -b:v 200k "${a_fragment_per_frame_as_go2rtc_sends[@]}" "$out/sub.mp4"
     "${ff[@]}" "${src[@]}" -t 60 "${h264[@]}" -b:v 800k -movflags +faststart "$out/clip.mp4"
     "${ff[@]}" -i "$out/clip.mp4" -c copy -f hls -hls_time 6 -hls_list_size 0 \
         -hls_segment_filename "$out/hls/seg%d.ts" "$out/hls/index.m3u8"
-    # Stills: the latest frame, a snapshot, a thumbnail.
     "${ff[@]}" "${src[@]}" -frames:v 1 "$out/latest.jpg"
     "${ff[@]}" "${src[@]}" -frames:v 1 -c:v libwebp "$out/latest.webp"
     "${ff[@]}" "${src[@]}" -frames:v 1 "$out/snapshot.jpg"
     "${ff[@]}" "${src[@]}" -frames:v 1 -vf scale=320:180 -c:v libwebp "$out/thumb.webp"
-    # What the health watch looks at: the camera's picture at the size Perch
-    # asks for, and each fault, in both sizes.
     mkdir -p "$out/still"
-    declare -A still=(
+    declare -A health_watch_still=(
         [day]="null"
         [infrared]="hue=s=0,eq=contrast=0.8:brightness=0.05"
         [moved]="scroll=hpos=0.12:vpos=0.08"
         [black]="eq=brightness=-1:contrast=0,hue=s=0"
         [covered]="boxblur=100:3,eq=contrast=0.05:brightness=-0.1"
     )
-    for kind in "${!still[@]}"; do
-        "${ff[@]}" "${src[@]}" -frames:v 1 -vf "${still[$kind]}" -q:v 4 "$out/still/$kind.jpg"
-        "${ff[@]}" "${src[@]}" -frames:v 1 -vf "${still[$kind]},scale=-2:108" -q:v 6 "$out/still/$kind-small.jpg"
+    for kind in "${!health_watch_still[@]}"; do
+        "${ff[@]}" "${src[@]}" -frames:v 1 -vf "${health_watch_still[$kind]}" -q:v 4 "$out/still/$kind.jpg"
+        "${ff[@]}" "${src[@]}" -frames:v 1 -vf "${health_watch_still[$kind]},scale=-2:108" -q:v 6 "$out/still/$kind-small.jpg"
     done
 done
 echo "Mock media in $dir"

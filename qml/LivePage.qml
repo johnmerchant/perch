@@ -5,15 +5,11 @@ import QtQuick.Controls as Controls
 import org.kde.kirigami as Kirigami
 import dev.johnmerchant.perch
 
-// Every camera at a glance, or one of Frigate's camera groups. Drag a tile
-// to move it; the order is kept for each group. Where each tile goes is
-// worked out by App.live.
 Kirigami.ScrollablePage {
     id: page
     title: qsTr("Live")
     readonly property string windowTitle: App.live.group !== "" ? qsTr("Live · %1").arg(App.live.group) : title
 
-    // A choice of how many columns.
     component ColumnsChoice: Kirigami.Action {
         property int count
         text: count === 0 ? qsTr("Automatic") : qsTr("%n Column(s)", "", count)
@@ -23,8 +19,6 @@ Kirigami.ScrollablePage {
     }
 
     actions: [
-        // A setting, kept between runs (also in View and in Settings).
-        // Its icon and words say what the grid shows now.
         Kirigami.Action {
             icon.name: App.gridVideo ? "camera-video" : App.videoHeld !== "" ? "battery-profile-powersave" : "camera-photo"
             text: App.gridVideo ? qsTr("Live Video") : App.videoHeld !== "" ? qsTr("Snapshots · %1").arg(App.videoHeld) : qsTr("Snapshots")
@@ -55,7 +49,6 @@ Kirigami.ScrollablePage {
         }
     ]
 
-    // Frigate's camera groups, when it has any.
     header: Controls.ToolBar {
         visible: App.liveGroups.length > 0
         Controls.TabBar {
@@ -81,14 +74,12 @@ Kirigami.ScrollablePage {
 
     Item {
         id: wall
-        // What shows without scrolling, and a good size for a picture.
-        readonly property real room: page.flickable.height - page.topPadding - page.bottomPadding
+        readonly property real heightWithoutScrolling: page.flickable.height - page.topPadding - page.bottomPadding
         readonly property real margin: Kirigami.Units.smallSpacing
-        readonly property real minWidth: Kirigami.Units.gridUnit * 22
-        // Tiles glide when rearranged, but follow the window's size at once.
+        readonly property real comfortablePictureWidth: Kirigami.Units.gridUnit * 22
         property bool arranging: false
         Timer { id: settled; interval: Kirigami.Units.longDuration * 2; onTriggered: wall.arranging = false }
-        implicitHeight: App.live.wallHeight(App.live.columns, width, room, margin, minWidth, App.live.revision)
+        implicitHeight: App.live.wallHeight(App.live.columns, width, heightWithoutScrolling, margin, comfortablePictureWidth, App.live.revision)
 
         component Glide: Behavior {
             NumberAnimation { duration: Kirigami.Units.longDuration; easing.type: Easing.OutCubic }
@@ -99,7 +90,7 @@ Kirigami.ScrollablePage {
             delegate: Item {
                 id: cell
                 required property string modelData
-                readonly property rect place: App.live.placement(modelData, App.live.columns, wall.width, wall.room, wall.margin, wall.minWidth, App.live.revision)
+                readonly property rect place: App.live.placement(modelData, App.live.columns, wall.width, wall.heightWithoutScrolling, wall.margin, wall.comfortablePictureWidth, App.live.revision)
                 x: place.x + (drag.active ? drag.activeTranslation.x : 0)
                 y: place.y + (drag.active ? drag.activeTranslation.y : 0)
                 width: place.width
@@ -117,7 +108,6 @@ Kirigami.ScrollablePage {
                     onOpenRequested: App.window.openCamera(cell.modelData)
                     onHistoryRequested: App.window.openHistory(cell.modelData, 0)
                 }
-                // Drag to rearrange: the others make room as it moves.
                 DragHandler {
                     id: drag
                     target: null
@@ -132,7 +122,7 @@ Kirigami.ScrollablePage {
                             settled.restart()
                         }
                     }
-                    onActiveTranslationChanged: if (drag.active) App.live.dragTo(drag.activeTranslation.x, drag.activeTranslation.y, App.live.columns, wall.width, wall.room, wall.margin, wall.minWidth)
+                    onActiveTranslationChanged: if (drag.active) App.live.dragTo(drag.activeTranslation.x, drag.activeTranslation.y, App.live.columns, wall.width, wall.heightWithoutScrolling, wall.margin, wall.comfortablePictureWidth)
                 }
             }
         }

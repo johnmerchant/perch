@@ -1,4 +1,3 @@
-# JavaScript left in QML, per file: tools/qml-logic.sh. Only lower these.
 qml/App.qml function 8
 qml/App.qml arrow 1
 qml/AskPage.qml function 3

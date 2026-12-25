@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# Keep README.md to about two minutes' reading (at 250 words a minute). The
-# details belong in docs/.
-#
-#   tools/readme-length.sh        (CI runs this)
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-limit=500
-# HTML tags and link targets are not read.
-words=$(sed -E 's/<[^>]*>//g; s/\]\([^)]*\)/]/g' README.md | wc -w)
+minutes_to_read=2
+words_a_minute=250
+limit=$(( minutes_to_read * words_a_minute ))
+
+without_html_tags='s/<[^>]*>//g'
+without_link_targets='s/\]\([^)]*\)/]/g'
+words=$(sed -E "$without_html_tags; $without_link_targets" README.md | wc -w | tr -d ' ')
 if (( words > limit )); then
-    echo "error: README.md has $words words; the limit is $limit (about two minutes' reading). Move details to docs/." >&2
+    echo "error: README.md has $words words; the limit is $limit ($minutes_to_read minutes' reading). Say less, or say it in the app." >&2
     exit 1
 fi
 echo "README.md: $words of $limit words."

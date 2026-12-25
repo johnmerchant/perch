@@ -1,26 +1,9 @@
-//! `MovementModel`: where tracked objects moved, as a list model for QML.
-//! One element does the work for each part of the Movement view and of a
-//! tracked object's tracking details, chosen by `view`:
-//!
-//! - `tracks`: the objects shown, each with its path as SVG path data in a
-//!   `drawWidth` × `drawHeight` area, its colour, and its start and end.
-//! - `labels`: each label of the day's objects, with its count and colour.
-//! - `hours`: the day's objects by hour, one row per label, as stacked bars
-//!   in a `drawWidth` × `drawHeight` chart.
-//! - `lifecycle`: a tracked object's timeline (`timeline`), each step with
-//!   its time, offset into the clip, score, area and box.
-//!
-//! The logic is in `movement`; this holds the inputs and builds the rows.
-
-// cxx-qt's bridge needs `unsafe extern "C++"` and generates unsafe FFI glue,
-// and it takes no attribute on the bridge module, so the crate's
-// `unsafe_code = "deny"` is lifted for this file only. The generated code
-// also boxes the Rust struct and compares the f64 properties for changes.
 #![allow(
     unsafe_code,
     clippy::multiple_unsafe_ops_per_block,
     clippy::unnecessary_box_returns,
-    clippy::float_cmp
+    clippy::float_cmp,
+    reason = "cxx-qt's bridge generates unsafe FFI glue and takes no attribute itself, boxes the Rust struct and compares f64 properties"
 )]
 
 #[cxx_qt::bridge]
@@ -48,84 +31,55 @@ pub mod qobject {
         #[qobject]
         #[base = QAbstractListModel]
         #[qml_element]
-        /// tracks, labels, hours or lifecycle.
         #[qproperty(QString, view)]
-        /// Frigate's tracked objects (`/api/events`): a list.
         #[qproperty(QVariant, events)]
-        /// One tracked object (`/api/events/{id}`), in place of `events`.
         #[qproperty(QVariant, object)]
-        /// A tracked object's timeline (`/api/timeline`): a list.
         #[qproperty(QVariant, timeline)]
-        /// When the tracked object's clip starts (Unix seconds), for the
-        /// lifecycle's offsets.
         #[qproperty(f64, clip_start, cxx_name = "clipStart")]
-        /// The day's local midnight (Unix seconds); 0 for no day.
         #[qproperty(f64, day)]
-        /// Labels left out, comma-separated.
         #[qproperty(QString, hidden)]
-        /// The hours chosen, first and last in either order; -1 for all.
         #[qproperty(i32, hour_from, cxx_name = "hourFrom")]
         #[qproperty(i32, hour_to, cxx_name = "hourTo")]
-        /// Leave out objects that stayed put.
         #[qproperty(bool, hide_stationary, cxx_name = "hideStationary")]
-        /// The colours chosen in Settings (`label=#rrggbb`, comma-separated).
         #[qproperty(QString, colours)]
-        /// The area paths, boxes and bars are drawn in, in pixels.
         #[qproperty(f64, draw_width, cxx_name = "drawWidth")]
         #[qproperty(f64, draw_height, cxx_name = "drawHeight")]
-        /// Rows.
         #[qproperty(i32, count)]
-        /// Objects shown, whatever the view.
         #[qproperty(i32, shown)]
-        /// The busiest hour (0..23) and how many it saw; -1 and 0 if none.
         #[qproperty(i32, busiest_hour, cxx_name = "busiestHour")]
         #[qproperty(i32, busiest_count, cxx_name = "busiestCount")]
-        /// The hours chosen, on the chart: where and how wide; width 0 when
-        /// all are.
         #[qproperty(f64, selection_x, cxx_name = "selectionX")]
         #[qproperty(f64, selection_width, cxx_name = "selectionWidth")]
-        /// Now, on the chart; -1 when the day is not today.
         #[qproperty(f64, now_x, cxx_name = "nowX")]
         type MovementModel = super::MovementModelRust;
 
-        /// The path passing nearest (x, y) in the drawing, within a few
-        /// pixels: its tracked object's id, or "".
         #[qinvokable]
         fn nearest(&self, x: f64, y: f64) -> QString;
 
-        /// The hour (0..23) at `x` on the chart.
         #[qinvokable]
         #[cxx_name = "hourAt"]
         fn hour_at(&self, x: f64) -> i32;
 
-        /// Where a tracked object was at `time` (Unix seconds), in the
-        /// drawing; (-1, -1) without a path.
         #[qinvokable]
         #[cxx_name = "pointAt"]
         fn point_at(&self, id: &QString, time: f64) -> QPointF;
 
-        /// How many objects the chart shows in `hour` (0..23).
         #[qinvokable]
         #[cxx_name = "hourCount"]
         fn hour_count(&self, hour: i32) -> i32;
 
-        /// When the tracked object with this id started (Unix seconds); 0
-        /// if it isn't one of `events`.
         #[qinvokable]
         #[cxx_name = "startOf"]
         fn start_of(&self, id: &QString) -> f64;
 
-        /// The tracked object with this id has a clip.
         #[qinvokable]
         #[cxx_name = "hasClip"]
         fn has_clip(&self, id: &QString) -> bool;
 
-        /// The tracked object with this id, as Frigate gave it.
         #[qinvokable]
         #[cxx_name = "eventFor"]
         fn event_for(&self, id: &QString) -> QVariant;
 
-        /// `hidden` with `label` shown or not.
         #[qinvokable]
         #[cxx_name = "withLabel"]
         fn with_label(&self, hidden: &QString, label: &QString, shown: bool) -> QString;
@@ -172,8 +126,8 @@ use cxx_qt_lib::{
 };
 use serde_json::Value;
 
-/// How near (pixels) the pointer must be to a path to pick it.
-const PICK: f64 = 10.0;
+const PICK_WITHIN_PIXELS: f64 = 10.0;
+const NOWHERE: (f64, f64) = (-1.0, -1.0);
 
 #[derive(Default)]
 pub struct MovementModelRust {
@@ -198,17 +152,14 @@ pub struct MovementModelRust {
     selection_width: f64,
     now_x: f64,
 
-    /// Parsed from `events`, when it changes.
     tracks: Vec<Track>,
     events_json: Vec<Value>,
     rows: Vec<Row>,
-    /// Each row's path in the drawing, for picking.
     drawn: Vec<Vec<(f64, f64)>>,
     hour_counts: Vec<usize>,
-    pending: bool,
+    rebuild_pending: bool,
 }
 
-/// One row, whatever the view; roles a view doesn't use stay empty.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Row {
     id: String,
@@ -261,8 +212,7 @@ const ROLES: &[&str] = &[
     "zones",
     "attribute",
 ];
-/// Qt's first role for models' own.
-const USER_ROLE: i32 = 0x0100;
+const QT_USER_ROLE: i32 = 0x0100;
 
 fn colour(hex: &str) -> QColor {
     QColor::try_from(hex).unwrap_or_default()
@@ -303,7 +253,6 @@ impl Row {
     }
 }
 
-/// Everything a view shows, from its inputs.
 pub struct Built {
     pub rows: Vec<Row>,
     pub drawn: Vec<Vec<(f64, f64)>>,
@@ -325,12 +274,10 @@ pub struct Inputs<'a> {
     pub now: f64,
 }
 
-/// Arrowheads in proportion to the drawing, within reason.
 fn arrow_size(w: f64, h: f64) -> f64 {
     (w.min(h) * 0.025).clamp(6.0, 14.0)
 }
 
-/// The rows and summary a view shows, from its inputs.
 #[allow(clippy::many_single_char_names)]
 pub fn build(i: &Inputs) -> Built {
     let (w, h) = i.size;
@@ -361,10 +308,10 @@ pub fn build(i: &Inputs) -> Built {
                     label: t.label.clone(),
                     sub_label: t.sub_label.clone(),
                     colour: colour(&t.label),
-                    path: movement::smooth_svg(&pts),
+                    path: movement::catmull_rom_svg(&pts),
                     arrow: movement::arrow_svg(&pts, arrow_size(w, h)),
-                    start_point: pts.first().copied().unwrap_or((-1.0, -1.0)),
-                    end_point: pts.last().copied().unwrap_or((-1.0, -1.0)),
+                    start_point: pts.first().copied().unwrap_or(NOWHERE),
+                    end_point: pts.last().copied().unwrap_or(NOWHERE),
                     has_path: !pts.is_empty(),
                     start_time: t.start,
                     end_time: t.end.unwrap_or(-1.0),
@@ -413,9 +360,9 @@ pub fn build(i: &Inputs) -> Built {
                     bbox: (b[0] * w, b[1] * h, b[2] * w, b[3] * h),
                     kind: s.kind,
                     start_time: s.time,
-                    offset: s.offset,
+                    offset: s.seconds_into_clip,
                     score: s.score,
-                    area: s.area,
+                    area: s.frame_share,
                     zones: s.zones.join(", "),
                     attribute: s.attribute,
                     ..Row::default()
@@ -462,7 +409,7 @@ impl cxx_qt::Initialize for qobject::MovementModel {
                 let list = events.as_array().cloned().unwrap_or_default();
                 this.as_mut().rust_mut().tracks = movement::tracks(&events);
                 this.as_mut().rust_mut().events_json = list;
-                this.schedule();
+                this.rebuild_once_every_input_is_set();
             })
             .release();
         self.as_mut()
@@ -476,12 +423,12 @@ impl cxx_qt::Initialize for qobject::MovementModel {
                 let events = Value::Array(list.clone());
                 this.as_mut().rust_mut().tracks = movement::tracks(&events);
                 this.as_mut().rust_mut().events_json = list;
-                this.schedule();
+                this.rebuild_once_every_input_is_set();
             })
             .release();
         macro_rules! rebuild_on {
             ($($signal:ident),*) => {$(
-                self.as_mut().$signal(|this| this.schedule()).release();
+                self.as_mut().$signal(|this| this.rebuild_once_every_input_is_set()).release();
             )*};
         }
         rebuild_on!(
@@ -501,14 +448,13 @@ impl cxx_qt::Initialize for qobject::MovementModel {
 }
 
 impl qobject::MovementModel {
-    /// Rebuild once, after every input a QML change sets is set.
-    fn schedule(mut self: Pin<&mut Self>) {
-        if self.rust().pending {
+    fn rebuild_once_every_input_is_set(mut self: Pin<&mut Self>) {
+        if self.rust().rebuild_pending {
             return;
         }
-        self.as_mut().rust_mut().pending = true;
+        self.as_mut().rust_mut().rebuild_pending = true;
         let _ = self.qt_thread().queue(|mut this| {
-            this.as_mut().rust_mut().pending = false;
+            this.as_mut().rust_mut().rebuild_pending = false;
             this.rebuild();
         });
     }
@@ -532,8 +478,7 @@ impl qobject::MovementModel {
         });
         let int = |n: usize| i32::try_from(n).unwrap_or(i32::MAX);
         if built.rows != self.rust().rows {
-            // SAFETY: the reset brackets the change to the rows, on the Qt
-            // thread, as QAbstractItemModel requires.
+            // SAFETY: the reset brackets the change to the rows, on the Qt thread, as QAbstractItemModel requires.
             unsafe { self.as_mut().begin_reset_model() };
             self.as_mut().rust_mut().rows = built.rows;
             // SAFETY: as above, closing the reset.
@@ -554,7 +499,7 @@ impl qobject::MovementModel {
 
     pub fn nearest(&self, x: f64, y: f64) -> QString {
         let r = self.rust();
-        movement::nearest(&r.drawn, (x, y), PICK)
+        movement::nearest(&r.drawn, (x, y), PICK_WITHIN_PIXELS)
             .and_then(|i| r.rows.get(i))
             .map_or_else(QString::default, |row| QString::from(row.id.as_str()))
     }
@@ -597,7 +542,7 @@ impl qobject::MovementModel {
             .find(|t| t.id == id)
             .and_then(|t| movement::position_at(&t.points, time))
             .map_or_else(
-                || QPointF::new(-1.0, -1.0),
+                || QPointF::new(NOWHERE.0, NOWHERE.1),
                 |(x, y)| QPointF::new(x * r.draw_width, y * r.draw_height),
             )
     }
@@ -624,7 +569,7 @@ impl qobject::MovementModel {
 
     pub fn data(&self, index: &QModelIndex, role: i32) -> QVariant {
         let row = usize::try_from(index.row()).ok();
-        let name = usize::try_from(role - USER_ROLE)
+        let name = usize::try_from(role - QT_USER_ROLE)
             .ok()
             .and_then(|r| ROLES.get(r));
         match (row.and_then(|r| self.rust().rows.get(r)), name) {
@@ -635,7 +580,7 @@ impl qobject::MovementModel {
 
     pub fn role_names(&self) -> QHash<QHashPair_i32_QByteArray> {
         let mut roles = QHash::<QHashPair_i32_QByteArray>::default();
-        for (n, name) in (USER_ROLE..).zip(ROLES) {
+        for (n, name) in (QT_USER_ROLE..).zip(ROLES) {
             roles.insert(n, QByteArray::from(*name));
         }
         roles
@@ -706,6 +651,16 @@ mod tests {
             build(&inputs("other", &tracks, &tl)).rows,
             Vec::<Row>::new()
         );
+    }
+
+    #[test]
+    fn now_is_off_the_chart_on_another_day() {
+        let none = Value::Null;
+        let mut i = inputs("hours", &[], &none);
+        i.now = i.filter.day + 86_400.0;
+        assert_eq!(build(&i).now_x, -1.0);
+        i.now = i.filter.day - 1.0;
+        assert_eq!(build(&i).now_x, -1.0);
     }
 
     #[test]

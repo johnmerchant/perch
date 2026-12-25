@@ -11,7 +11,6 @@ import dev.johnmerchant.perch
 FormCard.FormCardPage {
     id: page
     title: qsTr("Settings")
-    /// Test hook: scrolled to the end.
     property bool atEnd: false
     Binding {
         target: page.flickable

@@ -1,18 +1,8 @@
 #!/usr/bin/env bash
-# One bridge to each thing outside Perch, used by whoever needs it, in place
-# of a copy in every feature:
-#
-# - a Qt class is bound (`type QWindow;`) in one file's cxx-qt bridge. Others
-#   name that one: `type QWindow = crate::native::ffi::QWindow;`
-# - D-Bus is spoken in src/bus.rs alone: connections, calls, names, waiting;
-# - no run of LINES lines of Rust is in two places (tests, imports and
-#   attributes aside).
-#
-#   tools/one-bridge.sh [DIR]     (CI runs this; DIR is another checkout)
 set -euo pipefail
 cd "${1:-$(dirname "$0")/..}"
 
-LINES_ALIKE=8
+too_many_lines_alike=8
 failed=0
 fault() { echo "error: $1" >&2; failed=1; }
 
@@ -33,20 +23,19 @@ while IFS=: read -r file _; do
     [ "$file" = src/bus.rs ] || fault "$file speaks D-Bus itself. Use src/bus.rs, and add there what it lacks."
 done < <(grep -l -E "$bus" $files || true)
 
-# Windows of lines, trimmed, seen before in another place.
 while read -r first second count; do
     fault "$first and $second have $count lines alike. Share them."
-done < <(awk -v n="$LINES_ALIKE" '
+done < <(awk -v n="$too_many_lines_alike" '
+    function nothing_to_share(line) {
+        return line == "" || line ~ /^\/\// || line ~ /^[\])},;(]+$/ || line ~ /^(pub )?use / ||
+            line ~ /^#!?\[/ || line ~ /^(mut )?[a-z_]+(: [&A-Z][^=]*)?,$/ || line ~ /^(include!|type |clippy::|unsafe_code|extern |unsafe extern|impl cxx_qt::)/
+    }
     FNR == 1 { tests = 0; held = 0; skip = 0 }
     /^#\[cfg\(test\)\]/ { tests = 1 }
     tests { next }
     {
         line = $0; gsub(/^[ \t]+|[ \t]+$/, "", line)
-        # Nothing to share: blank, comments, closing brackets, imports,
-        # attributes, arguments and the parts every bridge must spell out.
-        if (line == "" || line ~ /^\/\// || line ~ /^[\])},;(]+$/ || line ~ /^(pub )?use / ||
-            line ~ /^#!?\[/ || line ~ /^(mut )?[a-z_]+(: [&A-Z][^=]*)?,$/ || line ~ /^(include!|type |clippy::|unsafe_code|extern |unsafe extern|impl cxx_qt::)/)
-            next
+        if (nothing_to_share(line)) next
         held++
         text[held % n] = line; at[held % n] = FNR
         if (held < n) next
@@ -56,8 +45,8 @@ done < <(awk -v n="$LINES_ALIKE" '
         if (key in seen) {
             split(seen[key], was, ":")
             pair = was[1] " " FILENAME
-            # Carry on a run rather than report it line by line.
-            if (pair == run && held == runheld + 1) { len++ }
+            carries_on_the_run = pair == run && held == runheld + 1
+            if (carries_on_the_run) { len++ }
             else { if (run) print from, to, len; from = seen[key]; to = FILENAME ":" start; len = n }
             run = pair; runheld = held
         } else seen[key] = FILENAME ":" start

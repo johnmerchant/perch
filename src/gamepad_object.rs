@@ -1,16 +1,8 @@
-//! `GamepadPtz`: moves a PTZ camera with a gamepad while `active`. The
-//! device is open, and its thread runs, only then. The reading and the
-//! rules are in `gamepad`; its commands go straight to Frigate's event
-//! socket, not through QML, so a page going away cannot lose a stop.
-
-// cxx-qt's bridge needs `unsafe extern "C++"` and generates unsafe FFI glue,
-// and it takes no attribute on the bridge module, so the crate's
-// `unsafe_code = "deny"` is lifted for this file only. The generated code
-// also boxes the Rust struct.
 #![allow(
     unsafe_code,
     clippy::multiple_unsafe_ops_per_block,
-    clippy::unnecessary_box_returns
+    clippy::unnecessary_box_returns,
+    reason = "cxx-qt needs unsafe extern C++, generates unsafe glue and takes no attribute on its bridge"
 )]
 
 #[cxx_qt::bridge]
@@ -23,18 +15,13 @@ pub mod qobject {
     extern "RustQt" {
         #[qobject]
         #[qml_element]
-        /// The camera's page is shown and its window has the focus.
         #[qproperty(bool, active)]
         #[qproperty(QString, camera)]
-        /// The camera's presets, for the buttons: one a line.
         #[qproperty(QString, presets)]
         #[qproperty(bool, invert_pan, cxx_name = "invertPan")]
         #[qproperty(bool, invert_tilt, cxx_name = "invertTilt")]
-        /// Percent of a stick's travel that does nothing.
         #[qproperty(i32, dead_zone, cxx_name = "deadZone")]
-        /// The device in use, or "".
         #[qproperty(QString, device)]
-        /// There is one, but this user may not read it.
         #[qproperty(bool, denied)]
         type GamepadPtz = super::GamepadPtzRust;
     }
@@ -51,21 +38,17 @@ use cxx_qt_lib::QString;
 use std::sync::Arc;
 use std::thread::JoinHandle;
 
-/// The thread reading the device, for one camera. Dropping it stops the
-/// camera and lets go of the device.
-struct Reader {
+struct CameraMover {
     camera: String,
     control: Arc<Control>,
     thread: Option<JoinHandle<()>>,
 }
 
-impl Drop for Reader {
+impl Drop for CameraMover {
     fn drop(&mut self) {
         self.control.end();
-        // It is waiting, and ends at once: so the camera has been told to
-        // stop by the time the page is gone, or Perch quits.
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
+        if let Some(thread_that_stops_the_camera) = self.thread.take() {
+            let _ = thread_that_stops_the_camera.join();
         }
     }
 }
@@ -80,7 +63,7 @@ pub struct GamepadPtzRust {
     dead_zone: i32,
     device: QString,
     denied: bool,
-    reader: Option<Reader>,
+    mover: Option<CameraMover>,
 }
 
 impl cxx_qt::Initialize for qobject::GamepadPtz {
@@ -95,17 +78,16 @@ impl cxx_qt::Initialize for qobject::GamepadPtz {
 }
 
 impl qobject::GamepadPtz {
-    /// Start, change or end the reading to match the properties.
     fn update(mut self: Pin<&mut Self>) {
         let camera = self.camera().to_string();
         if !*self.active() || camera.is_empty() {
-            self.as_mut().rust_mut().reader = None;
+            self.as_mut().rust_mut().mover = None;
             return;
         }
         let options = Options {
             invert_pan: *self.invert_pan(),
             invert_tilt: *self.invert_tilt(),
-            dead_zone: *self.dead_zone(),
+            dead_zone_percent: *self.dead_zone(),
             presets: self
                 .presets()
                 .to_string()
@@ -113,18 +95,18 @@ impl qobject::GamepadPtz {
                 .map(str::to_owned)
                 .collect(),
         };
-        if let Some(reader) = &self.rust().reader {
-            if reader.camera == camera {
-                reader.control.set_options(options);
+        if let Some(mover) = &self.rust().mover {
+            if mover.camera == camera {
+                mover.control.set_options(options);
                 return;
             }
         }
-        self.as_mut().rust_mut().reader = None;
-        let reader = self.start(camera, options);
-        self.rust_mut().reader = reader;
+        self.as_mut().rust_mut().mover = None;
+        let mover = self.start(camera, options);
+        self.rust_mut().mover = mover;
     }
 
-    fn start(&self, camera: String, options: Options) -> Option<Reader> {
+    fn start(&self, camera: String, options: Options) -> Option<CameraMover> {
         let control = Arc::new(Control::new(options).ok()?);
         let qt_thread = self.qt_thread();
         let topic = format!("{camera}/ptz");
@@ -142,7 +124,7 @@ impl qobject::GamepadPtz {
             }
         });
         match thread {
-            Ok(thread) => Some(Reader {
+            Ok(thread) => Some(CameraMover {
                 camera,
                 control,
                 thread: Some(thread),
@@ -162,5 +144,30 @@ impl qobject::GamepadPtz {
         };
         self.as_mut().set_device(QString::from(device));
         self.set_denied(*status == Status::Denied);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::Duration;
+
+    #[test]
+    fn letting_go_of_the_camera_waits_until_it_was_told_to_stop() {
+        let stopped = Arc::new(AtomicBool::new(false));
+        let thread = std::thread::spawn({
+            let stopped = Arc::clone(&stopped);
+            move || {
+                std::thread::sleep(Duration::from_millis(50));
+                stopped.store(true, Ordering::SeqCst);
+            }
+        });
+        drop(CameraMover {
+            camera: "yard".to_owned(),
+            control: Arc::new(Control::new(Options::default()).unwrap()),
+            thread: Some(thread),
+        });
+        assert!(stopped.load(Ordering::SeqCst));
     }
 }

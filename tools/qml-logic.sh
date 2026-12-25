@@ -1,19 +1,9 @@
 #!/usr/bin/env bash
-# Keep logic out of QML: count the JavaScript in each qml/*.qml file and
-# fail if any count goes above its budget in tools/qml-logic.budget.
-# The budget only goes down: when a count drops, this fails until the budget
-# is lowered with --update, so the logic cannot creep back. See docs/qml.md.
-#
-#   tools/qml-logic.sh            check (CI runs this)
-#   tools/qml-logic.sh --update   write the current counts as the budget
 set -euo pipefail
 cd "$(dirname "$0")/.."
 budget=tools/qml-logic.budget
 
-# What counts, as grep -E patterns; "untyped" (functions without types on
-# every parameter and the return) is counted in count(). Comments are
-# stripped first.
-kinds=(function arrow loop json untyped var)
+counted_kinds=(function arrow loop json untyped var)
 declare -A pattern=(
     [function]='(^|[^.[:alnum:]_])function[[:space:]]*[[:alnum:]_]*[[:space:]]*\('
     [arrow]='=>'
@@ -26,10 +16,8 @@ strip_comments() {
     sed -E 's#^[[:space:]]*//.*##; s#[[:space:]]//[[:space:]].*##' "$1"
 }
 
-count() { # file kind
+count() {
     if [ "$2" = untyped ]; then
-        # Named functions missing a type on a parameter or on the return:
-        # function name(a: int, b: string): string
         strip_comments "$1" | perl -ne '
             next unless /(?:^|[^.\w])function\s+\w+\s*\(([^)]*)\)\s*(:\s*[\w.<>]+)?/;
             my ($params, $ret) = ($1, $2);
@@ -43,7 +31,7 @@ count() { # file kind
 
 current() {
     for f in qml/*.qml; do
-        for k in "${kinds[@]}"; do
+        for k in "${counted_kinds[@]}"; do
             n=$(count "$f" "$k")
             if [ "$n" -gt 0 ]; then printf '%s %s %s\n' "$f" "$k" "$n"; fi
         done
@@ -51,14 +39,12 @@ current() {
 }
 
 if [ "${1:-}" = --update ]; then
-    { echo "# JavaScript left in QML, per file: tools/qml-logic.sh. Only lower these."
-      current; } > "$budget"
-    echo "Wrote $budget"
+    current > "$budget"
+    echo "Wrote $budget. It only goes down: see that nothing in it rose."
     exit 0
 fi
 
 status=0
-# JavaScript files have no budget at all.
 if js=$(grep -l -E '^[[:space:]]*import[[:space:]]+"[^"]+\.m?js"' qml/*.qml); then
     echo "error: QML imports a JavaScript file; put the logic in Rust instead: $js"
     status=1
@@ -70,7 +56,7 @@ fi
 
 declare -A allowed=()
 while read -r f k n; do
-    case "$f" in ''|'#'*) continue ;; esac
+    [ -n "$f" ] || continue
     allowed["$f $k"]=$n
 done < "$budget"
 
@@ -84,7 +70,7 @@ while read -r f k n; do
             var) fix="Give the property a type (int, string, list<...>, a component) in place of var" ;;
             *) fix="Move the logic into Rust" ;;
         esac
-        echo "error: $f has $n $k (budget $max). $fix (docs/qml.md)."
+        echo "error: $f has $n $k (budget $max). $fix."
         status=1
     elif [ "$n" -lt "$max" ]; then
         echo "error: $f has $n $k, under its budget of $max. Lower it: tools/qml-logic.sh --update"

@@ -2,32 +2,23 @@ import QtQuick
 import QtQuick.Controls as Controls
 import org.kde.kirigami as Kirigami
 
-// A picture in a grid, with only its objects' icons and the time on it. What
-// else there is to know shows when it is hovered or focused, or, if
-// `captionHeight` leaves room, in two lines under it.
 Controls.ItemDelegate {
     id: tile
     property url picture
-    /// The objects' icons, comma-separated.
     property string icons
-    /// Along the bottom: on the left, and on the right.
     property string note
     property string detail
-    /// Everything about it, for the tooltip and screen readers.
     property string about
-    /// Marks in the top right corner.
     property string mark
     property color markColor: "white"
     property bool reviewed: false
-    /// The lines under the picture, and the height they have (0: none).
     property string caption
     property string captionDetail
     property real captionHeight: 0
 
-    /// Focused by the keyboard, so its tooltip shows.
-    property bool keyed: false
-    onActiveFocusChanged: if (!activeFocus) keyed = false
-    Keys.onReleased: keyed = true
+    property bool focusedByKeyboard: false
+    onActiveFocusChanged: if (!activeFocus) focusedByKeyboard = false
+    Keys.onReleased: focusedByKeyboard = true
     Keys.onReturnPressed: clicked()
     Keys.onEnterPressed: clicked()
 
@@ -36,7 +27,7 @@ Controls.ItemDelegate {
     hoverEnabled: true
     Accessible.name: about
     Controls.ToolTip.text: about
-    Controls.ToolTip.visible: hovered || visualFocus || keyed
+    Controls.ToolTip.visible: hovered || visualFocus || focusedByKeyboard
     Controls.ToolTip.delay: Kirigami.Units.toolTipDelay
 
     Column {

@@ -1,13 +1,8 @@
-//! `FrigateClient`, the one QML element that talks to Frigate: connecting
-//! and logging in, a generic authenticated `request`, downloads, URLs the
-//! media player can open, and the event socket's messages as a signal.
-//! Network calls run on background threads; results are queued back to the
-//! Qt thread.
-
-// cxx-qt's bridge needs `unsafe extern "C++"` and generates unsafe FFI glue,
-// and it takes no attribute on the bridge module, so the crate's
-// `unsafe_code = "deny"` is lifted for this file only.
-#![allow(unsafe_code, clippy::multiple_unsafe_ops_per_block)]
+#![allow(
+    unsafe_code,
+    clippy::multiple_unsafe_ops_per_block,
+    reason = "cxx-qt generates unsafe FFI glue and its bridge module takes no attribute"
+)]
 
 #[cxx_qt::bridge]
 pub mod qobject {
@@ -27,98 +22,61 @@ pub mod qobject {
     extern "RustQt" {
         #[qobject]
         #[qml_element]
-        /// The address in use: of the active server, home or away. Bound
-        /// to the old single-server setting, which becomes the first saved
-        /// server when there is no list yet.
         #[qproperty(QString, server_url, cxx_name = "serverUrl")]
         #[qproperty(QString, username)]
-        /// The saved servers' ids, in order; `serverField` tells the rest.
         #[qproperty(QStringList, server_ids, cxx_name = "serverIds")]
         #[qproperty(i32, server_count, cxx_name = "serverCount")]
-        /// The id of the server in use, or to connect to.
         #[qproperty(QString, active_server, cxx_name = "activeServer")]
-        /// Its name, or its host.
         #[qproperty(QString, server_name, cxx_name = "serverName")]
-        /// It has an away address as well as a home one...
         #[qproperty(bool, two_addresses, cxx_name = "twoAddresses")]
-        /// ...and the away one is in use.
         #[qproperty(bool, away)]
         #[qproperty(QString, version)]
         #[qproperty(QString, error)]
         #[qproperty(bool, busy)]
         #[qproperty(bool, connected)]
-        /// Frigate asked for a login and no saved password worked.
         #[qproperty(bool, needs_login, cxx_name = "needsLogin")]
-        /// The event socket is open.
         #[qproperty(bool, online)]
-        /// Frigate's `/api/config`, as JSON.
         #[qproperty(QString, config_json, cxx_name = "configJson")]
-        /// Camera names in the order Frigate's UI shows them.
         #[qproperty(QStringList, cameras)]
-        /// Labels any camera tracks.
         #[qproperty(QStringList, labels)]
-        /// Frigate has a GenAI provider for chat (Ask, VLM watches).
         #[qproperty(bool, chat_available, cxx_name = "chatAvailable")]
-        /// The provider and model that answer in Ask, or "".
         #[qproperty(QString, chat_model, cxx_name = "chatModel")]
-        /// What to ask about first: {label, camera (its shown name)}.
         #[qproperty(QVariant, chat_questions, cxx_name = "chatQuestions")]
-        /// ... for object descriptions and review summaries.
         #[qproperty(bool, descriptions_available, cxx_name = "descriptionsAvailable")]
         #[qproperty(bool, semantic_search, cxx_name = "semanticSearch")]
-        /// Frigate recognises faces: the People page.
         #[qproperty(bool, face_recognition, cxx_name = "faceRecognition")]
-        /// Frigate reads license plates.
         #[qproperty(bool, plate_recognition, cxx_name = "plateRecognition")]
-        /// Per camera: {config: {detect, record, ...}, motion, objects,
-        /// objectCount}, from the event socket.
         #[qproperty(QVariant, camera_state, cxx_name = "cameraState")]
-        /// Unreviewed alerts and detections in the last 24 hours.
         #[qproperty(i32, unreviewed_alerts, cxx_name = "unreviewedAlerts")]
         #[qproperty(i32, unreviewed_detections, cxx_name = "unreviewedDetections")]
-        /// Count the unreviewed alerts since this time (Unix seconds) as
-        /// `newAlerts`; 0 not to.
         #[qproperty(f64, alerts_since, cxx_name = "alertsSince", READ, WRITE = set_alerts_since, NOTIFY)]
         #[qproperty(i32, new_alerts, cxx_name = "newAlerts")]
-        /// Review segments seen on the event socket, newest first.
         #[qproperty(QVariant, recent_reviews, cxx_name = "recentReviews")]
-        /// Frigate's latest stats.
         #[qproperty(QVariant, stats)]
-        /// The notification settings: which kinds, cameras left out
-        /// (comma-separated), and whether they are paused.
         #[qproperty(bool, notify_alerts, cxx_name = "notifyAlerts")]
         #[qproperty(bool, notify_detections, cxx_name = "notifyDetections")]
         #[qproperty(QString, muted_cameras, cxx_name = "mutedCameras")]
         #[qproperty(bool, notifications_paused, cxx_name = "notificationsPaused")]
-        /// What to call a review item with no objects ("Motion", translated).
         #[qproperty(QString, motion_text, cxx_name = "motionText")]
-        /// The day's review items as the tray applet shows them (see
-        /// `frigate::tray_item`), newest first.
         #[qproperty(QVariant, tray_recent, cxx_name = "trayRecent")]
         type FrigateClient = super::FrigateClientRust;
 
-        /// Fetch the day's review items, and their thumbnails, for the tray.
         #[qinvokable]
         #[cxx_name = "refreshTray"]
         fn refresh_tray(self: Pin<&mut Self>);
 
-        /// A review item as the tray applet shows it.
         #[qinvokable]
         #[cxx_name = "trayItem"]
         fn tray_item(&self, review: &QVariant, thumb: &QString) -> QVariant;
 
-        /// The cameras as the tray applet shows them: {name, title, live,
-        /// main, aspect}; `main` is the stream for a camera on its own.
         #[qinvokable]
         #[cxx_name = "trayCameras"]
         fn tray_cameras(&self, cameras: &QStringList, quality: &QString) -> QVariant;
 
-        /// Zone names on `camera`, or on every camera when it is "".
         #[qinvokable]
         #[cxx_name = "zonesFor"]
         fn zones_for(&self, camera: &QString) -> QStringList;
 
-        /// The camera's friendly name, or its name made readable.
         #[qinvokable]
         #[cxx_name = "cameraName"]
         fn camera_name(&self, camera: &QString) -> QString;
@@ -127,17 +85,14 @@ pub mod qobject {
         #[cxx_name = "labelName"]
         fn label_name(&self, label: &QString) -> QString;
 
-        /// `cameraName` of each camera.
         #[qinvokable]
         #[cxx_name = "cameraNames"]
         fn camera_names(&self, cameras: &QStringList) -> QStringList;
 
-        /// `labelName` of each label (or zone).
         #[qinvokable]
         #[cxx_name = "labelNames"]
         fn label_names(&self, labels: &QStringList) -> QStringList;
 
-        /// Labels or zones as one line: "Front Yard, Driveway".
         #[qinvokable]
         #[cxx_name = "labelNamesText"]
         fn label_names_text(&self, labels: &QStringList) -> QString;
@@ -146,98 +101,69 @@ pub mod qobject {
         #[cxx_name = "labelIcon"]
         fn label_icon(&self, label: &QString) -> QString;
 
-        /// A review item's objects and sounds, as shown; "" for motion only.
         #[qinvokable]
         #[cxx_name = "labelsText"]
         fn labels_text(&self, item: &QVariant) -> QString;
 
-        /// A file path from the API (thumb_path, ...) as a path on the server.
         #[qinvokable]
         #[cxx_name = "filePath"]
         fn file_path(&self, disk_path: &QString) -> QString;
 
-        /// A query string (`?a=1&b=2`) from an object, without empty values
-        /// and "all".
         #[qinvokable]
         fn query(&self, params: &QVariant) -> QString;
 
-        /// An image from Frigate, through the local proxy that adds the
-        /// login token; empty for no path.
         #[qinvokable]
         fn image(&self, path: &QString) -> QUrl;
 
-        /// The camera's live video at `quality` ("auto", "main" or "sub"),
-        /// shown `large` (on its own) or small (in a grid): the stream to
-        /// open, then the camera's other stream to fall back to.
         #[qinvokable]
         #[cxx_name = "cameraLiveUrls"]
         fn camera_live_urls(&self, camera: &QString, quality: &QString, large: bool)
             -> QStringList;
 
-        /// A camera's go2rtc streams, the main one first, one a line.
         #[qinvokable]
         #[cxx_name = "liveStreamNames"]
         fn live_stream_names(&self, camera: &QString) -> QString;
 
-        /// The shape of a camera's picture (width over height), or 0.
         #[qinvokable]
         #[cxx_name = "cameraAspect"]
         fn camera_aspect(&self, camera: &QString) -> f64;
 
-        /// The size Frigate detects at ("1280×720"), or "".
         #[qinvokable]
         #[cxx_name = "detectSize"]
         fn detect_size(&self, camera: &QString) -> QString;
 
-        /// The frames a second Frigate is set to look at, or 0.
         #[qinvokable]
         #[cxx_name = "detectFps"]
         fn detect_fps(&self, camera: &QString) -> i32;
 
-        /// One of a camera's rates in `stats` ("detection_fps"), to one
-        /// decimal, or -1 when Frigate doesn't say.
         #[qinvokable]
         #[cxx_name = "cameraRate"]
-        fn camera_rate(&self, stats: &QVariant, camera: &QString, rate: &QString) -> f64;
+        fn camera_rate(&self, bound_stats: &QVariant, camera: &QString, rate: &QString) -> f64;
 
-        /// Frigate's word for a camera's connection in `stats` ("excellent",
-        /// "fair", "poor" or "unusable"), or "" when it gives none or the
-        /// camera is offline or off.
         #[qinvokable]
         #[cxx_name = "cameraConnection"]
-        fn camera_connection(&self, stats: &QVariant, camera: &QString) -> QString;
+        fn camera_connection(&self, bound_stats: &QVariant, camera: &QString) -> QString;
 
-        /// Which video codecs this system's media player decodes; live
-        /// streams are asked for only those.
         #[qinvokable]
         #[cxx_name = "setVideoCodecs"]
         fn set_video_codecs(&self, h264: bool, h265: bool);
 
-        /// The live stream at `url` failed because it needs a codec this
-        /// system cannot decode.
         #[qinvokable]
         #[cxx_name = "liveUnplayable"]
         fn live_unplayable(&self, url: &QUrl) -> bool;
 
-        /// The last picture of `camera` kept on this computer, to show while
-        /// its video connects, or empty. Asking has a newer one fetched, at
-        /// most once a minute.
         #[qinvokable]
         #[cxx_name = "lastPicture"]
         fn last_picture(&self, camera: &QString) -> QUrl;
 
-        /// When it was taken (Unix seconds), or 0.
         #[qinvokable]
         #[cxx_name = "lastPictureTime"]
         fn last_picture_time(&self, camera: &QString) -> f64;
 
-        /// Why the live stream at `url` last failed to open; empty if it
-        /// has not.
         #[qinvokable]
         #[cxx_name = "liveProblem"]
         fn live_problem(&self, url: &QUrl) -> QString;
 
-        /// Recorded video between two times, best source first.
         #[qinvokable]
         #[cxx_name = "recordingSources"]
         fn recording_sources(&self, camera: &QString, start: f64, end: f64) -> QStringList;
@@ -246,13 +172,15 @@ pub mod qobject {
         #[cxx_name = "hasPtz"]
         fn has_ptz(&self, camera: &QString) -> bool;
 
-        /// A camera feature (detect, recordings, snapshots, ...) is on in
-        /// `state` (`cameraState`, passed in so a binding follows it).
         #[qinvokable]
         #[cxx_name = "cameraFeature"]
-        fn camera_feature(&self, state: &QVariant, camera: &QString, feature: &QString) -> bool;
+        fn camera_feature(
+            &self,
+            bound_state: &QVariant,
+            camera: &QString,
+            feature: &QString,
+        ) -> bool;
 
-        /// Turn a camera feature on or off; `errorRaised` if Frigate refuses.
         #[qinvokable]
         #[cxx_name = "setFeature"]
         fn set_feature(self: Pin<&mut Self>, camera: &QString, feature: &QString, on: bool);
@@ -260,23 +188,18 @@ pub mod qobject {
         #[cxx_name = "setAlertsSince"]
         fn set_alerts_since(self: Pin<&mut Self>, value: f64);
 
-        /// Ask Frigate again for the unreviewed counts.
         #[qinvokable]
         #[cxx_name = "refreshSummary"]
         fn refresh_summary(self: Pin<&mut Self>);
 
-        /// Mark review items reviewed, then refresh the counts.
         #[qinvokable]
         #[cxx_name = "markReviewed"]
         fn mark_reviewed(self: Pin<&mut Self>, ids: &QStringList);
 
-        /// Review items as ListModel rows: the item, and what its tile
-        /// shows (see `frigate::review_row`).
         #[qinvokable]
         #[cxx_name = "reviewRows"]
         fn review_rows(&self, items: &QVariant) -> QVariant;
 
-        /// A review item is in a list filtered by these ("" for any).
         #[qinvokable]
         #[cxx_name = "reviewMatches"]
         fn review_matches(
@@ -288,171 +211,134 @@ pub mod qobject {
             zone: &QString,
         ) -> bool;
 
-        /// The ids of the review items not yet reviewed.
         #[qinvokable]
         #[cxx_name = "unreviewedIds"]
         fn unreviewed_ids(&self, items: &QVariant) -> QStringList;
 
-        /// The objects in `list` whose `key` is `value`.
         #[qinvokable]
         #[cxx_name = "filterBy"]
         fn filter_by(&self, list: &QVariant, key: &QString, value: &QString) -> QVariant;
 
-        /// The start of the next review item after `position` (`direction`
-        /// 1) or the one before it (-1), from `reviews`; -1 if none.
         #[qinvokable]
         #[cxx_name = "nextReviewStart"]
         fn next_review_start(&self, reviews: &QVariant, position: f64, direction: i32) -> f64;
 
-        /// The local midnight starting `ts`'s day (seconds since the epoch).
         #[qinvokable]
         #[cxx_name = "localMidnight"]
-        fn local_midnight(&self, ts: f64) -> f64;
+        fn local_midnight(&self, epoch_seconds: f64) -> f64;
 
-        /// A tracked object's sub-label, or "".
         #[qinvokable]
         #[cxx_name = "subLabel"]
         fn sub_label(&self, event: &QVariant) -> QString;
 
-        /// A tracked object's recognised license plate, or "".
         #[qinvokable]
         fn plate(&self, event: &QVariant) -> QString;
 
-        /// A tracked object's best score, 0 to 1 (0 if none).
         #[qinvokable]
         #[cxx_name = "eventScore"]
         fn event_score(&self, event: &QVariant) -> f64;
 
-        /// How long a tracked object was followed (seconds); -1 if it is.
         #[qinvokable]
         #[cxx_name = "eventDuration"]
         fn event_duration(&self, event: &QVariant) -> f64;
 
-        /// A list (of strings or objects) as text to show.
         #[qinvokable]
         fn texts(&self, list: &QVariant) -> QStringList;
 
-        /// `list` (an array of objects) sorted by each one's `key`.
         #[qinvokable]
         #[cxx_name = "sortBy"]
         fn sort_by(&self, list: &QVariant, key: &QString, descending: bool) -> QVariant;
 
-        /// Some object in `list` has a true `key`.
         #[qinvokable]
         #[cxx_name = "anyOf"]
         fn any_of(&self, list: &QVariant, key: &QString) -> bool;
 
-        /// `/api/events/explore`'s tracked objects as ListModel rows, one
-        /// per label (see `frigate::label_rows`).
         #[qinvokable]
         #[cxx_name = "labelRows"]
         fn label_rows(&self, events: &QVariant) -> QVariant;
 
-        /// Each item of `list` as {`role`: item}, for a ListModel's append.
         #[qinvokable]
         #[cxx_name = "wrapEach"]
         fn wrap_each(&self, list: &QVariant, role: &QString) -> QVariant;
 
-        /// `text` as "yyyy-MM-dd HH:mm:ss" in local time, in seconds since
-        /// the epoch; NaN if it isn't one.
         #[qinvokable]
         #[cxx_name = "parseLocalTime"]
         fn parse_local_time(&self, text: &QString) -> f64;
 
-        /// `ts` (seconds since the epoch) as "yyyy-MM-dd HH:mm:ss" in local
-        /// time, for typing over.
         #[qinvokable]
         #[cxx_name = "formatLocalTime"]
-        fn format_local_time(&self, ts: f64) -> QString;
+        fn format_local_time(&self, epoch_seconds: f64) -> QString;
 
-        /// Calendar days from `ts` (seconds since the epoch) to today, in
-        /// local time: 0 today, 1 yesterday.
         #[qinvokable]
         #[cxx_name = "daysAgo"]
-        fn days_ago(&self, ts: f64) -> i64;
+        fn days_ago(&self, epoch_seconds: f64) -> i64;
 
-        /// `camera` is in `muted`, a comma-separated list (the setting,
-        /// passed in so a binding follows it).
         #[qinvokable]
         #[cxx_name = "isCameraMuted"]
-        fn is_camera_muted(&self, muted: &QString, camera: &QString) -> bool;
+        fn is_camera_muted(&self, muted_setting: &QString, camera: &QString) -> bool;
 
-        /// `muted` with `camera` muted or not.
         #[qinvokable]
         #[cxx_name = "withCameraMuted"]
-        fn with_camera_muted(&self, muted: &QString, camera: &QString, on: bool) -> QString;
+        fn with_camera_muted(&self, muted_setting: &QString, camera: &QString, on: bool)
+            -> QString;
 
-        /// Whether this copy can put pictures on the lock screen (see
-        /// `lock`).
         #[qinvokable]
         #[cxx_name = "lockScreenAvailable"]
         fn lock_screen_available(&self) -> bool;
 
-        /// Those of `cameras` that `chosen` (the setting) allows on the lock
-        /// screen, for the server in use.
         #[qinvokable]
         #[cxx_name = "lockScreenCameras"]
-        fn lock_screen_cameras(&self, chosen: &QString, cameras: &QStringList) -> QStringList;
+        fn lock_screen_cameras(
+            &self,
+            chosen_setting: &QString,
+            cameras: &QStringList,
+        ) -> QStringList;
 
-        /// Whether `chosen` allows `camera`, of the server in use.
         #[qinvokable]
         #[cxx_name = "onLockScreen"]
-        fn on_lock_screen(&self, chosen: &QString, camera: &QString) -> bool;
+        fn on_lock_screen(&self, chosen_setting: &QString, camera: &QString) -> bool;
 
-        /// `chosen` with `camera`, of the server in use, allowed or not.
         #[qinvokable]
         #[cxx_name = "withOnLockScreen"]
-        fn with_on_lock_screen(&self, chosen: &QString, camera: &QString, on: bool) -> QString;
+        fn with_on_lock_screen(
+            &self,
+            chosen_setting: &QString,
+            camera: &QString,
+            on: bool,
+        ) -> QString;
 
-        /// Let the lock screen show these cameras and no others; none turns
-        /// it off.
         #[qinvokable]
         #[cxx_name = "allowOnLockScreen"]
         fn allow_on_lock_screen(&self, cameras: &QStringList);
 
-        /// The colour a label's paths are drawn in: the one chosen in
-        /// `colours` (the setting, `label=#rrggbb` pairs), else its own.
         #[qinvokable]
         #[cxx_name = "labelColour"]
-        fn label_colour(&self, colours: &QString, label: &QString) -> QColor;
+        fn label_colour(&self, colours_setting: &QString, label: &QString) -> QColor;
 
-        /// A colour has been chosen for `label` in `colours`.
         #[qinvokable]
         #[cxx_name = "labelColourChosen"]
-        fn label_colour_chosen(&self, colours: &QString, label: &QString) -> bool;
+        fn label_colour_chosen(&self, colours_setting: &QString, label: &QString) -> bool;
 
-        /// `colours` with `label`'s colour set, or back to its own when
-        /// `colour` is "".
         #[qinvokable]
         #[cxx_name = "withLabelColour"]
         fn with_label_colour(
             &self,
-            colours: &QString,
+            colours_setting: &QString,
             label: &QString,
             colour: &QString,
         ) -> QString;
 
-        /// Connect to the active server, at whichever of its addresses
-        /// answers, logging in with the password saved for its user if
-        /// Frigate asks for one.
         #[qinvokable]
         #[cxx_name = "connectToServer"]
         fn connect_to_server(self: Pin<&mut Self>);
 
-        /// A saved server's `field`: name, title (its name or host),
-        /// local, remote, user, or headers (`Name: value` lines, from the
-        /// secret store). Empty for an unknown id.
         #[qinvokable]
         #[cxx_name = "serverField"]
         fn server_field(&self, id: &QString, field: &QString) -> QString;
 
-        /// The host (and port) of an address.
         #[qinvokable]
         fn host(&self, url: &QString) -> QString;
 
-        /// Save a server (a new one when `id` is empty) and make it the
-        /// active one; its headers go to the secret store. The server's id,
-        /// or "" with `error` set if something is wrong.
         #[qinvokable]
         #[cxx_name = "saveServer"]
         fn save_server(
@@ -465,37 +351,23 @@ pub mod qobject {
             headers: &QString,
         ) -> QString;
 
-        /// Forget a server, its password and its headers.
         #[qinvokable]
         #[cxx_name = "removeServer"]
         fn remove_server(self: Pin<&mut Self>, id: &QString);
 
-        /// Leave the server in use for another and connect to it.
         #[qinvokable]
         #[cxx_name = "switchServer"]
         fn switch_server(self: Pin<&mut Self>, id: &QString);
 
-        /// Log in as `username` and connect; `remember` saves the password
-        /// in the desktop's secret store (KWallet).
         #[qinvokable]
         fn login(self: Pin<&mut Self>, password: &QString, remember: bool);
 
-        /// Disconnect; `forget` also deletes the saved password.
         #[qinvokable]
         fn logout(self: Pin<&mut Self>, forget: bool);
 
-        /// Send `method` to `path` (with its query) on Frigate, with an
-        /// optional JSON body. Answers with `replied(id, status, body)`;
-        /// status 0 means the request never got an answer.
         #[qinvokable]
         fn request(self: Pin<&mut Self>, method: &QString, path: &QString, body: &QString) -> i32;
 
-        /// Like `request`, for a response that comes a line at a time
-        /// (Frigate's chat streams newline-delimited JSON), or that may take
-        /// minutes to start (generative AI): each line is a
-        /// `streamed(id, line)` as it arrives, then `replied(id, status, "")`
-        /// at the end. A refused request replies with its body, as `request`
-        /// does, and no lines.
         #[qinvokable]
         #[cxx_name = "streamRequest"]
         fn stream_request(
@@ -505,65 +377,47 @@ pub mod qobject {
             body: &QString,
         ) -> i32;
 
-        /// A local file for something to share, named `name` (made safe),
-        /// in the cache's share folder, as a file:// URL for `download`.
-        /// Files shared over a day ago are cleared out.
         #[qinvokable]
         #[cxx_name = "sharePath"]
         fn share_path(&self, name: &QString) -> QString;
 
-        /// Stop a `streamRequest` at its next line; it replies with status 0.
         #[qinvokable]
         #[cxx_name = "cancelRequest"]
         fn cancel_request(&self, id: i32);
 
-        /// Save `path` to the local file `dest`, or to the cache when it is
-        /// empty. Answers with `downloaded(id, ok, fileUrl or error)`.
         #[qinvokable]
         fn download(self: Pin<&mut Self>, path: &QString, dest: &QString) -> i32;
 
-        /// Publish to Frigate's event socket (e.g. `onConnect`).
         #[qinvokable]
         fn publish(self: Pin<&mut Self>, topic: &QString, payload: &QString);
 
-        /// A URL for QML images: straight to Frigate (the QML network access
-        /// manager adds the token).
         #[qinvokable]
         #[cxx_name = "apiUrl"]
         fn api_url(&self, path: &QString) -> QUrl;
 
-        /// A URL the media player can open for a Frigate path, through the
-        /// loopback proxy.
         #[qinvokable]
         #[cxx_name = "mediaUrl"]
         fn media_url(&self, path: &QString) -> QUrl;
 
-        /// A go2rtc stream's live video, as an endless MP4 through the proxy.
         #[qinvokable]
         #[cxx_name = "liveUrl"]
         fn live_url(&self, stream: &QString) -> QUrl;
 
-        /// An environment variable, for test hooks.
         #[qinvokable]
         fn env(&self, name: &QString) -> QString;
 
-        /// The `PERCH_PAGE` test hook as [kind, argument]: "ask:who?" is
-        /// ["ask", "who?"]; empty when unset.
         #[qinvokable]
         #[cxx_name = "testPage"]
         fn test_page(&self) -> QStringList;
 
-        /// The last part of a path or URL: the file's name.
         #[qinvokable]
         #[cxx_name = "fileName"]
         fn file_name(&self, path: &QString) -> QString;
 
-        /// Started by the session at login (`--background`): stay in the tray.
         #[qinvokable]
         #[cxx_name = "startedInBackground"]
         fn started_in_background(&self) -> bool;
 
-        /// Whether perch starts when the user logs in.
         #[qinvokable]
         fn autostart(&self) -> bool;
 
@@ -571,25 +425,18 @@ pub mod qobject {
         #[cxx_name = "setAutostart"]
         fn set_autostart(&self, enabled: bool) -> bool;
 
-        /// Hand a Wayland activation token (from a notification or another
-        /// launch) to Qt, so the next window activation is allowed.
         #[qinvokable]
         #[cxx_name = "setActivationToken"]
-        fn set_activation_token(&self, token: &QString);
+        fn set_activation_token(&self, wayland_token: &QString);
 
-        /// The GPL's full text, for the About page.
         #[qinvokable]
         #[cxx_name = "licenseText"]
         fn license_text(&self) -> QString;
 
-        /// Who made Perch, for the About page's authors: the author, then
-        /// each contributor, with these tasks (see `about`).
         #[qinvokable]
         #[cxx_name = "aboutPeople"]
         fn about_people(&self, author_task: &QString, contributor_task: &QString) -> QVariant;
 
-        /// What the Plasma tray applet shows (see `perch --tray-status`), as
-        /// JSON: connection, cameras, unreviewed alerts, recent reviews.
         #[qinvokable]
         #[cxx_name = "setTrayState"]
         fn set_tray_state(&self, json: &QString);
@@ -603,50 +450,37 @@ pub mod qobject {
         #[qsignal]
         fn downloaded(self: Pin<&mut Self>, id: i32, ok: bool, result: QString);
 
-        /// A review segment started, changed or ended: {type, before, after}.
         #[qsignal]
         #[cxx_name = "reviewUpdate"]
         fn review_update(self: Pin<&mut Self>, update: QVariant);
 
-        /// A VLM watch saw what it was asked to look for: {camera,
-        /// condition, message, reasoning, job_id}.
         #[qsignal]
         #[cxx_name = "watchTriggered"]
         fn watch_triggered(self: Pin<&mut Self>, event: QVariant);
 
-        /// A tracked object's generative AI description changed:
-        /// {id, description}.
         #[qsignal]
         #[cxx_name = "descriptionUpdated"]
         fn description_updated(self: Pin<&mut Self>, update: QVariant);
 
-        /// A review item to notify about (see `frigate::worth_notifying`),
-        /// with the popup's picture and its thumbnail as local file URLs, or "".
         #[qsignal]
         #[cxx_name = "notifyReview"]
         fn notify_review(self: Pin<&mut Self>, item: QVariant, image: QString, thumb: QString);
 
-        /// Fetch a review item's pictures, then notify about it.
         #[qinvokable]
         fn announce(self: &Self, item: &QVariant);
 
-        /// Something the user asked for failed.
         #[qsignal]
         #[cxx_name = "errorRaised"]
         fn error_raised(self: Pin<&mut Self>, message: QString);
 
-        /// Another copy of the app was started: show the window.
         #[qsignal]
         #[cxx_name = "activationRequested"]
         fn activation_requested(self: Pin<&mut Self>, token: QString);
 
-        /// The tray applet asked for its status: it is in the panel, and
-        /// `expanded` when its popup is open.
         #[qsignal]
         #[cxx_name = "trayPolled"]
         fn tray_polled(self: Pin<&mut Self>, expanded: bool);
 
-        /// An action from the tray applet: one of instance::COMMANDS.
         #[qsignal]
         #[cxx_name = "trayCommand"]
         fn tray_command(self: Pin<&mut Self>, name: QString, arg: QString);
@@ -668,9 +502,9 @@ use serde_json::{json, Value};
 use session::Session;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
-/// Streamed requests asked to stop (`cancelRequest`).
-static CANCELLED: std::sync::Mutex<std::collections::BTreeSet<i32>> =
+static STREAMS_TO_STOP: std::sync::Mutex<std::collections::BTreeSet<i32>> =
     std::sync::Mutex::new(std::collections::BTreeSet::new());
 
 #[derive(Default)]
@@ -684,12 +518,8 @@ pub struct FrigateClientRust {
     two_addresses: bool,
     away: bool,
     list: servers::Servers,
-    /// There was a saved list when Perch started (or there is one now):
-    /// the old single-server setting is not moved into it again.
-    list_saved: bool,
-    /// Bumped by each request to check which address answers, so a burst
-    /// of them (a network change, a dropped socket) makes one check.
-    recheck_due: u64,
+    list_ever_saved: bool,
+    latest_recheck: u64,
     version: QString,
     error: QString,
     busy: bool,
@@ -716,28 +546,20 @@ pub struct FrigateClientRust {
     config: frigate::Config,
     state: frigate::CameraState,
     recent: Vec<Value>,
-    /// Bumped by each review that should refresh the counts, so a burst
-    /// of them makes one request.
-    summary_due: u64,
+    latest_summary_refresh: u64,
     notify_alerts: bool,
     notify_detections: bool,
     muted_cameras: QString,
     notifications_paused: bool,
     motion_text: QString,
     tray_recent: QVariant,
-    tray_due: u64,
-    /// The severity each review item was last notified at.
-    notified: std::collections::HashMap<String, String>,
-    /// Bumped by each connection attempt, so a slower, older one that
-    /// finishes later cannot undo a newer one.
-    attempt: u64,
+    latest_tray_refresh: u64,
+    severity_last_notified: std::collections::HashMap<String, String>,
+    latest_attempt: u64,
     next_id: i32,
-    /// A command waiting for the connection.
-    held_command: Option<(String, String)>,
+    command_awaiting_connection: Option<(String, String)>,
 }
 
-/// Send a request on the current session and wait: the status (0 when
-/// there was no answer) and the body, or the error.
 pub fn http(method: &str, path: &str, body: Option<&[u8]>) -> (i32, String) {
     let Some(s) = session::current() else {
         return (0, "Not connected.".to_owned());
@@ -757,7 +579,6 @@ pub fn http(method: &str, path: &str, body: Option<&[u8]>) -> (i32, String) {
     }
 }
 
-/// `http` with a JSON body.
 pub fn http_json(method: &str, path: &str, body: &Value) -> (i32, String) {
     let body = (!body.is_null()).then(|| body.to_string());
     http(method, path, body.as_deref().map(str::as_bytes))
@@ -794,15 +615,13 @@ fn connect(
             Err(e) => return Outcome::Failed(format!("Could not log in: {e}")),
         }
     }
-    // Without a token this works on Frigate's unauthenticated port; on the
-    // authenticated one, `send` logs in with a saved password if there is one.
-    let get = |path: &str| -> Result<(u16, String), session::BoxError> {
+    let get_with_saved_login_if_asked = |path: &str| -> Result<(u16, String), session::BoxError> {
         let mut r = s.send("GET", path, None, &[])?;
         Ok((r.status().as_u16(), r.body_mut().read_to_string()?))
     };
-    match get("/api/config") {
+    match get_with_saved_login_if_asked("/api/config") {
         Ok((200, config)) => {
-            let version = match get("/api/version") {
+            let version = match get_with_saved_login_if_asked("/api/version") {
                 Ok((200, v)) => v.trim().to_owned(),
                 _ => String::new(),
             };
@@ -820,34 +639,54 @@ fn connect(
     }
 }
 
-/// A server's custom headers, from the secret store; none asked for when
-/// it has none.
 fn server_headers(server: &servers::Server) -> Vec<(String, String)> {
-    if server.headers.is_empty() {
+    if server.header_names.is_empty() {
         return Vec::new();
     }
     servers::parse_headers(&session::saved_headers(&server.id)).unwrap_or_default()
 }
 
-/// Which of a server's addresses to use: home, if it answers in a few
-/// seconds, else away, if that answers; home when neither does.
+const HOME_ADDRESS_WAIT: Duration = Duration::from_secs(3);
+const AWAY_ADDRESS_WAIT: Duration = Duration::from_secs(10);
+const NETWORK_SETTLES_WITHIN: Duration = Duration::from_secs(3);
+const FRIGATE_WRITES_PICTURES_WITHIN: Duration = Duration::from_millis(1500);
+const FRIGATE_COUNTS_REVIEWS_WITHIN: Duration = Duration::from_millis(1500);
+
 fn pick_address(addresses: &[String], headers: &[(String, String)]) -> usize {
     servers::choose(addresses, |i, a| {
-        let wait = std::time::Duration::from_secs(if i == 0 { 3 } else { 10 });
+        let wait = if i == 0 {
+            HOME_ADDRESS_WAIT
+        } else {
+            AWAY_ADDRESS_WAIT
+        };
         session::answers(a, headers, wait)
     })
 }
 
-/// The client, for the network watcher: told when the network changes.
-static NETWORK_WATCHER: std::sync::Mutex<Option<cxx_qt::CxxQtThread<qobject::FrigateClient>>> =
-    std::sync::Mutex::new(None);
+const ONLY_WAY_TO_GIVE_QT_A_WAYLAND_TOKEN: &str = "XDG_ACTIVATION_TOKEN";
 
-/// The network changed (Qt's `QNetworkInformation`): check which of the
-/// server's addresses answers now.
+static CLIENT_TOLD_OF_NETWORK_CHANGES: std::sync::Mutex<
+    Option<cxx_qt::CxxQtThread<qobject::FrigateClient>>,
+> = std::sync::Mutex::new(None);
+
 fn network_changed() {
     crate::health_object::network_changed();
-    if let Some(qt_thread) = crate::sync::lock(&NETWORK_WATCHER).as_ref() {
+    if let Some(qt_thread) = crate::sync::lock(&CLIENT_TOLD_OF_NETWORK_CHANGES).as_ref() {
         let _ = qt_thread.queue(qobject::FrigateClient::recheck_soon);
+    }
+}
+
+fn carry_password_over(old: &servers::Server, new: &servers::Server) {
+    let filed_the_same = old.password_key() == new.password_key() && old.user == new.user;
+    if old.user.is_empty() || filed_the_same {
+        return;
+    }
+    if let Some(pw) = session::saved_password(&old.password_key(), &old.user) {
+        if !new.user.is_empty()
+            && session::save_password(&new.password_key(), &new.user, &pw).is_ok()
+        {
+            session::forget_password(&old.password_key(), &old.user);
+        }
     }
 }
 
@@ -866,13 +705,13 @@ const AUTOSTART_ENTRY: &str = "[Desktop Entry]\nType=Application\nName=Perch\n\
     Exec=perch --background\nIcon=dev.johnmerchant.Perch\nX-GNOME-Autostart-enabled=true\n\
     NoDisplay=true\n";
 
-/// Perch 0.1.0 was org.perch.Perch: an autostart entry it made is replaced
-/// by one under the current name, so starting at login keeps working.
+const AUTOSTART_FILE_OF_PERCH_0_1_0: &str = "org.perch.Perch.desktop";
+
 pub fn migrate_autostart() {
     let (Some(dir), Some(file)) = (autostart_dir(), autostart_file()) else {
         return;
     };
-    let old = dir.join("org.perch.Perch.desktop");
+    let old = dir.join(AUTOSTART_FILE_OF_PERCH_0_1_0);
     if old.exists() && std::fs::write(&file, AUTOSTART_ENTRY).is_ok() {
         let _ = std::fs::remove_file(old);
     }
@@ -886,15 +725,12 @@ pub fn cache_dir() -> PathBuf {
         .join("perch")
 }
 
-/// Drop cached files older than a day: notification images, and what was
-/// shared or dragged out.
 fn prune_cache() {
-    prune_dir(&cache_dir());
+    remove_files_older_than_a_day(&cache_dir());
     prune_shared();
 }
 
-/// Remove the files in `dir` older than a day.
-fn prune_dir(dir: &std::path::Path) {
+fn remove_files_older_than_a_day(dir: &std::path::Path) {
     let day = std::time::Duration::from_hours(24);
     for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let old = e
@@ -907,27 +743,25 @@ fn prune_dir(dir: &std::path::Path) {
     }
 }
 
-/// Files handed to other apps, under readable names: shared ones, and in
-/// a folder each, dragged ones.
+fn remove_dir_if_empty(dir: &std::path::Path) {
+    let _ = std::fs::remove_dir(dir);
+}
+
 pub fn share_dir() -> PathBuf {
     cache_dir().join("share")
 }
 
-/// Clear out what was handed to other apps over a day ago.
 pub fn prune_shared() {
     let dir = share_dir();
-    prune_dir(&dir);
+    remove_files_older_than_a_day(&dir);
     for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
         if e.file_type().is_ok_and(|t| t.is_dir()) {
-            prune_dir(&e.path());
-            // Only once it is empty.
-            let _ = std::fs::remove_dir(e.path());
+            remove_files_older_than_a_day(&e.path());
+            remove_dir_if_empty(&e.path());
         }
     }
 }
 
-/// `name` as a file may be called: letters, digits, spaces, `.`, `-` and
-/// `_`, not hidden, and never empty.
 pub fn safe_file_name(name: &str) -> String {
     let name: String = name
         .chars()
@@ -943,24 +777,28 @@ pub fn safe_file_name(name: &str) -> String {
     if name.is_empty() { "perch" } else { name }.to_owned()
 }
 
+fn empty_object_not_undefined() -> QVariant {
+    to_variant(&json!({}))
+}
+
+fn empty_list_not_undefined() -> QVariant {
+    to_variant(&json!([]))
+}
+
 impl cxx_qt::Initialize for qobject::FrigateClient {
     fn initialize(mut self: Pin<&mut Self>) {
-        // Empty, not undefined, until Frigate answers: QML reads into them.
-        self.as_mut()
-            .set_camera_state(to_variant(&serde_json::json!({})));
-        self.as_mut().set_stats(to_variant(&serde_json::json!({})));
-        self.as_mut()
-            .set_recent_reviews(to_variant(&serde_json::json!([])));
-        self.as_mut()
-            .set_tray_recent(to_variant(&serde_json::json!([])));
-        self.as_mut().set_chat_questions(to_variant(&json!([])));
+        self.as_mut().set_camera_state(empty_object_not_undefined());
+        self.as_mut().set_stats(empty_object_not_undefined());
+        self.as_mut().set_recent_reviews(empty_list_not_undefined());
+        self.as_mut().set_tray_recent(empty_list_not_undefined());
+        self.as_mut().set_chat_questions(empty_list_not_undefined());
         proxy::start();
         std::thread::spawn(prune_cache);
         let (list, saved) = servers::load();
         self.as_mut().rust_mut().list = list;
-        self.as_mut().rust_mut().list_saved = saved;
+        self.as_mut().rust_mut().list_ever_saved = saved;
         self.as_mut().publish_servers();
-        *crate::sync::lock(&NETWORK_WATCHER) = Some(self.qt_thread());
+        *crate::sync::lock(&CLIENT_TOLD_OF_NETWORK_CHANGES) = Some(self.qt_thread());
         crate::native::watch_network(network_changed);
         let qt_thread = self.qt_thread();
         instance::listen(move |request| match request {
@@ -972,7 +810,6 @@ impl cxx_qt::Initialize for qobject::FrigateClient {
                 let _ = qt_thread.queue(move |this| this.tray_polled(expanded));
                 Some(tray::status(expanded))
             }
-            // Not a poll by the tray applet: the plain tray icon stays.
             instance::Request::Cameras => Some(tray::cameras()),
             instance::Request::Command(name, arg) => {
                 let _ = qt_thread.queue(move |this| this.run_command(name, arg));
@@ -980,23 +817,23 @@ impl cxx_qt::Initialize for qobject::FrigateClient {
             }
         });
         if let Some((name, arg)) = instance::started_for() {
-            // Once the interface is there to do it.
-            let _ = self
-                .qt_thread()
-                .queue(move |this| this.run_command(name, arg));
+            self.run_command_once_interface_is_up(name, arg);
         }
     }
 }
 
 impl qobject::FrigateClient {
-    /// Do a command from the tray, a launcher or the command line; one that
-    /// needs Frigate waits for the connection, and shows the window now if
-    /// it is for the window.
+    fn run_command_once_interface_is_up(&self, name: String, arg: String) {
+        let _ = self
+            .qt_thread()
+            .queue(move |this| this.run_command(name, arg));
+    }
+
     fn run_command(mut self: Pin<&mut Self>, name: String, arg: String) {
         if instance::needs_frigate(&name) && !*self.connected() {
-            let shows = !instance::in_background(&name);
-            self.as_mut().rust_mut().held_command = Some((name, arg));
-            if shows {
+            let needs_the_window = !instance::in_background(&name);
+            self.as_mut().rust_mut().command_awaiting_connection = Some((name, arg));
+            if needs_the_window {
                 self.tray_command(QString::from("open"), QString::default());
             }
         } else {
@@ -1005,7 +842,7 @@ impl qobject::FrigateClient {
     }
 
     fn start_connect(mut self: Pin<&mut Self>, password: Option<String>, remember: bool) {
-        self.as_mut().migrate_setting();
+        self.as_mut().migrate_single_server_setting();
         let Some(server) = self.rust().list.active().cloned() else {
             self.as_mut()
                 .set_error(QString::from("Enter the address of your Frigate server."));
@@ -1013,8 +850,8 @@ impl qobject::FrigateClient {
         };
         let addresses = server.addresses();
         self.as_mut().show_server(&server);
-        self.as_mut().rust_mut().attempt += 1;
-        let attempt = self.rust().attempt;
+        self.as_mut().rust_mut().latest_attempt += 1;
+        let attempt = self.rust().latest_attempt;
         self.as_mut().set_busy(true);
         self.as_mut().set_error(QString::default());
         let qt_thread = self.qt_thread();
@@ -1022,7 +859,7 @@ impl qobject::FrigateClient {
             let headers = server_headers(&server);
             let chosen = pick_address(&addresses, &headers);
             let base = addresses.get(chosen).cloned().unwrap_or_default();
-            let key = server.key();
+            let key = server.password_key();
             let user = server.user.clone();
             let outcome = connect(&base, &user, &key, headers, password.as_deref());
             let mut keyring_error = None;
@@ -1032,7 +869,7 @@ impl qobject::FrigateClient {
                 }
             }
             let _ = qt_thread.queue(move |mut this| {
-                if this.rust().attempt != attempt {
+                if this.rust().latest_attempt != attempt {
                     return;
                 }
                 this.as_mut().set_busy(false);
@@ -1055,7 +892,7 @@ impl qobject::FrigateClient {
                             this.as_mut().set_error(QString::from(e.as_str()));
                         }
                         this.as_mut().set_connected(true);
-                        let held = this.as_mut().rust_mut().held_command.take();
+                        let held = this.as_mut().rust_mut().command_awaiting_connection.take();
                         if let Some((name, arg)) = held {
                             this.as_mut().run_command(name, arg);
                         }
@@ -1077,7 +914,6 @@ impl qobject::FrigateClient {
         });
     }
 
-    /// The servers' ids and the active one, for QML.
     fn publish_servers(mut self: Pin<&mut Self>) {
         let ids: Vec<String> = self
             .rust()
@@ -1097,8 +933,6 @@ impl qobject::FrigateClient {
         }
     }
 
-    /// The active server's name, user and addresses, before (or without)
-    /// connecting; the address in use is settled when it connects.
     fn show_server(mut self: Pin<&mut Self>, server: &servers::Server) {
         self.as_mut()
             .set_server_name(QString::from(server.title().as_str()));
@@ -1108,18 +942,15 @@ impl qobject::FrigateClient {
             .set_two_addresses(server.addresses().len() > 1);
         if !*self.connected() {
             self.as_mut()
-                .set_server_url(QString::from(server.key().as_str()));
+                .set_server_url(QString::from(server.password_key().as_str()));
             self.as_mut().set_away(false);
         }
     }
 
-    /// Before Perch kept a list of servers, it had one address and user in
-    /// its settings (bound to `serverUrl` and `username`): with no list
-    /// saved yet, they become the first server.
-    fn migrate_setting(mut self: Pin<&mut Self>) {
+    fn migrate_single_server_setting(mut self: Pin<&mut Self>) {
         let url = self.server_url().to_string();
         let user = self.username().to_string();
-        let saved = self.rust().list_saved;
+        let saved = self.rust().list_ever_saved;
         if self
             .as_mut()
             .rust_mut()
@@ -1131,19 +962,17 @@ impl qobject::FrigateClient {
     }
 
     fn save_list(mut self: Pin<&mut Self>) {
-        self.as_mut().rust_mut().list_saved = true;
+        self.as_mut().rust_mut().list_ever_saved = true;
         if let Err(e) = servers::save(&self.rust().list) {
             log::warn!("the server list was not saved: {e}");
         }
         self.as_mut().publish_servers();
     }
 
-    /// Drop the session and everything learned from the server, as when
-    /// switching to another.
     fn disconnect(mut self: Pin<&mut Self>) {
         session::set_current(None);
-        self.as_mut().rust_mut().attempt += 1;
-        self.as_mut().rust_mut().held_command = None;
+        self.as_mut().rust_mut().latest_attempt += 1;
+        self.as_mut().rust_mut().command_awaiting_connection = None;
         events::close();
         self.as_mut().set_busy(false);
         self.as_mut().set_online(false);
@@ -1161,17 +990,14 @@ impl qobject::FrigateClient {
         self.as_mut().set_unreviewed_alerts(0);
         self.as_mut().set_unreviewed_detections(0);
         self.as_mut().set_new_alerts(0);
-        self.as_mut()
-            .set_camera_state(to_variant(&serde_json::json!({})));
-        self.as_mut().set_stats(to_variant(&serde_json::json!({})));
-        self.as_mut()
-            .set_recent_reviews(to_variant(&serde_json::json!([])));
-        self.as_mut()
-            .set_tray_recent(to_variant(&serde_json::json!([])));
+        self.as_mut().set_camera_state(empty_object_not_undefined());
+        self.as_mut().set_stats(empty_object_not_undefined());
+        self.as_mut().set_recent_reviews(empty_list_not_undefined());
+        self.as_mut().set_tray_recent(empty_list_not_undefined());
         self.as_mut().rust_mut().config = frigate::Config::default();
         self.as_mut().rust_mut().state = frigate::CameraState::default();
         self.as_mut().rust_mut().recent.clear();
-        self.as_mut().rust_mut().notified.clear();
+        self.as_mut().rust_mut().severity_last_notified.clear();
     }
 
     pub fn server_field(&self, id: &QString, field: &QString) -> QString {
@@ -1181,10 +1007,10 @@ impl qobject::FrigateClient {
         let value = match field.to_string().as_str() {
             "name" => server.name.clone(),
             "title" => server.title(),
-            "local" => server.local.clone(),
-            "remote" => server.remote.clone(),
+            "local" => server.home_address.clone(),
+            "remote" => server.away_address.clone(),
             "user" => server.user.clone(),
-            "headers" if !server.headers.is_empty() => session::saved_headers(&server.id),
+            "headers" if !server.header_names.is_empty() => session::saved_headers(&server.id),
             _ => String::new(),
         };
         QString::from(value.as_str())
@@ -1203,7 +1029,7 @@ impl qobject::FrigateClient {
         user: &QString,
         headers: &QString,
     ) -> QString {
-        self.as_mut().migrate_setting();
+        self.as_mut().migrate_single_server_setting();
         let local = local.to_string();
         if local.trim().is_empty() {
             self.as_mut()
@@ -1225,17 +1051,17 @@ impl qobject::FrigateClient {
         let server = servers::Server {
             id: id.clone(),
             name: name.to_string().trim().to_owned(),
-            local: session::normalize_base(&local),
-            remote: if remote.trim().is_empty() {
+            home_address: session::normalize_base(&local),
+            away_address: if remote.trim().is_empty() {
                 String::new()
             } else {
                 session::normalize_base(&remote)
             },
             user: user.to_string().trim().to_owned(),
-            headers: headers.iter().map(|(n, _)| n.clone()).collect(),
+            header_names: headers.iter().map(|(n, _)| n.clone()).collect(),
         };
         let old = self.rust().list.get(&id).cloned();
-        let had_headers = old.as_ref().is_some_and(|o| !o.headers.is_empty());
+        let had_headers = old.as_ref().is_some_and(|o| !o.header_names.is_empty());
         if had_headers || !headers.is_empty() {
             if let Err(e) = session::save_headers(&id, &servers::headers_text(&headers)) {
                 let message = format!("The headers were not saved in the secret store: {e}");
@@ -1243,17 +1069,8 @@ impl qobject::FrigateClient {
                 return QString::default();
             }
         }
-        // A password saved for the old address or user goes with them.
-        if let Some(old) =
-            old.filter(|o| !o.user.is_empty() && (o.key() != server.key() || o.user != server.user))
-        {
-            if let Some(pw) = session::saved_password(&old.key(), &old.user) {
-                if !server.user.is_empty()
-                    && session::save_password(&server.key(), &server.user, &pw).is_ok()
-                {
-                    session::forget_password(&old.key(), &old.user);
-                }
-            }
+        if let Some(old) = old {
+            carry_password_over(&old, &server);
         }
         let switching = self.rust().list.active != id;
         self.as_mut().rust_mut().list.put(server);
@@ -1271,8 +1088,8 @@ impl qobject::FrigateClient {
         let Some(gone) = self.as_mut().rust_mut().list.remove(&id) else {
             return;
         };
-        session::forget_password(&gone.key(), &gone.user);
-        if !gone.headers.is_empty() {
+        session::forget_password(&gone.password_key(), &gone.user);
+        if !gone.header_names.is_empty() {
             let _ = session::save_headers(&gone.id, "");
         }
         if was_active {
@@ -1298,34 +1115,30 @@ impl qobject::FrigateClient {
         self.connect_to_server();
     }
 
-    /// Check again, in a moment, which of the server's addresses answers:
-    /// the network changed, or the connection dropped.
     fn recheck_soon(mut self: Pin<&mut Self>) {
         if !*self.connected() || !*self.two_addresses() {
             return;
         }
-        self.as_mut().rust_mut().recheck_due += 1;
-        let due = self.rust().recheck_due;
+        self.as_mut().rust_mut().latest_recheck += 1;
+        let due = self.rust().latest_recheck;
         let qt_thread = self.qt_thread();
         std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_secs(3));
+            std::thread::sleep(NETWORK_SETTLES_WITHIN);
             let _ = qt_thread.queue(move |this| {
-                if this.rust().recheck_due == due {
-                    this.recheck_address();
+                if this.rust().latest_recheck == due {
+                    this.move_to_address_that_answers();
                 }
             });
         });
     }
 
-    /// Move the session to the address that answers now, if it is not the
-    /// one in use: the login carries over, and so does everything else.
-    fn recheck_address(self: Pin<&mut Self>) {
+    fn move_to_address_that_answers(self: Pin<&mut Self>) {
         let (Some(server), Some(current)) =
             (self.rust().list.active().cloned(), session::current())
         else {
             return;
         };
-        let attempt = self.rust().attempt;
+        let attempt = self.rust().latest_attempt;
         let qt_thread = self.qt_thread();
         std::thread::spawn(move || {
             let addresses = server.addresses();
@@ -1338,7 +1151,7 @@ impl qobject::FrigateClient {
             }
             let _ = qt_thread.queue(move |mut this| {
                 let still = session::current().is_some_and(|c| Arc::ptr_eq(&c, &current));
-                if this.rust().attempt != attempt || !still {
+                if this.rust().latest_attempt != attempt || !still {
                     return;
                 }
                 log::info!(
@@ -1391,8 +1204,8 @@ impl qobject::FrigateClient {
             });
         }
         session::set_current(None);
-        self.as_mut().rust_mut().attempt += 1;
-        self.as_mut().rust_mut().held_command = None;
+        self.as_mut().rust_mut().latest_attempt += 1;
+        self.as_mut().rust_mut().command_awaiting_connection = None;
         events::close();
         self.as_mut().set_online(false);
         self.as_mut().set_connected(false);
@@ -1405,8 +1218,7 @@ impl qobject::FrigateClient {
         id
     }
 
-    /// A new request's id, and its parts for its thread.
-    fn begin(
+    fn id_and_parts(
         self: Pin<&mut Self>,
         method: &QString,
         path: &QString,
@@ -1422,7 +1234,7 @@ impl qobject::FrigateClient {
         path: &QString,
         body: &QString,
     ) -> i32 {
-        let (id, method, path, body) = self.as_mut().begin(method, path, body);
+        let (id, method, path, body) = self.as_mut().id_and_parts(method, path, body);
         let qt_thread = self.qt_thread();
         std::thread::spawn(move || {
             let (status, text) = http(
@@ -1442,12 +1254,12 @@ impl qobject::FrigateClient {
         path: &QString,
         body: &QString,
     ) -> i32 {
-        let (id, method, path, body) = self.as_mut().begin(method, path, body);
+        let (id, method, path, body) = self.as_mut().id_and_parts(method, path, body);
         let qt_thread = self.qt_thread();
         std::thread::spawn(move || {
             use std::io::BufRead;
             let reply = |status: i32, text: String| {
-                crate::sync::lock(&CANCELLED).remove(&id);
+                crate::sync::lock(&STREAMS_TO_STOP).remove(&id);
                 let _ = qt_thread
                     .queue(move |this| this.replied(id, status, QString::from(text.as_str())));
             };
@@ -1455,7 +1267,7 @@ impl qobject::FrigateClient {
                 return reply(0, "Not connected.".to_owned());
             };
             let body = (!body.is_empty()).then_some(body.as_bytes());
-            let wait = Some(std::time::Duration::from_secs(300));
+            let wait = Some(session::GENERATIVE_AI_WAIT);
             let mut r = match s.send_waiting(&method, &path, body, &[], wait) {
                 Ok(r) => r,
                 Err(e) => return reply(0, e.to_string()),
@@ -1468,7 +1280,7 @@ impl qobject::FrigateClient {
             let reader =
                 std::io::BufReader::new(r.body_mut().with_config().limit(u64::MAX).reader());
             for line in reader.lines() {
-                if crate::sync::lock(&CANCELLED).contains(&id) {
+                if crate::sync::lock(&STREAMS_TO_STOP).contains(&id) {
                     return reply(0, "Stopped.".to_owned());
                 }
                 let Ok(line) = line else {
@@ -1494,7 +1306,7 @@ impl qobject::FrigateClient {
     }
 
     pub fn cancel_request(&self, id: i32) {
-        crate::sync::lock(&CANCELLED).insert(id);
+        crate::sync::lock(&STREAMS_TO_STOP).insert(id);
     }
 
     pub fn download(mut self: Pin<&mut Self>, path: &QString, dest: &QString) -> i32 {
@@ -1590,32 +1402,27 @@ impl qobject::FrigateClient {
         tray::set_state(json.to_string());
     }
 
-    pub fn set_activation_token(&self, token: &QString) {
-        let token = token.to_string();
+    pub fn set_activation_token(&self, wayland_token: &QString) {
+        let token = wayland_token.to_string();
         if !token.is_empty() {
-            // Qt's Wayland plugin takes the activation token only from this
-            // variable, read (and cleared) on requestActivate().
-            // SAFETY: not fully: set_var races any other thread's getenv,
-            // and Perch's network threads can call one (glibc's resolver
-            // reads RES_OPTIONS). It runs only when another launch asks for
-            // the window, on the Qt thread, and glibc does not free the old
-            // environment array on setenv, so a concurrent reader sees the
-            // old or the new value. Qt gives no other way in.
-            unsafe { std::env::set_var("XDG_ACTIVATION_TOKEN", token) };
+            // SAFETY: not fully: a getenv on another thread can race this, but glibc never frees the old environment.
+            unsafe { std::env::set_var(ONLY_WAY_TO_GIVE_QT_A_WAYLAND_TOKEN, token) };
         }
     }
 }
 
-/// The local midnight starting `ts`'s day, in seconds since the epoch.
-pub(crate) fn local_midnight(ts: f64) -> f64 {
+pub(crate) fn local_midnight(epoch_seconds: f64) -> f64 {
     let now = cxx_qt_lib::QDateTime::current_date_time();
-    let ts = frigate::whole_secs(ts);
+    let ts = frigate::whole_secs(epoch_seconds);
     let then = now.add_secs(ts - cxx_qt_lib::QDateTime::current_secs_since_epoch());
     let into_day = i64::from(then.time().msecs_since_start_of_day()) / 1000;
     frigate::secs_f64(ts - into_day)
 }
 
-/// What Perch makes of Frigate's config and events (see `frigate`).
+const RATE_NOT_KNOWN: f64 = -1.0;
+const NO_SUCH_REVIEW: f64 = -1.0;
+const DATE_AND_TIME_WITHOUT_OFFSET: usize = "2026-12-18T10:30:00".len();
+
 impl qobject::FrigateClient {
     fn apply_config(mut self: Pin<&mut Self>, text: &str) {
         let config = frigate::Config::parse(text);
@@ -1703,7 +1510,7 @@ impl qobject::FrigateClient {
         let previous = self
             .as_mut()
             .rust_mut()
-            .notified
+            .severity_last_notified
             .insert(id.to_owned(), severity.to_owned());
         if previous.as_deref() == Some(severity) {
             return;
@@ -1718,9 +1525,8 @@ impl qobject::FrigateClient {
     fn announce_item(&self, item: Value) {
         let qt_thread = self.qt_thread();
         std::thread::spawn(move || {
-            // The pictures are written as the segment starts; give it a moment.
-            std::thread::sleep(std::time::Duration::from_millis(1500));
-            let thumb = thumbnail(&item).unwrap_or_default();
+            std::thread::sleep(FRIGATE_WRITES_PICTURES_WITHIN);
+            let thumb = cached_thumbnail_url(&item).unwrap_or_default();
             let image = crate::popup::picture(&item).unwrap_or_else(|| thumb.clone());
             let _ = qt_thread.queue(move |this| {
                 this.notify_review(
@@ -1745,7 +1551,7 @@ impl qobject::FrigateClient {
             }
             let thumbs: Vec<String> = items
                 .iter()
-                .map(|r| thumbnail(r).unwrap_or_default())
+                .map(|r| cached_thumbnail_url(r).unwrap_or_default())
                 .collect();
             let _ = qt_thread.queue(move |mut this| {
                 let tray: Vec<Value> = items
@@ -1760,13 +1566,13 @@ impl qobject::FrigateClient {
     }
 
     fn refresh_tray_soon(mut self: Pin<&mut Self>) {
-        self.as_mut().rust_mut().tray_due += 1;
-        let due = self.rust().tray_due;
+        self.as_mut().rust_mut().latest_tray_refresh += 1;
+        let due = self.rust().latest_tray_refresh;
         let qt_thread = self.qt_thread();
         std::thread::spawn(move || {
             std::thread::sleep(std::time::Duration::from_secs(2));
             let _ = qt_thread.queue(move |this| {
-                if this.rust().tray_due == due {
+                if this.rust().latest_tray_refresh == due {
                     this.refresh_tray();
                 }
             });
@@ -1799,9 +1605,9 @@ impl qobject::FrigateClient {
             .iter()
             .map(|c| {
                 let c = c.to_string();
-                let live = proxy::live_url(&config.live_stream_for(&c, &quality, false));
-                let main = proxy::live_url(&config.live_stream_for(&c, &quality, true));
-                serde_json::json!({"name": c, "title": config.camera_name(&c), "live": live, "main": main,
+                let in_a_grid = proxy::live_url(&config.live_stream_for(&c, &quality, false));
+                let on_its_own = proxy::live_url(&config.live_stream_for(&c, &quality, true));
+                serde_json::json!({"name": c, "title": config.camera_name(&c), "live": in_a_grid, "main": on_its_own,
                     "aspect": config.aspect(&c)})
             })
             .collect();
@@ -1876,16 +1682,16 @@ impl qobject::FrigateClient {
         i32::try_from(self.rust().config.detect_fps(&camera.to_string())).unwrap_or(0)
     }
 
-    pub fn camera_rate(&self, stats: &QVariant, camera: &QString, rate: &QString) -> f64 {
-        from_variant(stats)["cameras"][camera.to_string()][rate.to_string()]
+    pub fn camera_rate(&self, bound_stats: &QVariant, camera: &QString, rate: &QString) -> f64 {
+        from_variant(bound_stats)["cameras"][camera.to_string()][rate.to_string()]
             .as_f64()
-            .map_or(-1.0, |r| (r * 10.0).round() / 10.0)
+            .map_or(RATE_NOT_KNOWN, |r| (r * 10.0).round() / 10.0)
     }
 
-    pub fn camera_connection(&self, stats: &QVariant, camera: &QString) -> QString {
+    pub fn camera_connection(&self, bound_stats: &QVariant, camera: &QString) -> QString {
         let live = Value::Object(self.rust().state.0.clone());
         let cameras = health::Cameras::new(&Value::Null, &live);
-        let stats = from_variant(stats);
+        let stats = from_variant(bound_stats);
         QString::from(health::connection(&cameras, &camera.to_string(), &stats))
     }
 
@@ -1946,22 +1752,27 @@ impl qobject::FrigateClient {
         self.rust().config.has_ptz(&camera.to_string())
     }
 
-    pub fn camera_feature(&self, state: &QVariant, camera: &QString, feature: &QString) -> bool {
+    pub fn camera_feature(
+        &self,
+        bound_state: &QVariant,
+        camera: &QString,
+        feature: &QString,
+    ) -> bool {
         let feature = feature.to_string();
-        from_variant(state)[camera.to_string()]["config"][frigate::state_key(&feature)]
+        from_variant(bound_state)[camera.to_string()]["config"][frigate::state_key(&feature)]
             .as_bool()
             .unwrap_or(false)
+    }
+
+    fn show_feature(mut self: Pin<&mut Self>, camera: &str, key: &str, on: bool) {
+        self.as_mut().rust_mut().state.set_feature(camera, key, on);
+        self.publish_state();
     }
 
     pub fn set_feature(mut self: Pin<&mut Self>, camera: &QString, feature: &QString, on: bool) {
         let (camera, feature) = (camera.to_string(), feature.to_string());
         let key = frigate::state_key(&feature).to_owned();
-        // Shown at once; put back if Frigate refuses.
-        self.as_mut()
-            .rust_mut()
-            .state
-            .set_feature(&camera, &key, on);
-        self.as_mut().publish_state();
+        self.as_mut().show_feature(&camera, &key, on);
         let qt_thread = self.qt_thread();
         std::thread::spawn(move || {
             let path = format!("/api/camera/{camera}/set/{feature}");
@@ -1971,11 +1782,8 @@ impl qobject::FrigateClient {
                 return;
             }
             let _ = qt_thread.queue(move |mut this| {
-                this.as_mut()
-                    .rust_mut()
-                    .state
-                    .set_feature(&camera, &key, !on);
-                this.as_mut().publish_state();
+                let as_it_was = !on;
+                this.as_mut().show_feature(&camera, &key, as_it_was);
                 let message = format!(
                     "Could not change {feature}: {}",
                     frigate::error_message(&text)
@@ -1992,8 +1800,8 @@ impl qobject::FrigateClient {
         }
         self.as_mut().rust_mut().alerts_since = value;
         self.as_mut().alerts_since_changed();
-        // It moves on as Perch is looked at: none are new then.
-        self.as_mut().set_new_alerts(0);
+        let none_new_once_looked_at = 0;
+        self.as_mut().set_new_alerts(none_new_once_looked_at);
         if before <= 0.0 && self.connected {
             self.refresh_summary();
         }
@@ -2032,16 +1840,14 @@ impl qobject::FrigateClient {
         });
     }
 
-    /// Refresh the counts in a moment: a review starting or ending comes
-    /// with others, and Frigate counts it a little later.
     fn refresh_summary_soon(mut self: Pin<&mut Self>) {
-        self.as_mut().rust_mut().summary_due += 1;
-        let due = self.rust().summary_due;
+        self.as_mut().rust_mut().latest_summary_refresh += 1;
+        let due = self.rust().latest_summary_refresh;
         let qt_thread = self.qt_thread();
         std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_millis(1500));
+            std::thread::sleep(FRIGATE_COUNTS_REVIEWS_WITHIN);
             let _ = qt_thread.queue(move |this| {
-                if this.rust().summary_due == due {
+                if this.rust().latest_summary_refresh == due {
                     this.refresh_summary();
                 }
             });
@@ -2113,7 +1919,7 @@ impl qobject::FrigateClient {
 
     pub fn next_review_start(&self, reviews: &QVariant, position: f64, direction: i32) -> f64 {
         frigate::next_review_start(&model::reviews(&from_variant(reviews)), position, direction)
-            .unwrap_or(-1.0)
+            .unwrap_or(NO_SUCH_REVIEW)
     }
 
     pub fn sub_label(&self, event: &QVariant) -> QString {
@@ -2136,8 +1942,8 @@ impl qobject::FrigateClient {
         string_list(frigate::texts(&from_variant(list)))
     }
 
-    pub fn local_midnight(&self, ts: f64) -> f64 {
-        local_midnight(ts)
+    pub fn local_midnight(&self, epoch_seconds: f64) -> f64 {
+        local_midnight(epoch_seconds)
     }
 
     pub fn sort_by(&self, list: &QVariant, key: &QString, descending: bool) -> QVariant {
@@ -2172,76 +1978,98 @@ impl qobject::FrigateClient {
         .map_or(f64::NAN, |d| frigate::secs_f64(d.to_secs_since_epoch()))
     }
 
-    pub fn format_local_time(&self, ts: f64) -> QString {
+    pub fn format_local_time(&self, epoch_seconds: f64) -> QString {
         let now = cxx_qt_lib::QDateTime::current_date_time();
-        let then = now
-            .add_secs(frigate::whole_secs(ts) - cxx_qt_lib::QDateTime::current_secs_since_epoch());
+        let then = now.add_secs(
+            frigate::whole_secs(epoch_seconds) - cxx_qt_lib::QDateTime::current_secs_since_epoch(),
+        );
         let iso = then
             .format_enum(cxx_qt_lib::DateFormat::ISODate)
             .to_string();
-        // 2026-12-18T10:30:00(+10:30): the date and time, without the offset.
-        QString::from(iso.get(..19).unwrap_or(&iso).replacen('T', " ", 1).as_str())
+        QString::from(
+            iso.get(..DATE_AND_TIME_WITHOUT_OFFSET)
+                .unwrap_or(&iso)
+                .replacen('T', " ", 1)
+                .as_str(),
+        )
     }
 
-    pub fn days_ago(&self, ts: f64) -> i64 {
+    pub fn days_ago(&self, epoch_seconds: f64) -> i64 {
         let now = cxx_qt_lib::QDateTime::current_date_time();
-        let then = now
-            .add_secs(frigate::whole_secs(ts) - cxx_qt_lib::QDateTime::current_secs_since_epoch());
+        let then = now.add_secs(
+            frigate::whole_secs(epoch_seconds) - cxx_qt_lib::QDateTime::current_secs_since_epoch(),
+        );
         then.date().days_to(now.date())
     }
 
-    pub fn is_camera_muted(&self, muted: &QString, camera: &QString) -> bool {
-        frigate::muted(&muted.to_string()).contains(&camera.to_string())
+    pub fn is_camera_muted(&self, muted_setting: &QString, camera: &QString) -> bool {
+        frigate::muted(&muted_setting.to_string()).contains(&camera.to_string())
     }
 
-    pub fn with_camera_muted(&self, muted: &QString, camera: &QString, on: bool) -> QString {
-        QString::from(frigate::with_muted(&muted.to_string(), &camera.to_string(), on).as_str())
+    pub fn with_camera_muted(
+        &self,
+        muted_setting: &QString,
+        camera: &QString,
+        on: bool,
+    ) -> QString {
+        QString::from(
+            frigate::with_muted(&muted_setting.to_string(), &camera.to_string(), on).as_str(),
+        )
     }
 
     pub fn lock_screen_available(&self) -> bool {
         lock::available()
     }
 
-    pub fn lock_screen_cameras(&self, chosen: &QString, cameras: &QStringList) -> QStringList {
+    pub fn lock_screen_cameras(
+        &self,
+        chosen_setting: &QString,
+        cameras: &QStringList,
+    ) -> QStringList {
         let cameras: Vec<String> = cameras.iter().map(ToString::to_string).collect();
         string_list(lock::chosen(
-            &chosen.to_string(),
+            &chosen_setting.to_string(),
             &self.rust().active_server.to_string(),
             &cameras,
         ))
     }
 
-    pub fn on_lock_screen(&self, chosen: &QString, camera: &QString) -> bool {
+    pub fn on_lock_screen(&self, chosen_setting: &QString, camera: &QString) -> bool {
         let server = self.rust().active_server.to_string();
-        !lock::chosen(&chosen.to_string(), &server, &[camera.to_string()]).is_empty()
+        !lock::chosen(&chosen_setting.to_string(), &server, &[camera.to_string()]).is_empty()
     }
 
-    pub fn with_on_lock_screen(&self, chosen: &QString, camera: &QString, on: bool) -> QString {
+    pub fn with_on_lock_screen(
+        &self,
+        chosen_setting: &QString,
+        camera: &QString,
+        on: bool,
+    ) -> QString {
         let entry = format!("{}/{camera}", self.rust().active_server);
-        QString::from(frigate::with_muted(&chosen.to_string(), &entry, on).as_str())
+        QString::from(frigate::with_muted(&chosen_setting.to_string(), &entry, on).as_str())
     }
 
     pub fn allow_on_lock_screen(&self, cameras: &QStringList) {
         lock::allow(cameras.iter().map(ToString::to_string).collect());
     }
 
-    pub fn label_colour(&self, colours: &QString, label: &QString) -> QColor {
-        let hex = movement::colour(&colours.to_string(), &label.to_string());
+    pub fn label_colour(&self, colours_setting: &QString, label: &QString) -> QColor {
+        let hex = movement::colour(&colours_setting.to_string(), &label.to_string());
         QColor::try_from(hex.as_str()).unwrap_or_default()
     }
 
-    pub fn label_colour_chosen(&self, colours: &QString, label: &QString) -> bool {
-        movement::chosen_colours(&colours.to_string()).contains_key(&label.to_string())
+    pub fn label_colour_chosen(&self, colours_setting: &QString, label: &QString) -> bool {
+        movement::chosen_colours(&colours_setting.to_string()).contains_key(&label.to_string())
     }
 
     pub fn with_label_colour(
         &self,
-        colours: &QString,
+        colours_setting: &QString,
         label: &QString,
         colour: &QString,
     ) -> QString {
         let s = movement::with_colour(
-            &colours.to_string(),
+            &colours_setting.to_string(),
             &label.to_string(),
             &colour.to_string(),
         );
@@ -2249,12 +2077,25 @@ impl qobject::FrigateClient {
     }
 }
 
-/// A review item's thumbnail, saved in the cache: its file:// URL.
-fn thumbnail(review: &Value) -> Option<String> {
+fn cached_thumbnail_url(review: &Value) -> Option<String> {
     let path = frigate::file_path(review["thumb_path"].as_str().filter(|p| !p.is_empty())?);
     let dest = crate::request_object::cache_file(&path);
     if !dest.exists() {
         session::current()?.download(&path, &dest).ok()?;
     }
     Some(format!("file://{}", dest.display()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn safe_file_names_are_never_hidden_nor_empty() {
+        assert_eq!(safe_file_name("Front door 1.2.mp4"), "Front door 1.2.mp4");
+        assert_eq!(safe_file_name("a/b:c"), "a_b_c");
+        assert_eq!(safe_file_name("..hidden"), "hidden");
+        assert_eq!(safe_file_name(".."), "perch");
+        assert_eq!(safe_file_name(""), "perch");
+    }
 }

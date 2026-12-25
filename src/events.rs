@@ -1,13 +1,3 @@
-//! Frigate's event WebSocket (`/ws`): camera state, activity, review
-//! segments and stats, pushed as `{"topic": ..., "payload": ...}`. One
-//! background thread per session keeps it open, reconnecting with backoff,
-//! and hands each message to a callback; it ends when the session is no
-//! longer current.
-//!
-//! Messages to Frigate leave at once, and a camera told to move is always
-//! told to stop: when the connection comes back after dropping, when the
-//! session ends, and when Perch quits (`settle`).
-
 use crate::session::{self, Session};
 use crate::sync::lock;
 use nix::poll::{poll, PollFd, PollFlags, PollTimeout};
@@ -24,50 +14,45 @@ pub enum Event {
     Message { topic: String, payload: String },
 }
 
-/// A message for Frigate, e.g. a camera toggle, and when it was given.
 struct Outgoing {
     topic: String,
     payload: String,
-    at: Instant,
+    given_at: Instant,
 }
 
-/// What the sending side and the socket's thread share.
 struct Shared {
-    /// Wakes the thread from waiting on the socket; none if the system has
-    /// no more descriptors, when messages wait for its next look instead.
     wake: Option<EventFd>,
-    /// Messages given and not dealt with yet.
     pending: AtomicUsize,
-    /// The PTZ topics last told to move or zoom, and not to stop since.
-    moving: Mutex<BTreeSet<String>>,
+    ptz_topics_moving: Mutex<BTreeSet<String>>,
 }
 
-/// Where messages for Frigate go.
 #[derive(Clone)]
 struct Outbox {
     tx: mpsc::Sender<Outgoing>,
     shared: Arc<Shared>,
 }
 
-/// The other end.
 struct Inbox {
     rx: mpsc::Receiver<Outgoing>,
     shared: Arc<Shared>,
 }
 
-/// The current session's, if connected.
 static OUTBOX: Mutex<Option<Outbox>> = Mutex::new(None);
 
-/// A move asked for this long ago, while there was no connection, is not
-/// what anyone is asking for now.
 const STALE_MOVE: Duration = Duration::from_secs(1);
 
 fn channel() -> (Outbox, Inbox) {
+    let none_when_out_of_descriptors =
+        EventFd::from_flags(EfdFlags::EFD_CLOEXEC | EfdFlags::EFD_NONBLOCK).ok();
+    channel_woken_by(none_when_out_of_descriptors)
+}
+
+fn channel_woken_by(wake: Option<EventFd>) -> (Outbox, Inbox) {
     let (tx, rx) = mpsc::channel();
     let shared = Arc::new(Shared {
-        wake: EventFd::from_flags(EfdFlags::EFD_CLOEXEC | EfdFlags::EFD_NONBLOCK).ok(),
+        wake,
         pending: AtomicUsize::new(0),
-        moving: Mutex::default(),
+        ptz_topics_moving: Mutex::default(),
     });
     let outbox = Outbox {
         tx,
@@ -82,7 +67,7 @@ impl Outbox {
         let message = Outgoing {
             topic: topic.to_owned(),
             payload: payload.to_owned(),
-            at: Instant::now(),
+            given_at: Instant::now(),
         };
         if self.tx.send(message).is_err() {
             self.shared.pending.fetch_sub(1, Ordering::SeqCst);
@@ -96,43 +81,39 @@ impl Outbox {
         }
     }
 
-    /// Nothing waits to be sent, and nothing was left moving.
     fn settled(&self) -> bool {
-        self.shared.pending.load(Ordering::SeqCst) == 0 && lock(&self.shared.moving).is_empty()
+        self.shared.pending.load(Ordering::SeqCst) == 0
+            && lock(&self.shared.ptz_topics_moving).is_empty()
     }
 }
 
-/// Send a message to Frigate, from any thread; dropped when not connected.
 pub fn publish(topic: &str, payload: &str) {
     if let Some(outbox) = &*lock(&OUTBOX) {
         outbox.send(topic, payload);
     }
 }
 
-/// The session is over: its thread sends what is left and ends.
 pub fn close() {
     if let Some(outbox) = lock(&OUTBOX).take() {
         outbox.wake();
     }
 }
 
-/// Before Perch exits: stop any camera still moving, and wait (a second at
-/// most) for that to be sent.
 pub fn settle() {
+    const SETTLE_WITHIN: Duration = Duration::from_secs(1);
     let Some(outbox) = lock(&OUTBOX).clone() else {
         return;
     };
-    for topic in lock(&outbox.shared.moving).clone() {
+    for topic in lock(&outbox.shared.ptz_topics_moving).clone() {
         outbox.send(&topic, "STOP");
     }
-    let until = Instant::now() + Duration::from_secs(1);
+    let until = Instant::now() + SETTLE_WITHIN;
     while !outbox.settled() && Instant::now() < until {
         std::thread::sleep(Duration::from_millis(5));
     }
 }
 
-/// Whether a message starts a PTZ camera moving until it is told to stop.
-fn starts_moving(topic: &str, payload: &str) -> bool {
+fn starts_moving_until_stopped(topic: &str, payload: &str) -> bool {
     topic.ends_with("/ptz") && (payload.starts_with("MOVE_") || payload.starts_with("ZOOM_"))
 }
 
@@ -153,52 +134,33 @@ fn still_current(session: &Arc<Session>) -> bool {
     session::current().is_some_and(|c| Arc::ptr_eq(&c, session))
 }
 
-/// How the socket is kept alive and judged dead.
 #[derive(Clone, Copy)]
 struct Timing {
-    /// Wait for the server at most this long before looking whether the
-    /// session changed. (Outgoing messages end the wait at once.)
-    poll: Duration,
-    /// Ping the server this often. Frigate sends nothing on a quiet
-    /// system between its stats (once a minute by default), and a proxy in
-    /// front of it may close a connection that idles; the server's pongs
-    /// keep it busy and prove it is there.
-    ping_every: Duration,
-    /// Nothing at all heard for this long (not even a pong): the
-    /// connection is dead.
-    dead_after: Duration,
+    look_at_session_every: Duration,
+    keep_alive_ping_every: Duration,
+    dead_after_silence_of: Duration,
 }
 
 const TIMING: Timing = Timing {
-    poll: Duration::from_millis(500),
-    ping_every: Duration::from_secs(15),
-    dead_after: Duration::from_secs(45),
+    look_at_session_every: Duration::from_millis(500),
+    keep_alive_ping_every: Duration::from_secs(15),
+    dead_after_silence_of: Duration::from_secs(45),
 };
 
-/// The first retry after a dropped connection comes at once; later ones
-/// back off to this.
+const FIRST_RETRY_AFTER: Duration = Duration::from_millis(250);
 const MAX_BACKOFF: Duration = Duration::from_secs(15);
-/// A connection that lasted this long was healthy: the next drop starts
-/// the backoff again.
 pub const HEALTHY: Duration = Duration::from_secs(30);
 
-/// Why a connection ended.
 #[derive(Debug, PartialEq)]
 enum Ended {
-    /// The session is no longer current: stop.
     Replaced,
-    /// The server closed it, or it broke, or went silent.
     Dropped(String),
 }
 
-/// Reads return at once when there is nothing to read: `pump` does its
-/// waiting in `wait`. (A timeout, not a non-blocking socket: writes wait.)
-fn read_at_once(tcp: &std::net::TcpStream) {
+fn read_at_once_but_let_writes_wait(tcp: &std::net::TcpStream) {
     let _ = tcp.set_read_timeout(Some(Duration::from_millis(1)));
 }
 
-/// Wait until the server sends something, a message is waiting to go out,
-/// or `most` passes.
 fn wait(tcp: &std::net::TcpStream, inbox: &Inbox, most: Duration) {
     let most = PollTimeout::try_from(most).unwrap_or(PollTimeout::ZERO);
     let server = PollFd::new(tcp.as_fd(), PollFlags::POLLIN);
@@ -211,37 +173,37 @@ fn wait(tcp: &std::net::TcpStream, inbox: &Inbox, most: Duration) {
         poll(&mut [server], most)
     };
     if polled.is_err_and(|e| e != nix::errno::Errno::EINTR) {
-        std::thread::sleep(Duration::from_millis(100)); // rather than spin
+        const PAUSE_RATHER_THAN_SPIN: Duration = Duration::from_millis(100);
+        std::thread::sleep(PAUSE_RATHER_THAN_SPIN);
     }
 }
 
 type Sent = Result<(), Box<tungstenite::Error>>;
 
-/// Send one message, keeping track of the cameras it leaves moving.
 fn send<S: std::io::Read + std::io::Write>(
     ws: &mut tungstenite::WebSocket<S>,
     shared: &Shared,
     topic: &str,
     payload: &str,
 ) -> Sent {
-    // Before sending: if that fails, it may still have arrived.
-    if starts_moving(topic, payload) {
-        lock(&shared.moving).insert(topic.to_owned());
+    let may_move_even_if_sending_fails = starts_moving_until_stopped(topic, payload);
+    if may_move_even_if_sending_fails {
+        lock(&shared.ptz_topics_moving).insert(topic.to_owned());
     }
     ws.send(tungstenite::Message::text(envelope(topic, payload)))?;
     if payload == "STOP" {
-        lock(&shared.moving).remove(topic);
+        lock(&shared.ptz_topics_moving).remove(topic);
     }
     Ok(())
 }
 
-/// Send what waits in the outbox.
 fn send_waiting<S: std::io::Read + std::io::Write>(
     ws: &mut tungstenite::WebSocket<S>,
     inbox: &Inbox,
 ) -> Sent {
     while let Ok(m) = inbox.rx.try_recv() {
-        let stale = starts_moving(&m.topic, &m.payload) && m.at.elapsed() > STALE_MOVE;
+        let stale =
+            starts_moving_until_stopped(&m.topic, &m.payload) && m.given_at.elapsed() > STALE_MOVE;
         let sent = if stale {
             Ok(())
         } else {
@@ -253,20 +215,17 @@ fn send_waiting<S: std::io::Read + std::io::Write>(
     Ok(())
 }
 
-/// Stop every camera last told to move.
 fn stop_moving<S: std::io::Read + std::io::Write>(
     ws: &mut tungstenite::WebSocket<S>,
     shared: &Shared,
 ) -> Sent {
-    let moving = lock(&shared.moving).clone();
+    let moving = lock(&shared.ptz_topics_moving).clone();
     for topic in moving {
         send(ws, shared, &topic, "STOP")?;
     }
     Ok(())
 }
 
-/// Read messages from an open socket until it ends, sending the outbox's
-/// messages and keeping it alive with pings meanwhile.
 fn pump<S: std::io::Read + std::io::Write>(
     ws: &mut tungstenite::WebSocket<S>,
     tcp: &std::net::TcpStream,
@@ -277,8 +236,6 @@ fn pump<S: std::io::Read + std::io::Write>(
 ) -> Ended {
     let mut heard = Instant::now();
     let mut pinged = Instant::now();
-    // The last connection dropped with a camera moving, or its stop was
-    // lost with it.
     if let Err(e) = stop_moving(ws, &inbox.shared) {
         return Ended::Dropped(format!("sending: {e}"));
     }
@@ -293,7 +250,7 @@ fn pump<S: std::io::Read + std::io::Write>(
             let _ = ws.flush();
             return Ended::Replaced;
         }
-        if pinged.elapsed() >= timing.ping_every {
+        if pinged.elapsed() >= timing.keep_alive_ping_every {
             pinged = Instant::now();
             if let Err(e) = ws.send(tungstenite::Message::Ping(Vec::new().into())) {
                 return Ended::Dropped(format!("ping: {e}"));
@@ -319,13 +276,13 @@ fn pump<S: std::io::Read + std::io::Write>(
                     std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
                 ) =>
             {
-                if heard.elapsed() > timing.dead_after {
+                if heard.elapsed() > timing.dead_after_silence_of {
                     return Ended::Dropped(format!(
                         "nothing heard for {} seconds",
-                        timing.dead_after.as_secs()
+                        timing.dead_after_silence_of.as_secs()
                     ));
                 }
-                wait(tcp, inbox, timing.poll);
+                wait(tcp, inbox, timing.look_at_session_every);
             }
             Err(e) => return Ended::Dropped(e.to_string()),
         }
@@ -334,28 +291,25 @@ fn pump<S: std::io::Read + std::io::Write>(
 
 fn run(session: Arc<Session>, inbox: &Inbox, on_event: impl Fn(Event)) {
     let current = || still_current(&session);
-    // Whether QML was last told the socket is up: a drop that reconnects
-    // at once is not reported, so "Lost the connection" is not shown for it.
-    let mut reported_up = false;
+    let mut last_reported_up = false;
     let mut backoff = Duration::ZERO;
-    // Log the first failure of a run of them, not every retry.
-    let mut quiet = false;
+    let mut failure_logged = false;
     while current() {
         match session.websocket("/ws") {
             Ok(mut ws) => {
                 let opened = Instant::now();
-                if !reported_up {
+                if !last_reported_up {
                     on_event(Event::Connected(true));
-                    reported_up = true;
+                    last_reported_up = true;
                 }
-                if quiet {
+                if failure_logged {
                     log::info!("event socket: connected again");
                 }
                 let hello = envelope("onConnect", "");
                 let tcp = session::tcp(&ws).and_then(|t| t.try_clone().ok());
                 let ended = match (ws.send(tungstenite::Message::text(hello)), tcp) {
                     (Ok(()), Some(tcp)) => {
-                        read_at_once(&tcp);
+                        read_at_once_but_let_writes_wait(&tcp);
                         pump(&mut ws, &tcp, inbox, &on_event, TIMING, &current)
                     }
                     (Ok(()), None) => Ended::Dropped("no connection to wait on".to_owned()),
@@ -365,7 +319,7 @@ fn run(session: Arc<Session>, inbox: &Inbox, on_event: impl Fn(Event)) {
                     Ended::Replaced => return,
                     Ended::Dropped(why) => {
                         log::warn!("event socket: {why}; reconnecting");
-                        quiet = true;
+                        failure_logged = true;
                     }
                 }
                 backoff = if opened.elapsed() >= HEALTHY {
@@ -375,15 +329,15 @@ fn run(session: Arc<Session>, inbox: &Inbox, on_event: impl Fn(Event)) {
                 };
             }
             Err(e) => {
-                if reported_up {
+                if last_reported_up {
                     on_event(Event::Connected(false));
-                    reported_up = false;
+                    last_reported_up = false;
                 }
-                if quiet {
+                if failure_logged {
                     log::debug!("event socket: {e}");
                 } else {
                     log::warn!("event socket: could not connect: {e}");
-                    quiet = true;
+                    failure_logged = true;
                 }
                 backoff = next_backoff(backoff);
             }
@@ -392,11 +346,9 @@ fn run(session: Arc<Session>, inbox: &Inbox, on_event: impl Fn(Event)) {
     }
 }
 
-/// The wait before the next attempt: a moment for the first retry, then
-/// doubling up to `MAX_BACKOFF`.
 fn next_backoff(last: Duration) -> Duration {
     if last.is_zero() {
-        Duration::from_millis(250)
+        FIRST_RETRY_AFTER
     } else {
         (last * 2).min(MAX_BACKOFF)
     }
@@ -406,15 +358,13 @@ fn envelope(topic: &str, payload: &str) -> String {
     serde_json::json!({ "topic": topic, "payload": payload }).to_string()
 }
 
-/// Split a message into its topic and payload; a payload that is not a
-/// string (it usually is: JSON within JSON) is passed on as JSON text.
 pub(crate) fn parse(text: &str) -> Option<(String, String)> {
     let v: serde_json::Value = serde_json::from_str(text).ok()?;
     let topic = v.get("topic")?.as_str()?.to_owned();
     let payload = match v.get("payload") {
         Some(serde_json::Value::String(s)) => s.clone(),
         Some(serde_json::Value::Null) | None => String::new(),
-        Some(other) => other.to_string(),
+        Some(not_text) => not_text.to_string(),
     };
     Some((topic, payload))
 }
@@ -428,20 +378,22 @@ mod tests {
         let (t, p) = parse(r#"{"topic":"reviews","payload":"{\"type\":\"new\"}"}"#).unwrap();
         assert_eq!(t, "reviews");
         assert_eq!(p, r#"{"type":"new"}"#);
-        let (_, p) = parse(r#"{"topic":"front/all","payload":3}"#).unwrap();
-        assert_eq!(p, "3");
         assert!(parse("not json").is_none());
     }
 
+    #[test]
+    fn a_payload_that_is_not_a_string_is_passed_on_as_json() {
+        let (_, p) = parse(r#"{"topic":"front/all","payload":3}"#).unwrap();
+        assert_eq!(p, "3");
+    }
+
     const QUICK: Timing = Timing {
-        poll: Duration::from_millis(20),
-        ping_every: Duration::from_millis(100),
-        dead_after: Duration::from_millis(400),
+        look_at_session_every: Duration::from_millis(20),
+        keep_alive_ping_every: Duration::from_millis(100),
+        dead_after_silence_of: Duration::from_millis(400),
     };
 
-    /// A WebSocket server on a free port that sends nothing of its own:
-    /// `answer` says whether it reads (and so answers pings) or not.
-    fn quiet_server(answer: bool) -> (std::net::SocketAddr, std::thread::JoinHandle<()>) {
+    fn quiet_server(answers_pings: bool) -> (std::net::SocketAddr, std::thread::JoinHandle<()>) {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let handle = std::thread::spawn(move || {
@@ -449,7 +401,7 @@ mod tests {
             let mut ws = tungstenite::accept(tcp).unwrap();
             let until = Instant::now() + Duration::from_millis(1500);
             while Instant::now() < until {
-                if answer {
+                if answers_pings {
                     if ws.read().is_err() {
                         return;
                     }
@@ -463,10 +415,9 @@ mod tests {
 
     fn client(addr: std::net::SocketAddr) -> tungstenite::WebSocket<std::net::TcpStream> {
         let tcp = std::net::TcpStream::connect(addr).unwrap();
-        let (ws, _) = tungstenite::client(format!("ws://{addr}/ws"), tcp).unwrap();
-        // Only now, as `run` does: the handshake may have to wait.
-        read_at_once(ws.get_ref());
-        ws
+        let (after_handshake, _) = tungstenite::client(format!("ws://{addr}/ws"), tcp).unwrap();
+        read_at_once_but_let_writes_wait(after_handshake.get_ref());
+        after_handshake
     }
 
     #[test]
@@ -476,8 +427,8 @@ mod tests {
         let tcp = ws.get_ref().try_clone().unwrap();
         let (_outbox, inbox) = channel();
         let start = Instant::now();
-        // Twice as long as silence is allowed: the pongs keep it alive.
-        let current = || start.elapsed() < QUICK.dead_after * 2;
+        let longer_than_silence_is_allowed = QUICK.dead_after_silence_of * 2;
+        let current = || start.elapsed() < longer_than_silence_is_allowed;
         assert_eq!(
             pump(&mut ws, &tcp, &inbox, &|_| {}, QUICK, &current),
             Ended::Replaced
@@ -513,12 +464,9 @@ mod tests {
         assert_eq!(*waits.last().unwrap(), MAX_BACKOFF);
     }
 
-    /// A server that takes `connections` one after another, hanging up on
-    /// each (without a goodbye) after `each` messages, or when the client
-    /// closes; hands on the PTZ commands it heard and when.
-    fn listening_server(
+    fn server_hearing_ptz(
         connections: usize,
-        each: usize,
+        hangs_up_after_messages: usize,
     ) -> (
         std::net::SocketAddr,
         mpsc::Receiver<(Instant, String)>,
@@ -531,7 +479,7 @@ mod tests {
             for _ in 0..connections {
                 let (tcp, _) = listener.accept().unwrap();
                 let mut ws = tungstenite::accept(tcp).unwrap();
-                for _ in 0..each {
+                for _ in 0..hangs_up_after_messages {
                     match ws.read() {
                         Ok(tungstenite::Message::Text(t)) => {
                             let (_, payload) = parse(&t).unwrap();
@@ -547,14 +495,14 @@ mod tests {
     }
 
     const SLOW: Timing = Timing {
-        poll: Duration::from_secs(2),
-        ping_every: Duration::from_secs(60),
-        dead_after: Duration::from_secs(60),
+        look_at_session_every: Duration::from_secs(2),
+        keep_alive_ping_every: Duration::from_secs(60),
+        dead_after_silence_of: Duration::from_secs(60),
     };
 
     #[test]
     fn messages_leave_at_once_and_a_session_that_ends_stops_its_cameras() {
-        let (addr, heard, server) = listening_server(1, 10);
+        let (addr, heard, server) = server_hearing_ptz(1, 10);
         let mut ws = client(addr);
         let tcp = ws.get_ref().try_clone().unwrap();
         let (outbox, inbox) = channel();
@@ -564,8 +512,8 @@ mod tests {
             let current = || !done.load(Ordering::SeqCst);
             pump(&mut ws, &tcp, &inbox, &|_| {}, SLOW, &current)
         });
-        // Let it settle into its (two second) wait.
-        std::thread::sleep(Duration::from_millis(200));
+        let until_it_waits = Duration::from_millis(200);
+        std::thread::sleep(until_it_waits);
         let given = Instant::now();
         outbox.send("drive/ptz", "MOVE_LEFT");
         let (at, what) = heard.recv_timeout(Duration::from_secs(5)).unwrap();
@@ -583,15 +531,15 @@ mod tests {
 
     #[test]
     fn a_camera_left_moving_by_a_drop_is_stopped_on_the_next_connection() {
-        let (addr, heard, server) = listening_server(2, 1);
+        let (addr, heard, server) = server_hearing_ptz(2, 1);
         let (outbox, inbox) = channel();
         let mut ws = client(addr);
         let tcp = ws.get_ref().try_clone().unwrap();
         outbox.send("drive/ptz", "ZOOM_IN");
         let ended = pump(&mut ws, &tcp, &inbox, &|_| {}, QUICK, &|| true);
         assert!(matches!(ended, Ended::Dropped(_)));
-        // Moves asked for while there is no connection go nowhere.
-        outbox.send("drive/ptz", "MOVE_UP");
+        let asked_while_disconnected = "MOVE_UP";
+        outbox.send("drive/ptz", asked_while_disconnected);
         std::thread::sleep(STALE_MOVE + Duration::from_millis(50));
         let mut ws = client(addr);
         let tcp = ws.get_ref().try_clone().unwrap();
@@ -604,11 +552,26 @@ mod tests {
     }
 
     #[test]
+    fn without_a_descriptor_to_wake_it_messages_go_at_the_next_look() {
+        let (addr, heard, server) = server_hearing_ptz(1, 1);
+        let mut ws = client(addr);
+        let tcp = ws.get_ref().try_clone().unwrap();
+        let (outbox, inbox) = channel_woken_by(None);
+        let pumping =
+            std::thread::spawn(move || pump(&mut ws, &tcp, &inbox, &|_| {}, QUICK, &|| true));
+        outbox.send("drive/ptz", "STOP");
+        let (_, what) = heard.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(what, "STOP");
+        assert!(matches!(pumping.join().unwrap(), Ended::Dropped(_)));
+        server.join().unwrap();
+    }
+
+    #[test]
     fn only_moves_and_zooms_need_a_stop() {
-        assert!(starts_moving("drive/ptz", "MOVE_LEFT"));
-        assert!(starts_moving("drive/ptz", "ZOOM_OUT"));
-        assert!(!starts_moving("drive/ptz", "preset_gate"));
-        assert!(!starts_moving("drive/ptz", "STOP"));
-        assert!(!starts_moving("drive/detect/set", "ON"));
+        assert!(starts_moving_until_stopped("drive/ptz", "MOVE_LEFT"));
+        assert!(starts_moving_until_stopped("drive/ptz", "ZOOM_OUT"));
+        assert!(!starts_moving_until_stopped("drive/ptz", "preset_gate"));
+        assert!(!starts_moving_until_stopped("drive/ptz", "STOP"));
+        assert!(!starts_moving_until_stopped("drive/detect/set", "ON"));
     }
 }

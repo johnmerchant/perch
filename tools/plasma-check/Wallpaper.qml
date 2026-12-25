@@ -1,5 +1,3 @@
-// A wallpaper as Plasma or its lock screen (`host`) loads it, without a
-// configuration: the defaults.
 import QtQuick
 
 Item {

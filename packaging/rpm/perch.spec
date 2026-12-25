@@ -1,8 +1,3 @@
-# One spec for Fedora and openSUSE. Built by packaging/rpm/build.sh, which
-# makes the source tarball with `git archive`. Cargo fetches crates from
-# crates.io during %build, so build with network access (CI does), not in a
-# network-less mock or OBS chroot.
-
 %global debug_package %{nil}
 
 Name:           perch
@@ -14,7 +9,6 @@ URL:            https://github.com/johnmerchant/perch
 Source0:        %{name}-%{version}.tar.gz
 
 BuildRequires:  gcc-c++
-# cxx-qt links with lld; GNU ld.bfd fails on the Qt link order.
 BuildRequires:  lld
 BuildRequires:  pkgconfig
 BuildRequires:  pkgconfig(dbus-1)
@@ -36,12 +30,7 @@ BuildRequires:  qt6-qtdeclarative-devel
 BuildRequires:  qt6-qtmultimedia-devel
 BuildRequires:  qt6-qtsvg-devel
 %endif
-# Cargo and rustc (1.88 or later) come from the distribution where it is new
-# enough; build.sh can put a rustup toolchain on PATH instead, so they are not
-# listed here.
 
-# QML modules and plugins loaded at run time; the linked Qt libraries are
-# found by rpm's automatic dependencies.
 %if 0%{?suse_version}
 Requires:       kf6-kirigami-imports
 Requires:       kirigami-addons6
@@ -61,9 +50,7 @@ Requires:       qt6-qtmultimedia
 Requires:       qt6-qtimageformats
 Requires:       qt6-qtsvg
 %endif
-# KDE's Share menu (Purpose); Perch hides sharing without it.
 Recommends:     kf6-purpose
-# The live pop-up's place on Wayland; without it, an ordinary window.
 %if 0%{?suse_version}
 Recommends:     layer-shell-qt6-imports
 %else
@@ -85,10 +72,8 @@ cargo build --release --locked
 
 %install
 sh packaging/install.sh %{buildroot} %{_prefix}
-# rpm's own %%license handles the licence file.
 rm -rf %{buildroot}%{_datadir}/licenses/perch
 echo '%%dir %{_datadir}/knotifications6' > extra.files
-# Perch's Plasma parts: the tray applet, the desktop widget and the wallpaper.
 for part in plasmoids/dev.johnmerchant.perch.tray plasmoids/dev.johnmerchant.perch.cameras \
         wallpapers/dev.johnmerchant.perch.wallpaper; do
     echo "%{_datadir}/plasma/$part" >> extra.files

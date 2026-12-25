@@ -1,5 +1,4 @@
 allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 allow-panic-in-tests = true
-# Names that are not code.
 doc-valid-idents = ["KRunner", ".."]

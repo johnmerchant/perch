@@ -1,5 +1,3 @@
-# Checks and package builds on every push and pull request; on a v* tag, the
-# packages are also attached to a GitHub release. See docs/packaging.md.
 name: CI
 
 on:
@@ -29,14 +27,8 @@ jobs:
         run: |
           nix shell nixpkgs#actionlint --command actionlint
           nix shell nixpkgs#zizmor --command zizmor --offline .github/workflows/
-      - name: No agent instruction files
-        run: tools/no-agent-files.sh
-      - name: One bridge to each thing (Qt, D-Bus), no copies
-        run: tools/one-bridge.sh
-      - name: README takes two minutes to read
-        run: tools/readme-length.sh
-      - name: QML logic budget (docs/qml.md)
-        run: tools/qml-logic.sh
+      - name: Rules of the source (tools/check.sh)
+        run: tools/check.sh
       - name: cargo fmt
         run: nix develop --command cargo fmt --check
       - name: cargo clippy
@@ -142,13 +134,9 @@ jobs:
           - { name: opensuse-tumbleweed, image: 'opensuse/tumbleweed:latest' }
           - { name: opensuse-leap-16.0, image: 'opensuse/leap:16.0' }
           - { name: opensuse-leap-16.1, image: 'opensuse/leap:16.1' }
-          # AlmaLinux stands in for every Enterprise Linux 10 (RHEL, Rocky).
           - { name: el-10, image: 'almalinux:10' }
     steps:
-      # actions/checkout and upload-artifact need tar (and gzip) in the image.
-      # The openSUSE images have them: skip the network there, as openSUSE's
-      # servers are sometimes down (build.sh rides that out).
-      - name: Install tar
+      - name: Install tar, which checkout needs (the openSUSE images have it, and their servers are at times down)
         run: |
           if command -v tar >/dev/null && command -v gzip >/dev/null; then
             exit 0
@@ -182,8 +170,6 @@ jobs:
           SNAP_FILE: ${{ steps.build.outputs.snap }}
         run: |
           sudo snap install --dangerous "$SNAP_FILE"
-          # A local snap gets no automatic connections: install what its
-          # content plugs name as providers, and connect them.
           snap connections perch
           sed -n 's/^ *default-provider: *\([^:]*\).*/\1/p' /snap/perch/current/meta/snap.yaml |
             sort -u | while read -r provider; do sudo snap install "$provider"; done
@@ -191,18 +177,13 @@ jobs:
             sudo snap connect "$plug" || true
           done
           snap connections perch
-      - name: Smoke test (QML modules load, the window draws)
+      - name: Smoke test (QML modules load, the window draws, Qt Multimedia uses FFmpeg)
         run: |
           sudo apt-get install -y --no-install-recommends dbus-user-session
-          # A snap starts in a scope of the user's systemd, on the session bus:
-          # start the runner user's manager.
           sudo loginctl enable-linger "$USER"
           bus=/run/user/$(id -u)/bus
           for _ in $(seq 30); do [ -S "$bus" ] && break; sleep 1; done
-          # The snap sees its own /tmp: keep the test's files in the home folder.
           mkdir -p "$HOME/smoke"
-          # The type check runs the KDE runtime's qml tool inside the snap,
-          # with the snap's environment.
           cat > "$HOME/smoke/qml" <<'EOF'
           #!/bin/sh
           exec snap run --shell perch -c 'for q in "$SNAP"/*/usr/bin/qt6/qml; do exec "$q" "$@"; done' qml "$@"
@@ -211,7 +192,6 @@ jobs:
           set -o pipefail
           TMPDIR="$HOME/smoke" DBUS_SESSION_BUS_ADDRESS="unix:path=$bus" SMOKE_DBUS=session \
             QML="$HOME/smoke/qml" PERCH=/snap/bin/perch packaging/smoke-test.sh 2>&1 | tee smoke.log
-          # Live video needs Qt Multimedia's FFmpeg backend.
           grep -q '^qt.multimedia.ffmpeg' smoke.log
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -252,10 +232,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # The image's runtimes sit in a lower overlayfs layer, where renaming
-      # a directory fails with EXDEV ("Invalid cross-device link"), so
-      # updating the SDK fails. A copy puts them all in the writable layer.
-      - name: Make the preinstalled runtimes updatable
+      - name: Copy the preinstalled runtimes out of overlayfs, where updating them fails with EXDEV
         run: |
           cp -a /var/lib/flatpak /var/lib/flatpak.copy
           rm -rf /var/lib/flatpak
@@ -273,7 +250,6 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
-      # Sigstore build provenance for every asset.
       id-token: write
       attestations: write
     steps:
@@ -290,7 +266,7 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: artifacts
-      - name: Collect assets
+      - name: Collect assets, under names GitHub keeps ("~" becomes ".")
         run: |
           mkdir assets
           find artifacts -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.pkg.tar.zst' -o -name '*.flatpak' -o -name '*.snap' \) \
@@ -298,9 +274,6 @@ jobs:
           cp artifacts/arch/aur/PKGBUILD assets/PKGBUILD
           cp artifacts/arch/aur/.SRCINFO assets/SRCINFO
           cp packaging/flatpak/dev.johnmerchant.Perch.yml packaging/flatpak/cargo-sources.json assets/
-          # GitHub turns "~" in asset names into ".", which would leave
-          # SHA256SUMS and the .asc files naming files that do not exist:
-          # rename first (the package's own version keeps its "~").
           for f in assets/*~*; do [ -e "$f" ] && mv "$f" "${f//\~/.}"; done
           for f in assets/*~*; do
             if [ -e "$f" ]; then echo "asset names still have ~: $f" >&2; exit 1; fi

@@ -4,39 +4,27 @@ import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 import dev.johnmerchant.perch
 
-// A live view's last known picture, while its video connects: dimmed,
-// so that it is plainly not live, with how old it is. Paused, it is as it
-// was. Nothing here keeps
-// moving: an endless animation would redraw the window all the while.
 Item {
     id: last
     property string camera
-    /// The video was playing until just now.
     property bool reconnecting: false
-    /// The video, if it was playing, and when it stopped (Unix seconds):
-    /// its last frame is kept.
     property Item video: null
-    /// The user paused it.
     property bool held: false
-    /// The picture's size, in the middle, and its zoom.
     property real pictureWidth: width
     property real pictureHeight: height
     property real zoom: 1
     property real panX: 0
     property real panY: 0
     property real videoTime: 0
-    /// The server's latest picture: newer than the saved one, if it answers.
     property url latest
 
-    /// Changes each time the video stops: its frame is taken then.
     property int taken: 0
     Component.onCompleted: takenChanged()
-    property rect _videoRect
+    property rect _pictureWithinVideo
     onTakenChanged: if (video) {
-        _videoRect = Qt.rect((video.width - pictureWidth) / 2, (video.height - pictureHeight) / 2, pictureWidth, pictureHeight)
-        frameTaken.scheduleUpdate()
+        _pictureWithinVideo = Qt.rect((video.width - pictureWidth) / 2, (video.height - pictureHeight) / 2, pictureWidth, pictureHeight)
+        frameWhenVideoStopped.scheduleUpdate()
     }
-    // Another camera: nothing of the one before.
     onCameraChanged: savedImage.opacity = latestImage.opacity = 0
 
     property int _asked: 0
@@ -46,16 +34,15 @@ Item {
     readonly property bool hasPicture: !!video || hasLatest || savedImage.opacity > 0
     readonly property real time: video ? videoTime : hasLatest ? 0 : savedTime
 
-    // Asking also fetches a newer one, soon there.
     Timer {
+        id: askingFetchesNewer
         interval: 2000
         repeat: true
         running: last.visible && !last.video && !last.hasLatest
         onTriggered: last._asked++
     }
 
-    // Shown from its first picture on: the next ones replace it.
-    component Picture: Image {
+    component PictureShownOnceReady: Image {
         anchors.fill: parent
         asynchronous: true
         retainWhileLoading: true
@@ -76,15 +63,14 @@ Item {
             anchors.centerIn: parent
             width: last.pictureWidth
             height: last.pictureHeight
-            Picture { id: savedImage; visible: !last.video; source: last.saved }
-            Picture { id: latestImage; visible: !last.video; source: last.video ? "" : last.latest }
-            // Taken once, the moment the video stopped. The picture alone, without the room around it.
+            PictureShownOnceReady { id: savedImage; visible: !last.video; source: last.saved }
+            PictureShownOnceReady { id: latestImage; visible: !last.video; source: last.video ? "" : last.latest }
             ShaderEffectSource {
-                id: frameTaken
+                id: frameWhenVideoStopped
                 anchors.fill: parent
                 visible: !!last.video
                 sourceItem: last.video
-                sourceRect: last._videoRect
+                sourceRect: last._pictureWithinVideo
                 live: false
             }
         }

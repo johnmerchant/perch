@@ -1,8 +1,3 @@
-//! The connection to one Frigate server: its address, the login token, and
-//! an authenticated way to send any request. Everything that talks to
-//! Frigate (QML requests, the media proxy, the event socket) goes through
-//! the current session, so a token that expires is renewed in one place.
-
 use std::io::Read;
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
@@ -10,31 +5,25 @@ use ureq::http;
 
 pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
-/// A WebSocket to Frigate.
 pub type Socket = tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<std::net::TcpStream>>;
 
 const KEYRING_SERVICE: &str = "perch";
 
+pub const GENERATIVE_AI_WAIT: Duration = Duration::from_secs(300);
+const ONE_MEGABYTE: u64 = 1 << 20;
+
 pub struct Session {
-    /// e.g. `https://frigate.example`, without a trailing slash: the
-    /// address in use, home or away.
     pub base: String,
     pub user: String,
-    /// The address the saved password is filed under: the server's home
-    /// address, whichever is in use.
     pub key: String,
-    /// The server's custom headers (a proxy's access token, say), sent with
-    /// every request. Secret: never logged.
-    headers: Vec<(String, String)>,
+    secret_headers: Vec<(String, String)>,
     token: RwLock<Option<String>>,
-    /// Held while logging in, so concurrent 401s cause one login.
-    login_lock: Mutex<()>,
+    one_login_at_a_time: Mutex<()>,
     agent: ureq::Agent,
 }
 
 static CURRENT: RwLock<Option<Arc<Session>>> = RwLock::new(None);
 
-/// The session in use, if connected.
 pub fn current() -> Option<Arc<Session>> {
     crate::sync::read(&CURRENT).clone()
 }
@@ -43,25 +32,18 @@ pub fn set_current(session: Option<Arc<Session>>) {
     *crate::sync::write(&CURRENT) = session;
 }
 
-/// TLS for the WebSocket connections, through the system's OpenSSL and its
-/// certificates (so a homelab CA works); ureq is set up the same way. One
-/// for them all, made once: each live stream used to load the system's
-/// certificates again.
-fn tls_connector() -> Result<native_tls::TlsConnector, BoxError> {
-    static TLS: std::sync::OnceLock<Result<native_tls::TlsConnector, String>> =
+fn shared_tls_connector() -> Result<native_tls::TlsConnector, BoxError> {
+    static CERTIFICATES_LOADED_ONCE: std::sync::OnceLock<Result<native_tls::TlsConnector, String>> =
         std::sync::OnceLock::new();
-    TLS.get_or_init(|| native_tls::TlsConnector::new().map_err(|e| e.to_string()))
+    CERTIFICATES_LOADED_ONCE
+        .get_or_init(|| native_tls::TlsConnector::new().map_err(|e| e.to_string()))
         .clone()
         .map_err(Into::into)
 }
 
-/// Set up OpenSSL before any other thread, or Qt, uses it. Made first,
-/// it is told not to tear itself down when the process exits
-/// (`OPENSSL_INIT_NO_ATEXIT`, as the openssl crate asks): otherwise a
-/// stream still running on another thread as Perch quits finds OpenSSL
-/// freed under it and crashes in libcrypto.
 pub fn init_tls() {
-    if let Err(e) = tls_connector() {
+    let made_first_so_openssl_outlives_exit = shared_tls_connector();
+    if let Err(e) = made_first_so_openssl_outlives_exit {
         log::warn!("TLS is not available: {e}");
     }
 }
@@ -80,8 +62,6 @@ pub fn agent(connect: Duration, recv: Duration) -> ureq::Agent {
         .into()
 }
 
-/// Whether a Frigate (or a proxy in front of one) answers at `base` within
-/// `wait`: any HTTP answer to `/api/version` counts, a refusal too.
 pub fn answers(base: &str, headers: &[(String, String)], wait: Duration) -> bool {
     let agent = agent(wait, wait);
     let mut req = agent.get(format!("{}/api/version", normalize_base(base)));
@@ -97,16 +77,15 @@ impl Session {
             base: normalize_base(base),
             user: user.to_owned(),
             key: normalize_base(key),
-            headers,
+            secret_headers: headers,
             token: RwLock::new(None),
-            login_lock: Mutex::new(()),
+            one_login_at_a_time: Mutex::new(()),
             agent: agent(Duration::from_secs(10), Duration::from_secs(30)),
         })
     }
 
-    /// The same login at another of the server's addresses.
     pub fn moved(&self, base: &str) -> Arc<Self> {
-        let s = Self::new(base, &self.user, &self.key, self.headers.clone());
+        let s = Self::new(base, &self.user, &self.key, self.secret_headers.clone());
         s.set_token(self.token());
         s
     }
@@ -123,10 +102,9 @@ impl Session {
         format!("{}{}", self.base, path)
     }
 
-    /// Log in with a password; on success the session holds the new token.
     pub fn login(&self, password: &str) -> Result<(), BoxError> {
         let mut req = self.agent.post(&self.url("/api/login"));
-        for (k, v) in &self.headers {
+        for (k, v) in &self.secret_headers {
             req = req.header(k, v);
         }
         let resp = req.send_json(serde_json::json!({ "user": self.user, "password": password }))?;
@@ -149,11 +127,10 @@ impl Session {
         }
     }
 
-    /// After a 401 made with `stale`: log in again with the saved password,
-    /// unless another thread already did. True if there is a new token.
-    fn renew(&self, stale: Option<&str>) -> bool {
-        let _guard = crate::sync::lock(&self.login_lock);
-        if self.token().as_deref() != stale {
+    fn renew(&self, refused_token: Option<&str>) -> bool {
+        let _guard = crate::sync::lock(&self.one_login_at_a_time);
+        let renewed_by_another_thread = self.token().as_deref() != refused_token;
+        if renewed_by_another_thread {
             return true;
         }
         match saved_password(&self.key, &self.user) {
@@ -162,9 +139,6 @@ impl Session {
         }
     }
 
-    /// Send a request, logging in again once if the token was refused.
-    /// `path` includes any query string. Non-2xx statuses are returned, not
-    /// raised; a 401 that survives the retry is returned as is.
     pub fn send(
         &self,
         method: &str,
@@ -175,31 +149,34 @@ impl Session {
         self.send_waiting(method, path, body, headers, None)
     }
 
-    /// `send`, waiting up to `wait` for the answer to start rather than the
-    /// usual 30 seconds: Frigate's generative AI can think for minutes.
     pub fn send_waiting(
         &self,
         method: &str,
         path: &str,
         body: Option<&[u8]>,
         headers: &[(&str, &str)],
-        wait: Option<Duration>,
+        until_answer_starts: Option<Duration>,
     ) -> Result<http::Response<ureq::Body>, BoxError> {
-        self.send_timed(method, path, body, headers, wait, None)
+        self.send_timed(method, path, body, headers, until_answer_starts, None)
     }
 
-    /// `send_waiting`, and the whole body within `whole`, so a server that
-    /// goes quiet halfway doesn't hold a thread for ever.
     pub fn send_within(
         &self,
         method: &str,
         path: &str,
         body: Option<&[u8]>,
         headers: &[(&str, &str)],
-        wait: Duration,
-        whole: Duration,
+        until_answer_starts: Duration,
+        until_body_ends: Duration,
     ) -> Result<http::Response<ureq::Body>, BoxError> {
-        self.send_timed(method, path, body, headers, Some(wait), Some(whole))
+        self.send_timed(
+            method,
+            path,
+            body,
+            headers,
+            Some(until_answer_starts),
+            Some(until_body_ends),
+        )
     }
 
     fn send_timed(
@@ -208,16 +185,16 @@ impl Session {
         path: &str,
         body: Option<&[u8]>,
         headers: &[(&str, &str)],
-        wait: Option<Duration>,
-        whole: Option<Duration>,
+        until_answer_starts: Option<Duration>,
+        until_body_ends: Option<Duration>,
     ) -> Result<http::Response<ureq::Body>, BoxError> {
         let run = |req: http::Request<Vec<u8>>| -> Result<http::Response<ureq::Body>, ureq::Error> {
-            match wait {
+            match until_answer_starts {
                 Some(w) => self.agent.run(
                     self.agent
                         .configure_request(req)
                         .timeout_recv_response(Some(w))
-                        .timeout_recv_body(whole)
+                        .timeout_recv_body(until_body_ends)
                         .build(),
                 ),
                 None => self.agent.run(req),
@@ -230,18 +207,17 @@ impl Session {
             if let Some(t) = &token {
                 req = req.header("authorization", format!("Bearer {t}"));
             }
-            for (k, v) in &self.headers {
+            for (k, v) in &self.secret_headers {
                 req = req.header(k, v);
             }
             for (k, v) in headers {
                 req = req.header(*k, *v);
             }
-            // JSON unless the caller says otherwise (an upload's form).
-            let typed = headers
+            let caller_gave_content_type = headers
                 .iter()
                 .any(|(k, _)| k.eq_ignore_ascii_case("content-type"));
             let resp = match body {
-                Some(b) if typed => run(req.body(b.to_vec())?)?,
+                Some(b) if caller_gave_content_type => run(req.body(b.to_vec())?)?,
                 Some(b) => run(req
                     .header("content-type", "application/json")
                     .body(b.to_vec())?)?,
@@ -255,13 +231,10 @@ impl Session {
         }
     }
 
-    /// GET `path` and save the body to `dest`, atomically.
     pub fn download(&self, path: &str, dest: &std::path::Path) -> Result<(), BoxError> {
         self.download_telling(path, dest, &mut |_, _| ())
     }
 
-    /// `download`, telling `progress` the bytes so far and, if Frigate said,
-    /// how many there are.
     pub fn download_telling(
         &self,
         path: &str,
@@ -282,8 +255,7 @@ impl Session {
         let mut reader = body.with_config().limit(u64::MAX).reader();
         let mut done = 0;
         loop {
-            // A megabyte at a time.
-            let n = std::io::copy(&mut reader.by_ref().take(1 << 20), &mut file)?;
+            let n = std::io::copy(&mut reader.by_ref().take(ONE_MEGABYTE), &mut file)?;
             if n == 0 {
                 break;
             }
@@ -294,8 +266,6 @@ impl Session {
         Ok(())
     }
 
-    /// Open a WebSocket on this server (e.g. `/ws`), with the token and the
-    /// same one-time re-login on a refused handshake.
     pub fn websocket(&self, path: &str) -> Result<Socket, BoxError> {
         use tungstenite::client::IntoClientRequest;
         let mut retried = false;
@@ -312,16 +282,16 @@ impl Session {
                     .headers_mut()
                     .insert("authorization", format!("Bearer {t}").parse()?);
             }
-            for (k, v) in &self.headers {
+            for (k, v) in &self.secret_headers {
                 request.headers_mut().insert(
                     http::HeaderName::from_bytes(k.as_bytes())?,
                     http::HeaderValue::from_str(v)?,
                 );
             }
-            let tcp = connect_any(&host, port)?;
+            let tcp = connect_to_first_that_answers(&host, port)?;
             tcp.set_read_timeout(Some(Duration::from_secs(30)))?;
             let connector = if tls {
-                Some(tungstenite::Connector::NativeTls(tls_connector()?))
+                Some(tungstenite::Connector::NativeTls(shared_tls_connector()?))
             } else {
                 None
             };
@@ -338,7 +308,6 @@ impl Session {
     }
 }
 
-/// The TCP connection under a WebSocket.
 pub fn tcp(ws: &Socket) -> Option<&std::net::TcpStream> {
     use tungstenite::stream::MaybeTlsStream;
     match ws.get_ref() {
@@ -348,10 +317,7 @@ pub fn tcp(ws: &Socket) -> Option<&std::net::TcpStream> {
     }
 }
 
-/// Connect to the first of `host`'s addresses that answers, in the
-/// resolver's order (as HTTP requests do): a name with an IPv6 and an IPv4
-/// address still works when one of them does not.
-fn connect_any(host: &str, port: u16) -> Result<std::net::TcpStream, BoxError> {
+fn connect_to_first_that_answers(host: &str, port: u16) -> Result<std::net::TcpStream, BoxError> {
     let addrs: Vec<_> = std::net::ToSocketAddrs::to_socket_addrs(&(host, port))?.collect();
     let wait = if addrs.len() > 1 {
         Duration::from_secs(5)
@@ -401,8 +367,6 @@ pub fn forget_password(base: &str, user: &str) {
     }
 }
 
-/// A server's custom headers live in the secret store as one entry,
-/// `Name: value` a line, under the server's id.
 fn headers_entry(id: &str) -> Option<keyring::Entry> {
     keyring::Entry::new(KEYRING_SERVICE, &format!("headers@{id}")).ok()
 }
@@ -413,7 +377,6 @@ pub fn saved_headers(id: &str) -> String {
         .unwrap_or_default()
 }
 
-/// Save a server's headers; empty `text` deletes them.
 pub fn save_headers(id: &str, text: &str) -> Result<(), BoxError> {
     let entry = headers_entry(id).ok_or("no secret store")?;
     if text.is_empty() {
@@ -426,9 +389,6 @@ pub fn save_headers(id: &str, text: &str) -> Result<(), BoxError> {
     }
 }
 
-/// The session token from a login's Set-Cookie headers: Frigate's cookie
-/// is `frigate_token` unless its config renames it, so prefer that name and
-/// fall back to any cookie whose name ends in `token`.
 fn token_from_cookies<'a>(cookies: impl Iterator<Item = &'a str>) -> Option<String> {
     let pairs: Vec<(String, String)> = cookies
         .filter_map(|c| {
@@ -444,7 +404,6 @@ fn token_from_cookies<'a>(cookies: impl Iterator<Item = &'a str>) -> Option<Stri
         .map(|(_, v)| v.clone())
 }
 
-/// Scheme, host and port alone.
 pub fn origin(base: &str) -> String {
     let base = normalize_base(base);
     match base.split_once("://") {
@@ -453,7 +412,6 @@ pub fn origin(base: &str) -> String {
     }
 }
 
-/// Trim whitespace and trailing slashes, and default to http:// when no scheme is given.
 pub fn normalize_base(base: &str) -> String {
     let base = base.trim().trim_end_matches('/');
     if base.contains("://") {
@@ -480,8 +438,9 @@ mod tests {
     }
 
     #[test]
-    fn finds_token_cookie() {
+    fn prefers_the_frigate_token_cookie_else_one_ending_in_token() {
         let cookies = [
+            "csrf_token=no; Path=/",
             "other=1; Path=/",
             "frigate_token=eyJabc.def; Path=/; HttpOnly; Secure",
         ];
@@ -497,14 +456,11 @@ mod tests {
         assert_eq!(token_from_cookies(["a=b"].into_iter()), None);
     }
 
-    /// A server that answers 200 only with `X-Token: abc`, and 403
-    /// otherwise, as a proxy wanting an access token does; and a port
-    /// with nothing on it.
-    fn guarded() -> (String, std::thread::JoinHandle<()>) {
+    fn proxy_wanting_x_token_abc(requests: usize) -> (String, std::thread::JoinHandle<()>) {
         let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
         let port = server.server_addr().to_ip().unwrap().port();
         let handle = std::thread::spawn(move || {
-            for _ in 0..4 {
+            for _ in 0..requests {
                 let Ok(req) = server.recv() else { return };
                 let ok = req
                     .headers()
@@ -517,8 +473,8 @@ mod tests {
     }
 
     #[test]
-    fn sends_custom_headers() {
-        let (base, server) = guarded();
+    fn sends_custom_headers_also_from_another_address() {
+        let (base, server) = proxy_wanting_x_token_abc(3);
         let token = vec![("X-Token".to_owned(), "abc".to_owned())];
         let with = Session::new(&base, "", &base, token.clone());
         let without = Session::new(&base, "", &base, Vec::new());
@@ -533,7 +489,6 @@ mod tests {
                 .status(),
             403
         );
-        // Moving to another address keeps them.
         let moved = with.moved(&base);
         assert_eq!(
             moved
@@ -542,14 +497,17 @@ mod tests {
                 .status(),
             200
         );
-        // Any answer counts as answering, even a refusal.
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn a_refusal_counts_as_answering() {
+        let (base, server) = proxy_wanting_x_token_abc(1);
         assert!(answers(&base, &[], Duration::from_secs(5)));
         server.join().unwrap();
     }
 
-    /// Frigate on its authenticated port: a login hands out a token as a
-    /// cookie, and a WebSocket opens only with it (401 otherwise).
-    fn signed_in_only() -> (String, std::thread::JoinHandle<()>) {
+    fn frigate_wanting_a_login() -> (String, std::thread::JoinHandle<()>) {
         let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
         let port = server.server_addr().to_ip().unwrap().port();
         let handle = std::thread::spawn(move || {
@@ -589,15 +547,16 @@ mod tests {
     }
 
     #[test]
-    fn a_websocket_opens_with_the_session_token() {
-        let (base, server) = signed_in_only();
+    fn a_websocket_opens_only_with_the_session_token() {
+        let (base, server) = frigate_wanting_a_login();
         let session = Session::new(&base, "user", &base, Vec::new());
-        // Before logging in, refused: the reason says so.
-        let refused = session.websocket("/live/mse/api/ws?src=front").unwrap_err();
-        assert!(refused.to_string().contains("401"), "{refused}");
-        // The stand-in takes any password: one made up for the run.
-        let password = format!("{:x}", std::process::id());
-        session.login(&password).unwrap();
+        let refused_before_login = session.websocket("/live/mse/api/ws?src=front").unwrap_err();
+        assert!(
+            refused_before_login.to_string().contains("401"),
+            "{refused_before_login}"
+        );
+        let any_made_up_password = format!("{:x}", std::process::id());
+        session.login(&any_made_up_password).unwrap();
         assert!(session.websocket("/live/mse/api/ws?src=front").is_ok());
         server.join().unwrap();
     }

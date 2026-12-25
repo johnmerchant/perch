@@ -6,24 +6,15 @@ import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 import dev.johnmerchant.perch
 
-// Ask Frigate's generative AI about the cameras. Frigate runs the
-// conversation: it calls its own tools (search, camera status, recaps, a
-// VLM watch) and streams the answer back as newline-delimited JSON. The
-// whole conversation, its system prompt and tool calls included, comes back
-// with each turn and is sent again with the next, as Frigate's web UI does.
 Kirigami.Page {
     id: page
 
-    /// A conversation row's loader: the row (a `Row` from Rust) for the
-    /// component it loads.
     component RowLoader: Loader {
         property var row
     }
     title: qsTr("Ask")
     padding: 0
 
-    // The conversation lives in App, so it survives leaving the page; Rust
-    // runs it (FrigateChat).
     readonly property FrigateChat chat: App.chat
     readonly property bool busy: chat.busy
 
@@ -33,9 +24,6 @@ Kirigami.Page {
         function onAnswered(): void { watchList.send(); Qt.callLater(list.positionViewAtEnd) }
     }
 
-    // ---- VLM watch -----------------------------------------------------------------
-
-    /// The current VLM watch ({active, camera, condition, ...}), or null.
     readonly property var watch: watchList.ok && watchList.result.active ? watchList.result : null
     FrigateRequest { id: watchList; path: "/api/vlm/monitor" }
     FrigateRequest {
@@ -61,8 +49,6 @@ Kirigami.Page {
             onTriggered: page.chat.clear()
         }
     ]
-
-    // ---- The page ------------------------------------------------------------------
 
     Kirigami.PlaceholderMessage {
         anchors.centerIn: parent
@@ -117,7 +103,6 @@ Kirigami.Page {
             topMargin: Kirigami.Units.largeSpacing
             bottomMargin: Kirigami.Units.largeSpacing
             model: page.chat.rows
-            // Follow the answer as it streams in, unless scrolled up.
             property bool following: true
             onMovementEnded: following = atYEnd
             onContentHeightChanged: if (following) Qt.callLater(positionViewAtEnd)
@@ -147,7 +132,6 @@ Kirigami.Page {
 
         Kirigami.Separator { Layout.fillWidth: true }
 
-        // The attached tracked object, from "Ask About This".
         RowLayout {
             Layout.fillWidth: true
             Layout.leftMargin: Kirigami.Units.largeSpacing
@@ -185,7 +169,6 @@ Kirigami.Page {
                     id: question
                     placeholderText: qsTr("Ask about your cameras…")
                     wrapMode: TextEdit.Wrap
-                    // Enter sends; Shift+Enter is a new line.
                     Keys.onReturnPressed: event => {
                         if (event.modifiers & Qt.ShiftModifier) { event.accepted = false; return }
                         page.ask(text); text = ""
@@ -216,8 +199,6 @@ Kirigami.Page {
         }
     }
     Component.onCompleted: if (App.chatAvailable) question.forceActiveFocus()
-
-    // ---- Rows ------------------------------------------------------------------------
 
     Component {
         id: userRow
@@ -288,7 +269,6 @@ Kirigami.Page {
         }
     }
 
-    // The tools Frigate called, and the tracked objects they found.
     Component {
         id: toolsRow
         ColumnLayout {

@@ -6,13 +6,9 @@ import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 import dev.johnmerchant.perch
 
-// The server in use, at the foot of the sidebar, and which of its
-// addresses: click for the others, or to add or change one.
 Controls.ItemDelegate {
     id: switcher
-    /// The sidebar is collapsed: the icon alone.
     property bool collapsed
-    /// The menu of servers, for the test hook.
     readonly property ServersMenu menu: serversMenu
 
     Layout.fillWidth: true

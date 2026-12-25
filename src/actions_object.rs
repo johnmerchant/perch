@@ -1,14 +1,8 @@
-//! `AlertActions`: acts on Frigate's alerts by the user's rules while
-//! turned on, and changes the rules for the settings page. `AlertRule`: one
-//! rule being written. The rules and what they do are in `actions`.
-
-// cxx-qt's bridge needs `unsafe extern "C++"` and generates unsafe FFI glue,
-// and it takes no attribute on the bridge module, so the crate's
-// `unsafe_code = "deny"` is lifted for this file only.
 #![allow(
     unsafe_code,
     clippy::multiple_unsafe_ops_per_block,
-    clippy::unnecessary_box_returns
+    clippy::unnecessary_box_returns,
+    reason = "cxx-qt generates unsafe FFI glue and takes no attribute on the bridge module"
 )]
 
 #[cxx_qt::bridge]
@@ -25,15 +19,10 @@ pub mod qobject {
     extern "RustQt" {
         #[qobject]
         #[qml_element]
-        /// Listen for alerts, and act on them. Off, nothing is listening.
         #[qproperty(bool, active, READ, WRITE = set_active, NOTIFY)]
-        /// The setting that holds the rules (`AppSettings.alertRules`).
         #[qproperty(QString, rules, READ, WRITE = set_rules, NOTIFY)]
-        /// {key, on, title, when}; `key` names one to the functions below.
         #[qproperty(QVariant, rows)]
-        /// Perch may run programs: not from inside a Flatpak or Snap.
         #[qproperty(bool, can_run, cxx_name = "canRun")]
-        /// How the last action went, for showing; "" before the first.
         #[qproperty(QString, last)]
         #[qproperty(bool, last_failed, cxx_name = "lastFailed")]
         type AlertActions = super::AlertActionsRust;
@@ -43,16 +32,13 @@ pub mod qobject {
         #[cxx_name = "setRules"]
         fn set_rules(self: Pin<&mut Self>, rules: QString);
 
-        /// The setting without the rule `key`...
         #[qinvokable]
         #[cxx_name = "withoutRule"]
         fn without_rule(&self, key: i32) -> QString;
-        /// ... or with it turned on or off.
         #[qinvokable]
         #[cxx_name = "withRuleOn"]
         fn with_rule_on(&self, key: i32, on: bool) -> QString;
 
-        /// Do now what a rule says (`AlertRule.json`), with a made-up alert.
         #[qinvokable]
         fn test(self: Pin<&mut Self>, rule: &QString);
     }
@@ -61,46 +47,31 @@ pub mod qobject {
         #[qobject]
         #[qml_element]
         #[qproperty(QString, name)]
-        /// "alert", "detection", or "" for both.
         #[qproperty(QString, severity)]
-        /// "" for any.
         #[qproperty(QString, camera)]
         #[qproperty(QString, label)]
         #[qproperty(QString, zone)]
-        /// Times of day, "22:00"; both empty for any time.
         #[qproperty(QString, from)]
         #[qproperty(QString, to)]
-        /// "run" or "pause".
         #[qproperty(QString, action)]
         #[qproperty(QString, program)]
-        /// One argument a line.
         #[qproperty(QString, arguments)]
-        /// Seconds.
         #[qproperty(i32, timeout)]
         #[qproperty(i32, every)]
-        /// What `check` found wrong, for showing.
         #[qproperty(QString, problem)]
         type AlertRule = super::AlertRuleRust;
 
-        /// Take the rule `key` from the setting; a new one's defaults when
-        /// there is no such rule.
         #[qinvokable]
         fn load(self: Pin<&mut Self>, rules: &QString, key: i32);
-        /// Whether it can be saved; `problem` says why not.
         #[qinvokable]
         fn check(self: Pin<&mut Self>) -> bool;
-        /// The setting with this in place of the rule loaded, or added.
         #[qinvokable]
         #[cxx_name = "savedIn"]
         fn saved_in(&self, rules: &QString) -> QString;
-        /// The rule alone, for `AlertActions.test`.
         #[qinvokable]
         fn json(&self) -> QString;
-        /// `list`, with `current` in it even if the server doesn't have it
-        /// (now), so a rule about it still shows what it is about.
         #[qinvokable]
         fn choices(&self, list: &QStringList, current: &QString) -> QStringList;
-        /// The path of a file:// URL, from the file dialog.
         #[qinvokable]
         #[cxx_name = "localPath"]
         fn local_path(&self, url: &QString) -> QString;
@@ -128,10 +99,8 @@ pub struct AlertActionsRust {
     can_run: bool,
     last: QString,
     last_failed: bool,
-    /// Made when first needed.
     engine: Option<Arc<Engine>>,
-    /// Only while active.
-    feed: Option<feed::Subscription>,
+    feed_while_active: Option<feed::Subscription>,
 }
 
 impl cxx_qt::Initialize for qobject::AlertActions {
@@ -142,8 +111,7 @@ impl cxx_qt::Initialize for qobject::AlertActions {
     }
 }
 
-/// Minutes since midnight, local time.
-fn minute_now() -> u32 {
+fn minute_of_local_day() -> u32 {
     let ms = QDateTime::current_date_time()
         .time()
         .msecs_since_start_of_day();
@@ -182,11 +150,11 @@ impl qobject::AlertActions {
             let engine = self.as_mut().engine();
             feed::subscribe(move |news| {
                 if let feed::News::Review(update) = news {
-                    engine.handle(&crate::model::from_value(update), minute_now());
+                    engine.handle(&crate::model::from_value(update), minute_of_local_day());
                 }
             })
         });
-        self.as_mut().rust_mut().feed = feed;
+        self.as_mut().rust_mut().feed_while_active = feed;
         self.active_changed();
     }
 
@@ -221,9 +189,16 @@ impl qobject::AlertActions {
             return;
         };
         let now = crate::frigate::secs_f64(QDateTime::current_secs_since_epoch());
-        let item = actions::sample(&rule, now);
+        let item = actions::made_up_item(&rule, now);
         self.engine().act(rule, item);
     }
+}
+
+fn including_current(mut list: Vec<String>, current: String) -> Vec<String> {
+    if !current.is_empty() && !list.contains(&current) {
+        list.push(current);
+    }
+    list
 }
 
 #[derive(Default)]
@@ -241,8 +216,7 @@ pub struct AlertRuleRust {
     timeout: i32,
     every: i32,
     problem: QString,
-    /// The rule loaded, whose place this takes; None for a new one.
-    key: Option<i32>,
+    loaded_key: Option<i32>,
     on: bool,
 }
 
@@ -266,8 +240,8 @@ impl qobject::AlertRule {
         self.as_mut().set_action(text(&rule.action));
         self.as_mut().set_program(text(&rule.program));
         self.as_mut().set_arguments(text(&rule.args.join("\n")));
-        self.as_mut().set_timeout(rule.timeout);
-        self.set_every(rule.every);
+        self.as_mut().set_timeout(rule.timeout_seconds);
+        self.set_every(rule.least_seconds_between);
     }
 
     fn rule(&self) -> Rule {
@@ -289,15 +263,15 @@ impl qobject::AlertRule {
                 .filter(|l| !l.is_empty())
                 .map(str::to_owned)
                 .collect(),
-            timeout: self.timeout,
-            every: self.every,
+            timeout_seconds: self.timeout,
+            least_seconds_between: self.every,
         }
     }
 
     pub fn load(mut self: Pin<&mut Self>, rules: &QString, key: i32) {
         let mut rules = actions::parse(&rules.to_string());
         let found = usize::try_from(key).ok().filter(|i| *i < rules.len());
-        self.as_mut().rust_mut().key = found.map(|_| key);
+        self.as_mut().rust_mut().loaded_key = found.map(|_| key);
         let rule = found.map_or_else(Rule::default, |i| rules.swap_remove(i));
         self.show(&rule);
     }
@@ -312,7 +286,7 @@ impl qobject::AlertRule {
     pub fn saved_in(&self, rules: &QString) -> QString {
         let rule = self.rule();
         let rules = rules.to_string();
-        let saved = if let Some(key) = self.key {
+        let saved = if let Some(key) = self.loaded_key {
             actions::changed(&rules, key, |rules, i| rules[i] = rule)
         } else {
             let mut rules = actions::parse(&rules);
@@ -328,15 +302,24 @@ impl qobject::AlertRule {
     }
 
     pub fn choices(&self, list: &QStringList, current: &QString) -> QStringList {
-        let mut all: Vec<String> = list.iter().map(ToString::to_string).collect();
-        let current = current.to_string();
-        if !current.is_empty() && !all.contains(&current) {
-            all.push(current);
-        }
-        string_list(all)
+        let list = list.iter().map(ToString::to_string).collect();
+        string_list(including_current(list, current.to_string()))
     }
 
     pub fn local_path(&self, url: &QString) -> QString {
         QUrl::from(url).to_local_file().unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::including_current;
+
+    #[test]
+    fn a_rules_choice_stays_listed_when_the_server_no_longer_has_it() {
+        let list = || vec!["front".to_owned()];
+        assert_eq!(including_current(list(), "gone".into()), ["front", "gone"]);
+        assert_eq!(including_current(list(), "front".into()), ["front"]);
+        assert_eq!(including_current(list(), String::new()), ["front"]);
     }
 }

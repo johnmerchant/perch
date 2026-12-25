@@ -1,8 +1,3 @@
-# Vulnerability scanning: RustSec advisories against Cargo.lock, and CodeQL
-# over the Rust code and these workflows. Daily as well as on changes, since
-# a new advisory needs no change here to matter. Results show under the
-# repository's Security tab; Dependabot's alerts and fixes are in the
-# repository settings and .github/dependabot.yml.
 name: Security
 
 on:
@@ -48,8 +43,6 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # QML has no CodeQL support; the only C++ is one inline line
-        # (src/theme_icon.h).
         language: [rust, actions]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

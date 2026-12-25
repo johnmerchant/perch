@@ -1,19 +1,13 @@
-//! `GridPlayback`: History's grid of cameras playing the same stretch of
-//! time. Each tile reports how it is doing; this works out the grid's clock,
-//! whether it plays, and when every camera is done with the stretch, so QML
-//! need not loop over its tiles.
-
-// cxx-qt's bridge needs `unsafe extern "C++"` and generates unsafe FFI glue,
-// and it takes no attribute on the bridge module, so the crate's
-// `unsafe_code = "deny"` is lifted for this file only. The generated code
-// also boxes the Rust struct and compares the f64 property for changes.
-// A tile reports plain flags, as QML has them.
 #![allow(
     clippy::fn_params_excessive_bools,
+    reason = "a tile reports plain flags, as QML has them"
+)]
+#![allow(
     unsafe_code,
     clippy::multiple_unsafe_ops_per_block,
     clippy::unnecessary_box_returns,
-    clippy::float_cmp
+    clippy::float_cmp,
+    reason = "cxx-qt needs unsafe extern C++, generates unsafe glue and takes no attribute on its bridge"
 )]
 
 #[cxx_qt::bridge]
@@ -26,31 +20,22 @@ pub mod qobject {
     extern "RustQt" {
         #[qobject]
         #[qml_element]
-        /// The latest wall-clock time (Unix seconds) any tile has played
-        /// to, or the stretch's start before any has.
         #[qproperty(f64, clock)]
-        /// Some tile is playing.
         #[qproperty(bool, playing)]
-        /// The grid is done with the stretch: some tile played to its end,
-        /// and every other also ended, failed, or has no video for it.
         #[qproperty(bool, done)]
         type GridPlayback = super::GridPlaybackRust;
 
-        /// A tile's state: its wall clock, whether it shows video past the
-        /// stretch's start, whether it plays, whether it played to the end,
-        /// and whether it is idle (failed, or has no video).
         #[qinvokable]
         fn report(
             self: Pin<&mut Self>,
             camera: &QString,
-            wall_clock: f64,
+            wall_clock_unix_seconds: f64,
             showing: bool,
             playing: bool,
             ended: bool,
             idle: bool,
         );
 
-        /// A new stretch from `start` over `tiles` cameras: forget the last.
         #[qinvokable]
         fn reset(self: Pin<&mut Self>, start: f64, tiles: i32);
     }
@@ -63,7 +48,7 @@ use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Tile {
-    pub wall_clock: f64,
+    pub wall_clock_unix_seconds: f64,
     pub showing: bool,
     pub playing: bool,
     pub ended: bool,
@@ -76,16 +61,19 @@ pub struct GridPlaybackRust {
     playing: bool,
     done: bool,
     start: f64,
-    expected: usize,
+    expected_tiles: usize,
     tiles: BTreeMap<String, Tile>,
 }
 
-/// The grid's (clock, playing, done) from its tiles' reports.
-pub fn summary(start: f64, expected: usize, tiles: &BTreeMap<String, Tile>) -> (f64, bool, bool) {
+pub fn clock_playing_done(
+    start: f64,
+    expected: usize,
+    tiles: &BTreeMap<String, Tile>,
+) -> (f64, bool, bool) {
     let clock = tiles
         .values()
         .filter(|t| t.showing)
-        .map(|t| t.wall_clock)
+        .map(|t| t.wall_clock_unix_seconds)
         .fold(None, |max: Option<f64>, c| {
             Some(max.map_or(c, |m| m.max(c)))
         })
@@ -102,14 +90,14 @@ impl qobject::GridPlayback {
     pub fn report(
         mut self: Pin<&mut Self>,
         camera: &QString,
-        wall_clock: f64,
+        wall_clock_unix_seconds: f64,
         showing: bool,
         playing: bool,
         ended: bool,
         idle: bool,
     ) {
         let tile = Tile {
-            wall_clock,
+            wall_clock_unix_seconds,
             showing,
             playing,
             ended,
@@ -125,14 +113,14 @@ impl qobject::GridPlayback {
     pub fn reset(mut self: Pin<&mut Self>, start: f64, tiles: i32) {
         let mut r = self.as_mut().rust_mut();
         r.start = start;
-        r.expected = usize::try_from(tiles).unwrap_or(0);
+        r.expected_tiles = usize::try_from(tiles).unwrap_or(0);
         r.tiles.clear();
         self.update();
     }
 
     fn update(mut self: Pin<&mut Self>) {
-        let (clock, playing, done) = summary(self.start, self.expected, &self.tiles);
-        // The setters leave unchanged values alone.
+        let (clock, playing, done) =
+            clock_playing_done(self.start, self.expected_tiles, &self.tiles);
         self.as_mut().set_clock(clock);
         self.as_mut().set_playing(playing);
         self.as_mut().set_done(done);
@@ -143,9 +131,15 @@ impl qobject::GridPlayback {
 mod tests {
     use super::*;
 
-    fn tile(wall_clock: f64, showing: bool, playing: bool, ended: bool, idle: bool) -> Tile {
+    fn tile(
+        wall_clock_unix_seconds: f64,
+        showing: bool,
+        playing: bool,
+        ended: bool,
+        idle: bool,
+    ) -> Tile {
         Tile {
-            wall_clock,
+            wall_clock_unix_seconds,
             showing,
             playing,
             ended,
@@ -154,23 +148,29 @@ mod tests {
     }
 
     #[test]
-    fn grid_follows_its_tiles() {
+    fn the_clock_follows_the_furthest_tile_that_shows_video() {
         let mut tiles = BTreeMap::new();
-        assert_eq!(summary(100.0, 2, &tiles), (100.0, false, false));
+        assert_eq!(clock_playing_done(100.0, 2, &tiles), (100.0, false, false));
         tiles.insert("a".into(), tile(130.0, true, true, false, false));
         tiles.insert("b".into(), tile(900.0, false, false, false, true));
-        // A tile showing no video doesn't move the clock.
-        assert_eq!(summary(100.0, 2, &tiles), (130.0, true, false));
+        assert_eq!(clock_playing_done(100.0, 2, &tiles), (130.0, true, false));
         tiles.insert("a".into(), tile(160.0, true, false, true, false));
-        assert_eq!(summary(100.0, 2, &tiles), (160.0, false, true));
-        // Done only once every camera has reported.
-        assert!(!summary(100.0, 3, &tiles).2);
-        assert!(!summary(100.0, 0, &BTreeMap::new()).2);
+        assert_eq!(clock_playing_done(100.0, 2, &tiles), (160.0, false, true));
     }
 
     #[test]
-    fn loading_tiles_are_not_done() {
-        // At a stretch's start no tile has video yet: that is not the end.
+    fn done_only_once_every_camera_has_reported() {
+        let tiles = BTreeMap::from([
+            ("a".to_owned(), tile(160.0, true, false, true, false)),
+            ("b".to_owned(), tile(900.0, false, false, false, true)),
+        ]);
+        assert!(clock_playing_done(100.0, 2, &tiles).2);
+        assert!(!clock_playing_done(100.0, 3, &tiles).2);
+        assert!(!clock_playing_done(100.0, 0, &BTreeMap::new()).2);
+    }
+
+    #[test]
+    fn idle_tiles_are_not_done_until_one_has_played_to_the_end() {
         let tiles: BTreeMap<String, Tile> = [
             ("a", tile(0.0, false, false, false, true)),
             ("b", tile(0.0, false, false, false, true)),
@@ -178,6 +178,6 @@ mod tests {
         .into_iter()
         .map(|(k, t)| (k.to_owned(), t))
         .collect();
-        assert!(!summary(100.0, 2, &tiles).2);
+        assert!(!clock_playing_done(100.0, 2, &tiles).2);
     }
 }

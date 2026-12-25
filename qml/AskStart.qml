@@ -4,11 +4,8 @@ import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 import dev.johnmerchant.perch
 
-// An empty conversation: what Frigate's AI can do, and questions to start
-// with, some of them about this Frigate's own cameras.
 Flickable {
     id: start
-    /// Where a question is put that needs finishing first.
     required property Controls.TextArea input
     readonly property int count: App.client.chatQuestions.length
 
@@ -57,7 +54,6 @@ Flickable {
             prompt: qsTr("Show me the recent events from the last hour")
         }
         Question { text: qsTr("What is the status of my cameras?") }
-        // A watch needs a condition: this one is put in the box to finish.
         Question {
             text: qsTr("Watch a camera…")
             icon.name: "view-visible"

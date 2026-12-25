@@ -1,30 +1,21 @@
-//! Keeping what is freed from staying with Perch. glibc gives each of a
-//! video decoder's threads a pool of its own and seldom returns one, so every
-//! stream that opened again used to leave some behind.
+#![allow(unsafe_code, reason = "mallopt and malloc_trim only take numbers")]
 
-#![allow(unsafe_code)] // mallopt and malloc_trim, which only take numbers
-
-/// Pools that all threads share, instead of eight for each core.
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
-const POOLS: libc::c_int = 2;
-/// Blocks this large (pictures, buffers of video) are the system's again as
-/// soon as they are freed. Unset, glibc raises this up to 32 MB as it goes.
+const POOLS_SHARED_BY_ALL_THREADS: libc::c_int = 2;
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
-const OWN_BLOCK: libc::c_int = 256 * 1024;
+const RETURN_TO_SYSTEM_ON_FREE_FROM_BYTES: libc::c_int = 256 * 1024;
 
-/// Before any thread starts.
-pub fn limit() {
+pub fn limit_before_any_thread_starts() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     for (what, value) in [
-        (libc::M_ARENA_MAX, POOLS),
-        (libc::M_MMAP_THRESHOLD, OWN_BLOCK),
+        (libc::M_ARENA_MAX, POOLS_SHARED_BY_ALL_THREADS),
+        (libc::M_MMAP_THRESHOLD, RETURN_TO_SYSTEM_ON_FREE_FROM_BYTES),
     ] {
         // SAFETY: sets a number of the allocator's.
         unsafe { libc::mallopt(what, value) };
     }
 }
 
-/// Hand free memory back to the system now.
 pub fn give_back() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     // SAFETY: touches only memory that is free.

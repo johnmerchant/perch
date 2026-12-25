@@ -1,5 +1,3 @@
-// How the widget and the wallpaper take pictures: snapshots or live video,
-// how often, names, and the battery.
 import QtQuick
 import QtQuick.Controls as QQC2
 import QtQuick.Layouts

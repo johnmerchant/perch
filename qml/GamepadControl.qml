@@ -4,8 +4,6 @@ import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 import dev.johnmerchant.perch
 
-// Moves a camera with a gamepad while `active`, and says which is in use.
-// PtzPad loads it only when the setting is on.
 RowLayout {
     id: control
     property alias active: gamepad.active

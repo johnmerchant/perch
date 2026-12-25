@@ -1,21 +1,7 @@
 #!/bin/sh
-# Sign the release assets in DIR with the project's OpenPGP release key:
-#
-#   PERCH_SIGNING_KEY=<armored secret key> [PERCH_SIGNING_PASSPHRASE=...] \
-#     packaging/sign.sh DIR
-#
-# - RPMs get an embedded signature (rpmsign), which dnf and zypper check
-#   once the key is imported.
-# - Arch packages get a detached binary .sig beside them, as pacman expects.
-# - SHA256SUMS is written over everything, and every file other than a .sig
-#   gets a detached, armored .asc, SHA256SUMS included.
-# - The public key goes in DIR as perch-release-key.asc.
-#
-# Every signature is verified before the script exits. Needs gpg, and rpmsign
-# and rpmkeys when there are RPMs (on Ubuntu: apt-get install rpm).
 set -eu
 
-dir=$1
+dir=${1:?usage: PERCH_SIGNING_KEY=<armored secret key> [PERCH_SIGNING_PASSPHRASE=...] sign.sh DIR}
 if [ -z "${PERCH_SIGNING_KEY:-}" ]; then
     echo "error: PERCH_SIGNING_KEY is not set; refusing to publish unsigned packages" >&2
     exit 1
@@ -40,7 +26,7 @@ sign() {
 cd "$dir"
 gpg --batch --armor --export "$fpr" > perch-release-key.asc
 
-# RPMs: embedded signatures.
+echo "== RPMs: embedded signatures"
 for rpm in *.rpm; do
     [ -e "$rpm" ] || continue
     rpmsign --addsign \
@@ -49,13 +35,13 @@ for rpm in *.rpm; do
         "$rpm"
 done
 
-# Arch: detached binary signatures.
+echo "== Arch packages: detached binary signatures"
 for pkg in *.pkg.tar.zst; do
     [ -e "$pkg" ] || continue
     sign --detach-sign --output "$pkg.sig" "$pkg"
 done
 
-# Checksums over the final files, then a detached signature for each file.
+echo "== Checksums of the signed files, and a detached signature for each"
 rm -f SHA256SUMS SHA256SUMS.asc
 sha256sum -- * > SHA256SUMS
 for f in *; do
@@ -65,7 +51,7 @@ for f in *; do
     sign --armor --detach-sign --output "$f.asc" "$f"
 done
 
-# Check every signature against the exported public key alone.
+echo "== Every signature, checked with the exported public key alone"
 verify=$(mktemp -d)
 gpg --homedir "$verify" --batch --import perch-release-key.asc 2>/dev/null
 for s in *.asc *.sig; do

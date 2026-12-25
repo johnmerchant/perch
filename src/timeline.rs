@@ -1,58 +1,38 @@
-//! `TimelineView`: History's timeline. It keeps the stretch of time shown
-//! (a start and a span, zoomed and panned), the ticks under it, each
-//! camera's review items as cards (merged where they would overlap), the
-//! filter counts, which motion to fetch, when to skip a quiet stretch, and
-//! the frame to preview while scrubbing. QML draws what it says.
-//!
-//! The maths are plain functions over plain types, tested below and in
-//! `fuzz`; the bridge at the bottom holds the state and the clock.
-
-// cxx-qt's bridge needs `unsafe extern "C++"` and generates unsafe FFI glue,
-// and it takes no attribute on the bridge module, so the crate's
-// `unsafe_code = "deny"` is lifted for this file only. The generated code
-// also boxes the Rust struct and compares the f64 properties for changes.
 #![allow(
     unsafe_code,
     clippy::multiple_unsafe_ops_per_block,
     clippy::unnecessary_box_returns,
-    clippy::float_cmp
+    clippy::float_cmp,
+    reason = "cxx-qt generates unsafe FFI glue that boxes and compares, and takes no attribute on the bridge"
 )]
 
 use crate::{frigate, model};
 use serde::Serialize;
 use serde_json::Value;
 
-/// A day, in seconds (the local day may be an hour longer or shorter).
 pub const DAY: f64 = 86_400.0;
-/// The narrowest and widest the window zooms.
 pub const MIN_SPAN: f64 = 600.0;
 pub const MAX_SPAN: f64 = DAY;
 
-// ---- The window --------------------------------------------------------
-
-/// The stretch of time shown: from `start`, `span` seconds long.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Window {
     pub start: f64,
     pub span: f64,
 }
 
-/// How far the window may go: no further than a little past now, or, for
-/// a whole day, to the end of today (so today shows midnight to midnight).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Bounds {
     pub now: f64,
-    /// The local midnight that ends today.
     pub day_end: f64,
 }
 
 impl Bounds {
-    /// The latest a window `span` long may end.
     pub fn limit(self, span: f64) -> f64 {
         if span >= MAX_SPAN {
             self.day_end.max(self.now)
         } else {
-            self.now + span * 0.1
+            let a_little = span * 0.1;
+            self.now + a_little
         }
     }
 }
@@ -62,8 +42,6 @@ impl Window {
         self.start + self.span
     }
 
-    /// Within limits: the span between the narrowest and widest, the end
-    /// no later than the bounds allow, the start not before 1970.
     #[must_use]
     pub fn clamped(self, bounds: Bounds) -> Self {
         let span = if self.span.is_finite() {
@@ -83,12 +61,10 @@ impl Window {
         }
     }
 
-    /// Zoomed by `factor` (under 1 zooms in) around the point `anchor` of
-    /// the way across (0 to 1), which stays where it is unless clamped.
     #[must_use]
-    pub fn zoomed(self, factor: f64, anchor: f64, bounds: Bounds) -> Self {
-        let anchor = if anchor.is_finite() {
-            anchor.clamp(0.0, 1.0)
+    pub fn zoomed(self, factor: f64, anchor_fraction: f64, bounds: Bounds) -> Self {
+        let anchor = if anchor_fraction.is_finite() {
+            anchor_fraction.clamp(0.0, 1.0)
         } else {
             0.5
         };
@@ -106,7 +82,6 @@ impl Window {
         .clamped(bounds)
     }
 
-    /// Moved by `seconds` (later for positive).
     #[must_use]
     pub fn panned(self, seconds: f64, bounds: Bounds) -> Self {
         let seconds = if seconds.is_finite() { seconds } else { 0.0 };
@@ -117,14 +92,11 @@ impl Window {
         .clamped(bounds)
     }
 
-    /// Following the playhead: when it moves from inside the window to its
-    /// right edge, the window pages ahead. A playhead the user panned away
-    /// from is left alone.
     #[must_use]
     pub fn followed(self, previous: f64, position: f64, bounds: Bounds) -> Self {
-        let edge = self.end() - self.span * 0.02;
+        let right_edge = self.end() - self.span * 0.02;
         let was_shown = previous >= self.start && previous <= self.end();
-        if was_shown && position > previous && position >= edge {
+        if was_shown && position > previous && position >= right_edge {
             Self {
                 start: position - self.span * 0.05,
                 span: self.span,
@@ -135,26 +107,21 @@ impl Window {
         }
     }
 
-    /// Showing `t`: unchanged if it is already well inside, else moved so
-    /// `t` is a quarter of the way across.
     #[must_use]
     pub fn revealing(self, t: f64, bounds: Bounds) -> Self {
         let margin = self.span * 0.02;
         if !t.is_finite() || (t >= self.start + margin && t <= self.end() - margin) {
             return self;
         }
+        let a_quarter_across = self.span * 0.25;
         Self {
-            start: t - self.span * 0.25,
+            start: t - a_quarter_across,
             span: self.span,
         }
         .clamped(bounds)
     }
 }
 
-// ---- Ticks -------------------------------------------------------------
-
-/// A mark under the timeline: labelled when `major`; `midnight` starts a
-/// day.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct Tick {
     pub time: f64,
@@ -162,8 +129,7 @@ pub struct Tick {
     pub midnight: bool,
 }
 
-/// Labelled steps and the marks between them, finest first.
-const STEPS: &[(f64, f64)] = &[
+const LABELLED_AND_MINOR_STEPS: &[(f64, f64)] = &[
     (60.0, 15.0),
     (300.0, 60.0),
     (900.0, 300.0),
@@ -173,34 +139,27 @@ const STEPS: &[(f64, f64)] = &[
     (10_800.0, 3600.0),
     (21_600.0, 3600.0),
 ];
-/// Room for a time label, in pixels.
-pub const LABEL_WIDTH: f64 = 80.0;
+pub const LABEL_ROOM_PIXELS: f64 = 80.0;
 const MAX_TICKS: usize = 400;
 
-/// The (labelled, between) steps for a window `span` seconds across
-/// `width` pixels: the finest whose labels have room.
 pub fn tick_steps(span: f64, width: f64) -> (f64, f64) {
     let scale = width / span;
-    STEPS
+    LABELLED_AND_MINOR_STEPS
         .iter()
         .copied()
-        .find(|(major, _)| major * scale >= LABEL_WIDTH)
-        .unwrap_or(STEPS[STEPS.len() - 1])
+        .find(|(major, _)| major * scale >= LABEL_ROOM_PIXELS)
+        .unwrap_or(LABELLED_AND_MINOR_STEPS[LABELLED_AND_MINOR_STEPS.len() - 1])
 }
 
-/// The ticks in `w`, counted on local clock time from each day's local
-/// midnight (`midnights`, in order, the first at or before the window's
-/// start).
-pub fn ticks(w: Window, width: f64, midnights: &[f64]) -> Vec<Tick> {
+pub fn ticks(w: Window, width: f64, local_midnights: &[f64]) -> Vec<Tick> {
     let mut out = Vec::new();
     if !(width > 0.0 && w.span > 0.0 && w.start.is_finite() && w.span.is_finite()) {
         return out;
     }
     let (major, minor) = tick_steps(w.span, width);
-    // How many minor steps make a major one (a whole number by design).
-    let per_major = (major / minor).round();
-    for (i, &day) in midnights.iter().enumerate() {
-        let day_end = midnights.get(i + 1).copied().unwrap_or(f64::INFINITY);
+    let minor_per_major = (major / minor).round();
+    for (i, &day) in local_midnights.iter().enumerate() {
+        let day_end = local_midnights.get(i + 1).copied().unwrap_or(f64::INFINITY);
         let from = w.start.max(day);
         let to = w.end().min(day_end);
         if from > to || !day.is_finite() {
@@ -214,7 +173,7 @@ pub fn ticks(w: Window, width: f64, midnights: &[f64]) -> Vec<Tick> {
             }
             out.push(Tick {
                 time: t,
-                major: k.rem_euclid(per_major) == 0.0,
+                major: k.rem_euclid(minor_per_major) == 0.0,
                 midnight: k == 0.0,
             });
             k += 1.0;
@@ -223,20 +182,15 @@ pub fn ticks(w: Window, width: f64, midnights: &[f64]) -> Vec<Tick> {
     out
 }
 
-// ---- Cards -------------------------------------------------------------
-
-/// A review item, as the timeline needs it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Item {
     pub id: String,
     pub camera: String,
     pub start: f64,
-    /// Now, for an item still going.
     pub end: f64,
     pub alert: bool,
     pub labels: Vec<String>,
     pub zones: Vec<String>,
-    /// The thumbnail's path on the server, or "".
     pub thumb: String,
 }
 
@@ -267,23 +221,17 @@ impl Item {
     }
 }
 
-/// One or more review items drawn as one card: those that would overlap
-/// on screen merge.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Card {
-    /// The first item's id: what a double-click opens.
     #[serde(rename = "review")]
     pub id: String,
     pub camera: String,
     pub start: f64,
     pub end: f64,
-    /// Some item is an alert.
     pub alert: bool,
     pub count: usize,
-    /// Every item's objects, as shown ("Person, Car").
     pub labels: String,
     pub zones: String,
-    /// The first alert's thumbnail (or the first item's).
     pub thumb: String,
 }
 
@@ -295,12 +243,9 @@ fn push_unique(list: &mut Vec<String>, items: &[String]) {
     }
 }
 
-/// `items` (one camera's, any order) as cards: an item merges into the
-/// card before it when it starts before that card's end, or before the
-/// card is `min_secs` wide (the room a card takes on screen).
-pub fn cards(items: &[Item], min_secs: f64) -> Vec<Card> {
-    let min_secs = if min_secs.is_finite() {
-        min_secs.max(0.0)
+pub fn cards(items: &[Item], card_room_secs: f64) -> Vec<Card> {
+    let card_room_secs = if card_room_secs.is_finite() {
+        card_room_secs.max(0.0)
     } else {
         0.0
     };
@@ -309,7 +254,7 @@ pub fn cards(items: &[Item], min_secs: f64) -> Vec<Card> {
     let mut out: Vec<Card> = Vec::new();
     let mut labels: Vec<String> = Vec::new();
     let mut zones: Vec<String> = Vec::new();
-    let mut first_alert = false;
+    let mut alert_seen = false;
     for item in sorted {
         let end = if item.end.is_finite() {
             item.end.max(item.start)
@@ -317,11 +262,11 @@ pub fn cards(items: &[Item], min_secs: f64) -> Vec<Card> {
             item.start
         };
         if let Some(card) = out.last_mut() {
-            if item.start < card.end.max(card.start + min_secs) {
+            if item.start < card.end.max(card.start + card_room_secs) {
                 card.end = card.end.max(end);
                 card.count += 1;
-                if item.alert && !first_alert {
-                    first_alert = true;
+                if item.alert && !alert_seen {
+                    alert_seen = true;
                     if !item.thumb.is_empty() {
                         card.thumb.clone_from(&item.thumb);
                     }
@@ -329,8 +274,8 @@ pub fn cards(items: &[Item], min_secs: f64) -> Vec<Card> {
                 card.alert |= item.alert;
                 push_unique(&mut labels, &item.labels);
                 push_unique(&mut zones, &item.zones);
-                card.labels = names(&labels);
-                card.zones = names(&zones);
+                card.labels = shown_names(&labels);
+                card.zones = shown_names(&zones);
                 continue;
             }
         }
@@ -338,7 +283,7 @@ pub fn cards(items: &[Item], min_secs: f64) -> Vec<Card> {
         zones.clear();
         push_unique(&mut labels, &item.labels);
         push_unique(&mut zones, &item.zones);
-        first_alert = item.alert;
+        alert_seen = item.alert;
         out.push(Card {
             id: item.id.clone(),
             camera: item.camera.clone(),
@@ -346,30 +291,27 @@ pub fn cards(items: &[Item], min_secs: f64) -> Vec<Card> {
             end,
             alert: item.alert,
             count: 1,
-            labels: names(&labels),
-            zones: names(&zones),
+            labels: shown_names(&labels),
+            zones: shown_names(&zones),
             thumb: item.thumb.clone(),
         });
     }
     out
 }
 
-/// Labels or zones as shown: `front_door` is "Front door".
-fn names(list: &[String]) -> String {
+fn shown_names(list: &[String]) -> String {
     list.iter()
         .map(|l| frigate::label_name(l))
         .collect::<Vec<_>>()
         .join(", ")
 }
 
-/// The items shown with these filters.
 pub fn shown(items: &[Item], alerts: bool, detections: bool) -> impl Iterator<Item = &Item> {
     items
         .iter()
         .filter(move |i| if i.alert { alerts } else { detections })
 }
 
-/// How many alerts and detections overlap the window, whatever is shown.
 pub fn counts(items: &[Item], w: Window) -> (usize, usize) {
     items
         .iter()
@@ -386,8 +328,6 @@ pub fn counts(items: &[Item], w: Window) -> (usize, usize) {
         )
 }
 
-/// The start of the next item after `position` (`direction` 1) or the
-/// one before it (-1), as the existing jump does.
 pub fn next_start<'a>(
     items: impl Iterator<Item = &'a Item>,
     position: f64,
@@ -396,12 +336,13 @@ pub fn next_start<'a>(
     crate::frigate::next_start(items.map(|i| i.start), position, direction)
 }
 
-/// The names of what the item at `position` shows, an alert's before a
-/// detection's. Playing starts 5 seconds early and History asks for a time
-/// rounded down to 5 seconds, so up to 10 before the item counts.
+const PLAYING_STARTS_EARLY_SECONDS: f64 = 5.0;
+const ASKED_TIME_ROUNDED_DOWN_SECONDS: f64 = 5.0;
+
 pub fn happening<'a>(items: impl Iterator<Item = &'a Item>, position: f64) -> String {
+    let early = PLAYING_STARTS_EARLY_SECONDS + ASKED_TIME_ROUNDED_DOWN_SECONDS;
     items
-        .filter(|i| i.start - 10.0 <= position && position <= i.end)
+        .filter(|i| i.start - early <= position && position <= i.end)
         .max_by(|a, b| {
             (a.alert, a.start)
                 .partial_cmp(&(b.alert, b.start))
@@ -414,35 +355,26 @@ pub fn happening<'a>(items: impl Iterator<Item = &'a Item>, position: f64) -> St
         .unwrap_or_default()
 }
 
-// ---- Motion ------------------------------------------------------------
-
-/// The size of the motion buckets to ask Frigate for, for a window `span`
-/// long: about 160 across it.
 pub fn motion_scale(span: f64) -> f64 {
+    const BUCKETS_ACROSS: f64 = 160.0;
     const SCALES: [f64; 5] = [30.0, 60.0, 120.0, 300.0, 600.0];
-    let want = span / 160.0;
+    let want = span / BUCKETS_ACROSS;
     SCALES.into_iter().find(|s| *s >= want).unwrap_or(600.0)
 }
 
-/// The stretch of motion to fetch for `w`: three spans, aligned to the
-/// span, so panning refetches only once it leaves them.
 pub fn motion_range(w: Window) -> (f64, f64) {
     let from = ((w.start - w.span / 2.0) / w.span).floor() * w.span;
-    (from, from + 3.0 * w.span)
+    let three_spans = 3.0 * w.span;
+    (from, from + three_spans)
 }
 
-/// One camera's motion as Frigate answered it, for one stretch.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Motion {
-    /// The stretch asked for: [from, to).
     pub from: f64,
     pub to: f64,
-    /// When there was motion: [start, end), in order. Frigate leaves out
-    /// buckets without any.
     pub spans: Vec<(f64, f64)>,
 }
 
-/// A query's `after`, `before` and `scale` (`?after=1&before=2&scale=30`).
 pub fn query_range(path: &str) -> Option<(f64, f64, f64)> {
     let query = path.split_once('?')?.1;
     let mut after = None;
@@ -461,8 +393,6 @@ pub fn query_range(path: &str) -> Option<(f64, f64, f64)> {
     Some((after?, before?, scale))
 }
 
-/// Motion from `/api/review/activity/motion`'s answer (a list of
-/// `{start_time, motion}`) over [from, to) in buckets of `scale`.
 pub fn motion(answer: &Value, from: f64, to: f64, scale: f64) -> Motion {
     let mut spans: Vec<(f64, f64)> = answer
         .as_array()
@@ -476,14 +406,13 @@ pub fn motion(answer: &Value, from: f64, to: f64, scale: f64) -> Motion {
     Motion {
         from,
         to,
-        spans: merged(spans),
+        spans: joined_where_touching(spans),
     }
 }
 
-/// Spans sorted by start, with those that touch or overlap joined.
-fn merged(spans: Vec<(f64, f64)>) -> Vec<(f64, f64)> {
-    let mut out: Vec<(f64, f64)> = Vec::with_capacity(spans.len());
-    for (s, e) in spans {
+fn joined_where_touching(sorted: Vec<(f64, f64)>) -> Vec<(f64, f64)> {
+    let mut out: Vec<(f64, f64)> = Vec::with_capacity(sorted.len());
+    for (s, e) in sorted {
         match out.last_mut() {
             Some(last) if s <= last.1 => last.1 = last.1.max(e),
             _ => out.push((s, e.max(s))),
@@ -492,17 +421,9 @@ fn merged(spans: Vec<(f64, f64)>) -> Vec<(f64, f64)> {
     out
 }
 
-// ---- Skipping quiet stretches -------------------------------------------
-
-/// Don't skip less than this, and land this long before what is next.
 pub const MIN_SKIP: f64 = 15.0;
-pub const LEAD: f64 = 3.0;
+pub const LAND_EARLY_SECONDS: f64 = 3.0;
 
-/// Where to skip to from `position`, playing, when nothing happens there:
-/// just before the next activity (`activity`: spans of motion and review
-/// items, any order), but no further than what is known (`known_end`, the
-/// end of the motion fetched) or `latest`. None while something is
-/// happening, or about to.
 pub fn quiet_skip(
     position: f64,
     activity: &[(f64, f64)],
@@ -518,36 +439,36 @@ pub fn quiet_skip(
         .filter(|(s, e)| s.is_finite() && e.is_finite())
         .collect();
     spans.sort_by(|a, b| a.0.total_cmp(&b.0));
-    let spans = merged(spans);
+    let spans = joined_where_touching(spans);
     if spans
         .iter()
-        .any(|(s, e)| position >= s - LEAD - MIN_SKIP && position < *e)
+        .any(|(s, e)| position >= s - LAND_EARLY_SECONDS - MIN_SKIP && position < *e)
     {
         return None;
     }
     let next = spans.iter().map(|(s, _)| *s).find(|s| *s > position);
     let target = match next {
-        Some(s) if s <= known_end => s - LEAD,
+        Some(s) if s <= known_end => s - LAND_EARLY_SECONDS,
         _ => known_end,
     }
     .min(latest);
     (target.is_finite() && target - position >= MIN_SKIP).then_some(target)
 }
 
-// ---- Scrub preview -----------------------------------------------------
-
-/// How finely to preview a window `span` long across `width` pixels: a
-/// round number of seconds, about four pixels' worth.
 pub fn preview_resolution(span: f64, width: f64) -> f64 {
-    const NICE: [f64; 11] = [
+    const PIXELS_PER_FRAME: f64 = 4.0;
+    const ROUND_SECONDS: [f64; 11] = [
         1.0, 2.0, 5.0, 10.0, 15.0, 30.0, 60.0, 120.0, 300.0, 600.0, 900.0,
     ];
     let want = if width > 0.0 {
-        span / width * 4.0
+        span / width * PIXELS_PER_FRAME
     } else {
         60.0
     };
-    NICE.into_iter().find(|n| *n >= want).unwrap_or(900.0)
+    ROUND_SECONDS
+        .into_iter()
+        .find(|n| *n >= want)
+        .unwrap_or(900.0)
 }
 
 pub fn round_to(t: f64, step: f64) -> f64 {
@@ -558,11 +479,8 @@ pub fn round_to(t: f64, step: f64) -> f64 {
     }
 }
 
-/// A frame: a camera at a moment.
 pub type Frame = (String, f64);
 
-/// The frames asked for while scrubbing: one load at a time, only the
-/// latest wanted frame queued, the last good frame kept on show.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Preview {
     pub wanted: Option<Frame>,
@@ -572,18 +490,16 @@ pub struct Preview {
 }
 
 impl Preview {
-    /// The pointer is over `frame` (None: it left).
     pub fn want(&mut self, frame: Option<Frame>) {
         if let (Some(new), Some(old)) = (&frame, &self.shown) {
-            if new.0 != old.0 {
-                // Another camera: its old frame would mislead.
+            let old_frame_would_mislead = new.0 != old.0;
+            if old_frame_would_mislead {
                 self.shown = None;
             }
         }
         self.wanted = frame;
     }
 
-    /// The frame that finished loading did (`ok`) or failed.
     pub fn loaded(&mut self, ok: bool) {
         if let Some(frame) = self.loading.take() {
             if ok {
@@ -596,7 +512,6 @@ impl Preview {
         }
     }
 
-    /// The frame to load next, if one should start now.
     pub fn next(&mut self) -> Option<Frame> {
         if self.loading.is_some() {
             return None;
@@ -610,7 +525,6 @@ impl Preview {
     }
 }
 
-/// Frigate's frame from the recordings at `time`, `height` pixels high.
 pub fn frame_path(camera: &str, time: f64, height: i32) -> String {
     format!(
         "/api/{}/recordings/{time:.0}/snapshot.jpg?height={height}",
@@ -618,7 +532,6 @@ pub fn frame_path(camera: &str, time: f64, height: i32) -> String {
     )
 }
 
-/// Frigate answers `recordings/<time>/snapshot.jpg` from 0.15 on.
 pub fn previews_supported(version: &str) -> bool {
     let mut parts = version
         .split(|c: char| !c.is_ascii_digit())
@@ -626,11 +539,9 @@ pub fn previews_supported(version: &str) -> bool {
         .map(|p| p.parse::<u32>().unwrap_or(0));
     match (parts.next(), parts.next()) {
         (Some(major), Some(minor)) => major > 0 || minor >= 15,
-        _ => true, // unknown: try, and keep what loads
+        _ => true,
     }
 }
-
-// ---- The QML object -----------------------------------------------------
 
 #[cxx_qt::bridge]
 pub mod qobject {
@@ -646,45 +557,28 @@ pub mod qobject {
     extern "RustQt" {
         #[qobject]
         #[qml_element]
-        /// The window shown: from `start` (Unix seconds), `span` long.
         #[qproperty(f64, start, READ, NOTIFY)]
         #[qproperty(f64, span, READ, NOTIFY)]
-        /// Pixels per second across a lane.
         #[qproperty(f64, scale, READ, NOTIFY)]
-        /// A lane's width in pixels, and a card's: set by QML.
         #[qproperty(f64, lane_width, cxx_name = "laneWidth", READ, WRITE = set_lane_width, NOTIFY)]
         #[qproperty(f64, card_width, cxx_name = "cardWidth", READ, WRITE = set_card_width, NOTIFY)]
-        /// The local midnight starting the day in the middle of the window.
         #[qproperty(f64, day_start, cxx_name = "dayStart", READ, NOTIFY)]
-        /// The days the window touches, midnight to midnight: the review
-        /// items to fetch.
         #[qproperty(f64, range_start, cxx_name = "rangeStart", READ, NOTIFY)]
         #[qproperty(f64, range_end, cxx_name = "rangeEnd", READ, NOTIFY)]
-        /// `/api/review/activity/motion`'s query for the window, less the
-        /// camera; and its bucket size.
         #[qproperty(QString, motion_query, cxx_name = "motionQuery", READ, NOTIFY)]
         #[qproperty(f64, motion_scale, cxx_name = "motionScale", READ, NOTIFY)]
-        /// The ticks: [{time, major, midnight}].
         #[qproperty(QVariant, ticks, READ, NOTIFY)]
-        /// Each camera's cards: {camera: [{review (the first item's id),
-        /// start, end, alert, count, labels, zones, thumb}]}.
         #[qproperty(QVariant, lanes, READ, NOTIFY)]
-        /// What is shown.
         #[qproperty(bool, show_alerts, cxx_name = "showAlerts", READ, WRITE = set_show_alerts, NOTIFY)]
         #[qproperty(bool, show_detections, cxx_name = "showDetections", READ, WRITE = set_show_detections, NOTIFY)]
         #[qproperty(bool, show_motion, cxx_name = "showMotion", READ, WRITE = set_show_motion, NOTIFY)]
-        /// Alerts and detections in the window, whatever is shown.
         #[qproperty(i32, alert_count, cxx_name = "alertCount", READ, NOTIFY)]
         #[qproperty(i32, detection_count, cxx_name = "detectionCount", READ, NOTIFY)]
-        /// The scrub preview: the camera and moment under the pointer ("" for
-        /// none), the frame on show and the one loading.
         #[qproperty(QString, preview_camera, cxx_name = "previewCamera", READ, NOTIFY)]
         #[qproperty(f64, preview_time, cxx_name = "previewTime", READ, NOTIFY)]
         #[qproperty(QUrl, preview_shown, cxx_name = "previewShown", READ, NOTIFY)]
         #[qproperty(QUrl, preview_loading, cxx_name = "previewLoading", READ, NOTIFY)]
-        /// Frigate can give frames from its recordings (0.15 and later).
         #[qproperty(QString, version)]
-        /// A quiet stretch to skip: play from here (0 for none).
         #[qproperty(f64, skip_to, cxx_name = "skipTo", READ, NOTIFY)]
         type TimelineView = super::TimelineRust;
 
@@ -699,89 +593,64 @@ pub mod qobject {
         #[cxx_name = "setShowMotion"]
         fn set_show_motion(self: Pin<&mut Self>, on: bool);
 
-        /// Show the day of `ts` (Unix seconds), `span` wide: a whole day
-        /// from midnight, or narrower around `ts`.
         #[qinvokable]
         fn open(self: Pin<&mut Self>, ts: f64, span: f64);
 
-        /// Zoom to `span` seconds, around the playhead if it is shown.
         #[qinvokable]
         #[cxx_name = "zoomTo"]
         fn zoom_to(self: Pin<&mut Self>, span: f64);
 
-        /// Zoom by `factor` (under 1 zooms in) around the playhead if it is
-        /// shown, or the middle.
         #[qinvokable]
         #[cxx_name = "zoomBy"]
         fn zoom_by(self: Pin<&mut Self>, factor: f64);
 
-        /// The mouse wheel over a lane, `anchor` of the way across:
-        /// pans, or zooms there with Ctrl (`modifiers` as Qt gives them).
         #[qinvokable]
         fn wheel(self: Pin<&mut Self>, dy: f64, dx: f64, modifiers: i32, anchor: f64);
 
-        /// Move by `days` days, keeping the time of day.
         #[qinvokable]
         #[cxx_name = "shiftDays"]
         fn shift_days(self: Pin<&mut Self>, days: i32);
 
-        /// Show the day starting `midnight`, keeping the time of day.
         #[qinvokable]
         #[cxx_name = "goToDay"]
         fn go_to_day(self: Pin<&mut Self>, midnight: f64);
 
-        /// The time at `x` pixels across a lane.
         #[qinvokable]
         #[cxx_name = "timeAt"]
         fn time_at(&self, x: f64) -> f64;
 
-        /// The playhead moved to `position`: page ahead at the edge.
         #[qinvokable]
         fn follow(self: Pin<&mut Self>, position: f64);
 
-        /// Where playing from `t` starts (no later than just recorded),
-        /// with the window moved to show it.
         #[qinvokable]
         fn reveal(self: Pin<&mut Self>, t: f64) -> f64;
 
-        /// Every camera's review items, as Frigate answered.
         #[qinvokable]
         #[cxx_name = "setReviews"]
         fn set_reviews(self: Pin<&mut Self>, reviews: &QVariant);
 
-        /// A review item, as Frigate gave it, by id (undefined if gone).
         #[qinvokable]
         fn review(&self, id: &QString) -> QVariant;
 
-        /// A camera's motion: Frigate's answer to `path`.
         #[qinvokable]
         #[cxx_name = "setMotion"]
         fn set_motion(self: Pin<&mut Self>, camera: &QString, path: &QString, answer: &QVariant);
 
-        /// The start of the next shown review item after `position`
-        /// (`direction` 1) or before it (-1), for `camera` ("" for any);
-        /// -1 for none.
         #[qinvokable]
         #[cxx_name = "nextEvent"]
         fn next_event(&self, position: f64, direction: i32, camera: &QString) -> f64;
 
-        /// What the review item at `position` shows on `camera` ("" for
-        /// any): its objects' and sounds' names, or "" when there is none.
         #[qinvokable]
         #[cxx_name = "happeningAt"]
         fn happening_at(&self, position: f64, camera: &QString) -> QString;
 
-        /// Playing at `position`, on `camera` ("" for all): set `skipTo`
-        /// when nothing shown happens for a while.
         #[qinvokable]
         #[cxx_name = "checkQuiet"]
         fn check_quiet(self: Pin<&mut Self>, position: f64, camera: &QString);
 
-        /// The pointer is over `camera`'s lane at `time` ("" when it left).
         #[qinvokable]
         fn hover(self: Pin<&mut Self>, camera: &QString, time: f64);
 
-        /// The loading frame loaded (`ok`) or failed.
         #[qinvokable]
         #[cxx_name = "previewLoaded"]
         fn preview_loaded(self: Pin<&mut Self>, ok: bool);
@@ -864,6 +733,8 @@ impl Default for TimelineRust {
     }
 }
 
+const RECORDED_AFTER_SECONDS: f64 = 30.0;
+
 fn now() -> f64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -874,7 +745,6 @@ fn midnight(ts: f64) -> f64 {
     crate::client_object::local_midnight(ts)
 }
 
-/// The local midnight after the one starting `ts`'s day.
 fn next_midnight(ts: f64) -> f64 {
     midnight(midnight(ts) + DAY * 1.5)
 }
@@ -957,7 +827,6 @@ impl qobject::TimelineView {
         }
     }
 
-    /// Show `w`, and work out what follows from it.
     fn set_window(mut self: Pin<&mut Self>, w: Window) {
         let old = self.window();
         let zoomed = old.span != w.span;
@@ -973,8 +842,6 @@ impl qobject::TimelineView {
         self.window_changed(zoomed);
     }
 
-    /// The window moved (and was `zoomed`): ticks, days, counts, motion,
-    /// and, when zoomed, the cards.
     fn window_changed(mut self: Pin<&mut Self>, zoomed: bool) {
         let w = self.window();
         let width = self.rust().lane_width;
@@ -1039,10 +906,9 @@ impl qobject::TimelineView {
         }
     }
 
-    /// The cards, per camera, for what is shown at this zoom.
     fn relayout(mut self: Pin<&mut Self>) {
         let r = self.rust();
-        let min_secs = if r.scale > 0.0 {
+        let card_room_secs = if r.scale > 0.0 {
             (r.card_width + 2.0) / r.scale
         } else {
             0.0
@@ -1059,7 +925,7 @@ impl qobject::TimelineView {
             .map(|(camera, items)| {
                 (
                     camera.to_owned(),
-                    serde_json::to_value(cards(&items, min_secs)).unwrap_or_default(),
+                    serde_json::to_value(cards(&items, card_room_secs)).unwrap_or_default(),
                 )
             })
             .collect();
@@ -1083,7 +949,6 @@ impl qobject::TimelineView {
             .set_window(Window { start, span }.clamped(bounds()));
     }
 
-    /// Where zooming keeps still: the playhead if shown, else the middle.
     fn anchor(&self) -> f64 {
         let w = self.window();
         let p = self.rust().position;
@@ -1097,10 +962,12 @@ impl qobject::TimelineView {
     pub fn zoom_to(mut self: Pin<&mut Self>, span: f64) {
         let w = self.window();
         if span >= MAX_SPAN && w.span < MAX_SPAN {
-            // A whole day: the day in the middle, midnight to midnight.
-            let start = midnight(w.start + w.span / 2.0);
+            let day_in_the_middle = Window {
+                start: midnight(w.start + w.span / 2.0),
+                span: DAY,
+            };
             self.as_mut()
-                .set_window(Window { start, span: DAY }.clamped(bounds()));
+                .set_window(day_in_the_middle.clamped(bounds()));
             return;
         }
         let factor = span / w.span;
@@ -1115,14 +982,13 @@ impl qobject::TimelineView {
     }
 
     pub fn wheel(mut self: Pin<&mut Self>, dy: f64, dx: f64, modifiers: i32, anchor: f64) {
-        const CONTROL: i32 = 0x0400_0000; // Qt::ControlModifier
+        const QT_CONTROL_MODIFIER: i32 = 0x0400_0000;
         let w = self.window();
-        let next = if modifiers & CONTROL != 0 {
+        let next = if modifiers & QT_CONTROL_MODIFIER != 0 {
             w.zoomed(0.8_f64.powf(dy / 120.0), anchor, bounds())
         } else {
-            // Down or right moves later, a tenth of the window a notch.
-            let notches = (if dx.abs() > dy.abs() { dx } else { -dy }) / 120.0;
-            w.panned(notches * w.span * 0.1, bounds())
+            let notches_later = (if dx.abs() > dy.abs() { dx } else { -dy }) / 120.0;
+            w.panned(notches_later * w.span * 0.1, bounds())
         };
         self.as_mut().set_window(next);
     }
@@ -1167,7 +1033,7 @@ impl qobject::TimelineView {
     }
 
     pub fn reveal(mut self: Pin<&mut Self>, t: f64) -> f64 {
-        let t = t.min(now() - 30.0);
+        let t = t.min(now() - RECORDED_AFTER_SECONDS);
         let w = self.window().revealing(t, bounds());
         self.as_mut().rust_mut().position = t;
         self.set_window(w);
@@ -1235,7 +1101,7 @@ impl qobject::TimelineView {
         QString::from(happening(items, position).as_str())
     }
 
-    pub fn check_quiet(mut self: Pin<&mut Self>, position: f64, camera: &QString) {
+    pub fn check_quiet(self: Pin<&mut Self>, position: f64, camera: &QString) {
         let r = self.rust();
         let camera = camera.to_string();
         let mine = |c: &str| camera.is_empty() || c == camera;
@@ -1243,9 +1109,9 @@ impl qobject::TimelineView {
             .filter(|i| mine(&i.camera))
             .map(|i| (i.start, i.end))
             .collect();
-        let latest = now() - 30.0;
-        // Review items are known to the end of the days fetched.
-        let mut known_end = latest.min(r.range_end);
+        let latest = now() - RECORDED_AFTER_SECONDS;
+        let reviews_known_until = latest.min(r.range_end);
+        let mut known_end = reviews_known_until;
         if r.show_motion {
             let fetched: Vec<&Motion> = r
                 .motion
@@ -1253,12 +1119,11 @@ impl qobject::TimelineView {
                 .filter(|(c, _)| mine(c))
                 .map(|(_, m)| m)
                 .collect();
-            // Every camera's motion must be in for this moment.
-            if fetched.is_empty()
+            let motion_missing_here = fetched.is_empty()
                 || fetched
                     .iter()
-                    .any(|m| m.from > position || m.to <= position)
-            {
+                    .any(|m| m.from > position || m.to <= position);
+            if motion_missing_here {
                 return;
             }
             for m in &fetched {
@@ -1267,12 +1132,15 @@ impl qobject::TimelineView {
             }
         }
         if let Some(target) = quiet_skip(position, &activity, known_end, latest) {
-            // Through 0, so the same target twice still notifies.
-            self.as_mut().rust_mut().skip_to = 0.0;
-            self.as_mut().skip_to_changed();
-            self.as_mut().rust_mut().skip_to = target;
-            self.as_mut().skip_to_changed();
+            self.skip_even_if_to_the_same_target(target);
         }
+    }
+
+    fn skip_even_if_to_the_same_target(mut self: Pin<&mut Self>, target: f64) {
+        self.as_mut().rust_mut().skip_to = 0.0;
+        self.as_mut().skip_to_changed();
+        self.as_mut().rust_mut().skip_to = target;
+        self.as_mut().skip_to_changed();
     }
 
     pub fn hover(mut self: Pin<&mut Self>, camera: &QString, time: f64) {
@@ -1302,7 +1170,6 @@ impl qobject::TimelineView {
         self.load_preview();
     }
 
-    /// Publish the frame on show, and start the next load if one is due.
     fn load_preview(mut self: Pin<&mut Self>) {
         let url = |f: Option<&Frame>| {
             f.map_or_else(QUrl::default, |(camera, time)| {
@@ -1316,14 +1183,16 @@ impl qobject::TimelineView {
             self.as_mut().preview_shown_changed();
         }
         if next.is_some() {
-            // Through an empty URL: a frame Qt has cached loads without its
-            // status changing, and the change is what says it is in.
-            self.as_mut().rust_mut().preview_loading = QUrl::default();
-            self.as_mut().preview_loading_changed();
             let loading = url(next.as_ref());
-            self.as_mut().rust_mut().preview_loading = loading;
-            self.as_mut().preview_loading_changed();
+            self.load_so_cached_frames_change_status_too(loading);
         }
+    }
+
+    fn load_so_cached_frames_change_status_too(mut self: Pin<&mut Self>, frame: QUrl) {
+        self.as_mut().rust_mut().preview_loading = QUrl::default();
+        self.as_mut().preview_loading_changed();
+        self.as_mut().rust_mut().preview_loading = frame;
+        self.as_mut().preview_loading_changed();
     }
 }
 
@@ -1351,13 +1220,20 @@ mod tests {
         }
         .clamped(B);
         assert_eq!(w.span, MIN_SPAN);
-        // A whole day may run to the end of today.
+    }
+
+    #[test]
+    fn a_whole_day_may_run_to_the_end_of_today() {
         let w = Window {
             start: 1_036_000.0 - DAY,
             span: DAY,
         }
         .clamped(B);
         assert_eq!(w.end(), B.day_end);
+    }
+
+    #[test]
+    fn a_window_that_is_no_number_shows_a_whole_day() {
         let w = Window {
             start: f64::NAN,
             span: f64::NAN,
@@ -1398,7 +1274,14 @@ mod tests {
         assert_eq!(w.followed(901_000.0, 901_010.0, B), w);
         let paged = w.followed(903_520.0, 903_540.0, B);
         assert_eq!(paged.start, 903_540.0 - 180.0);
-        // Panned away from the playhead: left alone.
+    }
+
+    #[test]
+    fn a_window_panned_away_from_the_playhead_is_left_alone() {
+        let w = Window {
+            start: 900_000.0,
+            span: 3600.0,
+        };
         assert_eq!(w.followed(950_000.0, 950_010.0, B), w);
     }
 
@@ -1415,7 +1298,6 @@ mod tests {
 
     #[test]
     fn ticks_land_on_the_clock() {
-        // A day from local midnight 0, an hour shown across 1000 px.
         let w = Window {
             start: 3600.0 * 5.0 + 100.0,
             span: 3600.0,
@@ -1426,8 +1308,10 @@ mod tests {
         assert!(t.iter().all(|t| t.time % minor == 0.0));
         assert!(t.iter().all(|t| t.time >= w.start && t.time <= w.end()));
         assert!(t.iter().filter(|t| t.major).all(|t| t.time % major == 0.0));
-        // A whole day across 800 px: labels every three hours, the next
-        // midnight closing the day.
+    }
+
+    #[test]
+    fn a_whole_day_is_labelled_from_midnight_to_midnight() {
         let day = ticks(
             Window {
                 start: 0.0,
@@ -1438,8 +1322,10 @@ mod tests {
         );
         assert_eq!(day.iter().filter(|t| t.major).count(), 9);
         assert!(day[0].midnight && day[0].major);
-        // Over midnight, counted from the next day's midnight (which may
-        // be 23 or 25 hours on).
+    }
+
+    #[test]
+    fn ticks_count_from_midnight_after_a_25_hour_day() {
         let w = Window {
             start: DAY + 1800.0,
             span: 3600.0,
@@ -1463,15 +1349,14 @@ mod tests {
     }
 
     #[test]
-    fn says_what_happens_at_a_moment() {
+    fn says_what_happens_at_a_moment_alerts_first() {
         let items = [
             item("a", 100.0, 160.0, true, "person"),
             item("b", 120.0, 200.0, false, "dog"),
         ];
         assert_eq!(happening(items.iter(), 50.0), "");
-        // Playing starts a little before the item does.
-        assert_eq!(happening(items.iter(), 90.0), "Person");
-        // The alert before the detection.
+        let playing_started_early = 90.0;
+        assert_eq!(happening(items.iter(), playing_started_early), "Person");
         assert_eq!(happening(items.iter(), 130.0), "Person");
         assert_eq!(happening(items.iter(), 180.0), "Dog");
         assert_eq!(happening(items.iter(), 201.0), "");
@@ -1484,7 +1369,6 @@ mod tests {
             item("a", 100.0, 110.0, false, "dog"),
             item("b", 130.0, 140.0, true, "person"),
         ];
-        // 60 s of room: a and b merge, c stands alone.
         let c = cards(&items, 60.0);
         assert_eq!(c.len(), 2);
         assert_eq!(c[0].count, 2);
@@ -1492,12 +1376,15 @@ mod tests {
         assert!(c[0].alert);
         assert_eq!(c[0].labels, "Dog, Person");
         assert_eq!(c[0].zones, "Porch");
-        assert_eq!(c[0].thumb, "/clips/b.webp"); // the alert's
+        assert_eq!(c[0].thumb, "/clips/b.webp", "the alert's");
         assert_eq!((c[0].start, c[0].end), (100.0, 140.0));
         assert_eq!(c[1].count, 1);
-        // No room needed: only overlaps merge.
-        assert_eq!(cards(&items, 0.0).len(), 3);
-        // A long item swallows what starts inside it.
+        let no_room_needed = 0.0;
+        assert_eq!(cards(&items, no_room_needed).len(), 3);
+    }
+
+    #[test]
+    fn a_long_item_swallows_what_starts_inside_it() {
         let long = [
             item("x", 0.0, 1000.0, false, "car"),
             item("y", 900.0, 950.0, false, "car"),
@@ -1528,14 +1415,14 @@ mod tests {
     }
 
     #[test]
-    fn items_come_from_reviews() {
+    fn items_come_from_reviews_and_end_now_if_still_going() {
         let r: model::Review = model::from_value(&json!({
             "id": "1", "camera": "front", "start_time": 100.0, "end_time": null,
             "severity": "alert",
             "data": {"objects": ["person", "person-verified", "car"], "zones": ["porch"], "audio": ["speech"]},
         }));
         let i = Item::from_review(&r, "/media/frigate/clips/review/thumb-1.webp", 400.0);
-        assert_eq!(i.end, 400.0); // still going
+        assert_eq!(i.end, 400.0);
         assert!(i.alert);
         assert_eq!(i.labels, ["person", "car", "speech"]);
         assert_eq!(i.thumb, "/clips/review/thumb-1.webp");
@@ -1549,8 +1436,10 @@ mod tests {
         );
         assert_eq!(query_range("/api/x?after=1"), None);
         assert_eq!(query_range("/api/x"), None);
-        // Frigate leaves out buckets without motion: what is there is
-        // motion, whatever its normalized value (the least is 0).
+    }
+
+    #[test]
+    fn every_bucket_frigate_lists_is_motion_even_at_zero() {
         let m = motion(
             &json!([{"start_time": 160, "motion": 0}, {"start_time": 100, "motion": 50},
                     {"start_time": 130, "motion": 100}, {"start_time": "x"}]),
@@ -1560,6 +1449,10 @@ mod tests {
         );
         assert_eq!(m.spans, [(100.0, 190.0)]);
         assert_eq!(motion(&json!({}), 0.0, 1.0, 30.0).spans, []);
+    }
+
+    #[test]
+    fn panning_a_little_asks_for_the_same_motion() {
         assert_eq!(motion_scale(3600.0), 30.0);
         assert_eq!(motion_scale(DAY), 600.0);
         let w = Window {
@@ -1568,7 +1461,6 @@ mod tests {
         };
         let (from, to) = motion_range(w);
         assert!(from <= w.start - w.span / 2.0 && to >= w.end() + w.span / 2.0);
-        // Panning a little keeps the same stretch.
         assert_eq!(
             motion_range(Window {
                 start: 10_100.0,
@@ -1579,51 +1471,84 @@ mod tests {
     }
 
     #[test]
-    fn quiet_stretches_are_skipped() {
+    fn quiet_stretches_are_skipped_until_just_before_activity() {
         let activity = [(1000.0, 1100.0), (2000.0, 2050.0)];
-        // Quiet from 1100 to 2000: on to just before 2000.
         assert_eq!(
             quiet_skip(1200.0, &activity, 5000.0, 9000.0),
-            Some(2000.0 - LEAD)
+            Some(2000.0 - LAND_EARLY_SECONDS)
         );
-        // Busy, or about to be.
-        assert_eq!(quiet_skip(1050.0, &activity, 5000.0, 9000.0), None);
-        assert_eq!(quiet_skip(1990.0, &activity, 5000.0, 9000.0), None);
-        // Past what is known: to its end, and no further than the latest.
+        let busy = 1050.0;
+        assert_eq!(quiet_skip(busy, &activity, 5000.0, 9000.0), None);
+        let about_to_be_busy = 1990.0;
+        assert_eq!(
+            quiet_skip(about_to_be_busy, &activity, 5000.0, 9000.0),
+            None
+        );
+    }
+
+    #[test]
+    fn skipping_stops_where_what_is_known_ends_or_at_the_latest() {
+        let activity = [(1000.0, 1100.0), (2000.0, 2050.0)];
         assert_eq!(quiet_skip(3000.0, &activity, 5000.0, 9000.0), Some(5000.0));
         assert_eq!(quiet_skip(3000.0, &activity, 5000.0, 4000.0), Some(4000.0));
         assert_eq!(quiet_skip(3000.0, &activity, 3005.0, 9000.0), None);
         assert_eq!(quiet_skip(f64::NAN, &activity, 3005.0, 9000.0), None);
-        // Nothing known ahead (a past day's last item played): to the end
-        // of what was fetched, not on to the present.
-        assert_eq!(quiet_skip(2100.0, &activity, 4000.0, 1e12), Some(4000.0));
+        let long_after = 1e12;
+        assert_eq!(
+            quiet_skip(2100.0, &activity, 4000.0, long_after),
+            Some(4000.0)
+        );
     }
 
     #[test]
-    fn previews_load_one_at_a_time_and_keep_the_last() {
+    fn previews_load_one_at_a_time_and_only_the_latest_waits() {
         let mut p = Preview::default();
         p.want(Some(("a".into(), 10.0)));
         assert_eq!(p.next(), Some(("a".into(), 10.0)));
-        // While it loads, only the latest wanted frame waits.
         p.want(Some(("a".into(), 20.0)));
         p.want(Some(("a".into(), 30.0)));
         assert_eq!(p.next(), None);
         p.loaded(true);
         assert_eq!(p.shown, Some(("a".into(), 10.0)));
         assert_eq!(p.next(), Some(("a".into(), 30.0)));
-        // A frame that failed is not asked for again; the last stays.
+    }
+
+    fn preview_showing(frame: Frame) -> Preview {
+        Preview {
+            shown: Some(frame),
+            ..Preview::default()
+        }
+    }
+
+    #[test]
+    fn a_failed_preview_is_not_asked_for_again_and_the_last_stays() {
+        let mut p = preview_showing(("a".into(), 10.0));
+        p.want(Some(("a".into(), 30.0)));
+        assert_eq!(p.next(), Some(("a".into(), 30.0)));
         p.loaded(false);
         assert_eq!(p.shown, Some(("a".into(), 10.0)));
         assert_eq!(p.next(), None);
-        // Another camera: the old frame goes.
+    }
+
+    #[test]
+    fn another_cameras_preview_is_not_kept() {
+        let mut p = preview_showing(("a".into(), 10.0));
         p.want(Some(("b".into(), 30.0)));
         assert_eq!(p.shown, None);
+    }
+
+    #[test]
+    fn previews_are_of_round_moments() {
         assert_eq!(round_to(1234.0, 15.0), 1230.0);
         assert_eq!(preview_resolution(3600.0, 1000.0), 15.0);
         assert_eq!(
             frame_path("front_door", 1234.4, 270),
             "/api/front_door/recordings/1234/snapshot.jpg?height=270"
         );
+    }
+
+    #[test]
+    fn previews_need_frigate_0_15_and_are_tried_when_unknown() {
         assert!(previews_supported("0.17.0-mock"));
         assert!(previews_supported("0.15.1-abc"));
         assert!(!previews_supported("0.14.1"));

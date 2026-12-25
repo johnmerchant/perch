@@ -1,18 +1,7 @@
 #!/usr/bin/env bash
-# Open every page of Perch against the mock Frigate (tools/mock-frigate) and
-# fail on any QML warning or error. Screenshots of each page go to $SHOTS.
-# Needs `cargo build` first; builds the mock and its media if missing.
-#
-#   tools/page-check.sh [PAGE...]          (CI runs this, offscreen)
-#
-# Environment: SHOTS (default target/page-check), DELAY_MS per page (default
-# 8000), PORT for the mock (default 5055),
-# QT_QPA_PLATFORM (default offscreen). Runs beside a user's own Perch.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-# Without a session bus (CI), run in a private one, with D-Bus's own config:
-# the one in /etc may not exist.
 if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ]; then
     daemon=$(readlink -f "$(command -v dbus-daemon)")
     exec dbus-run-session --config-file="$(dirname "$daemon")/../share/dbus-1/session.conf" -- "$0" "$@"
@@ -45,7 +34,6 @@ for _ in $(seq 600); do
     sleep 0.5
 done
 
-# A fresh profile, connected to the mock without a login.
 export XDG_CONFIG_HOME=$work/config XDG_CACHE_HOME=$work/cache XDG_DATA_HOME=$work/data
 mkdir -p "$XDG_CONFIG_HOME/perch" "$shots"
 cat > "$XDG_CONFIG_HOME/perch/perch.conf" <<CONF
@@ -57,26 +45,23 @@ mediaControls=false
 taskBadge=false
 CONF
 export PERCH_INSTANCE=${PERCH_INSTANCE:--page-check} QT_FORCE_STDERR_LOGGING=1
-# "talk" sends a tone: no microphone is opened.
 export PERCH_TALK_TONE=1
 export QT_LOGGING_RULES='qml.debug=true;js.debug=true;default.debug=false'
 
+kirigami_notes_for_every_page='Created graphical object was not placed in the graphics scene'
 failed=0
 for page in "${pages[@]}"; do
     name=${page//:/-}
     log=$shots/$name.log
-    # "update": the mock answers for GitHub, with a newer Perch.
     unset PERCH_UPDATE_URL
     if [ "$page" = update ]; then
-        export PERCH_UPDATE_URL=http://127.0.0.1:$port/releases/latest
+        mock_that_has_a_newer_perch=http://127.0.0.1:$port/releases/latest
+        export PERCH_UPDATE_URL=$mock_that_has_a_newer_perch
         page=live
     fi
     PERCH_PAGE=$page PERCH_SCREENSHOT=$shots/$name.png PERCH_SCREENSHOT_DELAY=$delay \
         timeout $(( delay / 1000 + 30 )) target/debug/perch > "$log" 2>&1 || true
-    # QML's own messages name their file. Kirigami notes every page it
-    # creates before placing it: that one is not a fault.
-    problems=$(grep -E 'qrc:|\.qml:[0-9]+' "$log" \
-        | grep -v 'Created graphical object was not placed in the graphics scene' || true)
+    problems=$(grep -E 'qrc:|\.qml:[0-9]+' "$log" | grep -v "$kirigami_notes_for_every_page" || true)
     if [ ! -s "$shots/$name.png" ]; then
         problems+=$'\n'"no screenshot (did Perch start?)"
     fi

@@ -1,12 +1,9 @@
-//! A stretch of time typed as a day and two times of day ("2026-12-20",
-//! "21:00", "06:30"), as the export and motion search forms take it. An end
-//! at or before the start is on the next day. Local time is Qt's: these give
-//! ISO texts for `QDateTime` to read.
-
 use cxx_qt_lib::{DateFormat, QDateTime, QString};
 
-/// "9:05", "09:05" or "09:05:30" as (hours, minutes, seconds).
-pub fn time_of_day(text: &str) -> Option<(u32, u32, u32)> {
+type YearMonthDay = (i32, u32, u32);
+type HourMinuteSecond = (u32, u32, u32);
+
+pub fn time_of_day(text: &str) -> Option<HourMinuteSecond> {
     let mut parts = text.trim().split(':');
     let mut next = |max: u32, needed: bool| -> Option<u32> {
         match parts.next() {
@@ -22,8 +19,7 @@ pub fn time_of_day(text: &str) -> Option<(u32, u32, u32)> {
     parts.next().is_none().then_some(time)
 }
 
-/// "2026-12-20" as (year, month, day), if it is a real day.
-pub fn date(text: &str) -> Option<(i32, u32, u32)> {
+pub fn date(text: &str) -> Option<YearMonthDay> {
     let mut parts = text.trim().split('-');
     let year: i32 = parts.next()?.parse().ok()?;
     let month: u32 = parts.next()?.parse().ok()?;
@@ -44,7 +40,7 @@ fn days_in(year: i32, month: u32) -> u32 {
     }
 }
 
-pub fn next_day((y, m, d): (i32, u32, u32)) -> (i32, u32, u32) {
+pub fn next_day((y, m, d): YearMonthDay) -> YearMonthDay {
     if d < days_in(y, m) {
         (y, m, d + 1)
     } else if m < 12 {
@@ -54,20 +50,17 @@ pub fn next_day((y, m, d): (i32, u32, u32)) -> (i32, u32, u32) {
     }
 }
 
-fn iso((year, month, day): (i32, u32, u32), (hour, min, sec): (u32, u32, u32)) -> String {
+fn local_iso((year, month, day): YearMonthDay, (hour, min, sec): HourMinuteSecond) -> String {
     format!("{year:04}-{month:02}-{day:02}T{hour:02}:{min:02}:{sec:02}")
 }
 
-/// The period's start and end as local ISO date-times; the end rolls to the
-/// next day when it is not after the start.
 pub fn period(day: &str, from: &str, to: &str) -> Option<(String, String)> {
     let day = date(day)?;
     let (from, to) = (time_of_day(from)?, time_of_day(to)?);
     let end_day = if to <= from { next_day(day) } else { day };
-    Some((iso(day, from), iso(end_day, to)))
+    Some((local_iso(day, from), local_iso(end_day, to)))
 }
 
-/// A local ISO date-time in Unix seconds; NaN if it isn't one.
 pub fn local_secs(iso: &str) -> f64 {
     QDateTime::from_string(&QString::from(iso), DateFormat::ISODate)
         .filter(QDateTime::is_valid)
@@ -76,7 +69,6 @@ pub fn local_secs(iso: &str) -> f64 {
         })
 }
 
-/// `period` in Unix seconds, or NaNs.
 pub fn local_period(day: &str, from: &str, to: &str) -> (f64, f64) {
     period(day, from, to).map_or((f64::NAN, f64::NAN), |(a, b)| {
         (local_secs(&a), local_secs(&b))
@@ -88,7 +80,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn times_of_day() {
+    fn times_of_day_may_have_seconds() {
         assert_eq!(time_of_day("9:05"), Some((9, 5, 0)));
         assert_eq!(time_of_day(" 09:05:30 "), Some((9, 5, 30)));
         assert_eq!(time_of_day("23:59:59"), Some((23, 59, 59)));
@@ -100,7 +92,7 @@ mod tests {
     }
 
     #[test]
-    fn dates() {
+    fn only_real_days_are_dates() {
         assert_eq!(date("2026-12-20"), Some((2026, 12, 20)));
         assert_eq!(date("2024-02-29"), Some((2024, 2, 29)));
         for bad in [
@@ -117,7 +109,7 @@ mod tests {
     }
 
     #[test]
-    fn periods_roll_over_midnight() {
+    fn an_end_at_or_before_the_start_is_on_the_next_day() {
         assert_eq!(
             period("2026-12-20", "9:00", "10:30"),
             Some(("2026-12-20T09:00:00".into(), "2026-12-20T10:30:00".into()))
@@ -131,5 +123,12 @@ mod tests {
             Some(("2026-02-28T10:00:00".into(), "2026-03-01T10:00:00".into()))
         );
         assert_eq!(period("2026-12-20", "nine", "10:00"), None);
+    }
+
+    #[test]
+    fn what_is_no_time_is_nan_in_unix_seconds() {
+        assert!(local_secs("nonsense").is_nan());
+        let (start, end) = local_period("2026-12-20", "nine", "10:00");
+        assert!(start.is_nan() && end.is_nan());
     }
 }
