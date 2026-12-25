@@ -35,6 +35,11 @@ pub const LONGEST: Duration = Duration::from_secs(60);
 const SILENT: Duration = Duration::from_secs(3);
 /// How long ending a talk may take.
 const HANG_UP_WITHIN: Duration = Duration::from_secs(2);
+/// In go2rtc's refusal while it still has the last talk, let go a moment
+/// ago. Refusing also ends that one, so the next try gets through.
+const STILL_CLOSING: &str = "already set";
+/// How long until that next try.
+const TRY_AGAIN_IN: Duration = Duration::from_millis(200);
 /// Sound goes out in packets this long: `FRAME` samples.
 const PACKET: Duration = Duration::from_millis(20);
 const FRAME: usize = 160;
@@ -174,14 +179,24 @@ pub fn run(
     tone: bool,
     on_air: impl FnOnce(),
 ) -> Ended {
-    match Talk::start(session, stream, accepts, control) {
+    let mut on_air = Some(on_air);
+    let mut attempt = || match Talk::start(session, stream, accepts, control) {
         Ok(mut talk) => {
-            let ended = talk.go(tone, on_air).unwrap_or_else(|e| e);
+            let ended = talk.go(tone, &mut on_air).unwrap_or_else(|e| e);
             talk.hang_up(ended == Ended::Released);
             ended
         }
         Err(e) => e,
+    };
+    let ended = attempt();
+    if !matches!(&ended, Ended::Refused(why) if why.contains(STILL_CLOSING)) {
+        return ended;
     }
+    std::thread::sleep(TRY_AGAIN_IN);
+    if control.ended() {
+        return Ended::Released;
+    }
+    attempt()
 }
 
 impl<'a> Talk<'a> {
@@ -239,9 +254,8 @@ impl<'a> Talk<'a> {
         })
     }
 
-    fn go(&mut self, tone: bool, on_air: impl FnOnce()) -> Result<Ended, Ended> {
+    fn go(&mut self, tone: bool, on_air: &mut Option<impl FnOnce()>) -> Result<Ended, Ended> {
         let started = Instant::now();
-        let mut on_air = Some(on_air);
         loop {
             let next = self.poll_output()?;
             if self.control.ended() {
@@ -504,27 +518,37 @@ mod tests {
 
     /// go2rtc's part, played by another WebRTC peer on this computer: takes
     /// one offer, answers (or refuses) it, and hands on the sound it hears.
-    fn go2rtc(refuse: bool) -> (String, mpsc::Receiver<Vec<u8>>, std::thread::JoinHandle<()>) {
+    fn go2rtc(
+        refusals: &'static [&'static str],
+        takes: bool,
+    ) -> (String, mpsc::Receiver<Vec<u8>>, std::thread::JoinHandle<()>) {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         let (tx, heard) = mpsc::channel();
         let thread = std::thread::spawn(move || {
-            let (tcp, _) = listener.accept().unwrap();
-            let raw = tcp.try_clone().unwrap();
-            let mut ws = tungstenite::accept(tcp).unwrap();
-            let offer: Value = match ws.read().unwrap() {
-                tungstenite::Message::Text(t) => serde_json::from_str(&t).unwrap(),
-                m => panic!("{m:?}"),
+            let offered = || {
+                let (tcp, _) = listener.accept().unwrap();
+                let raw = tcp.try_clone().unwrap();
+                let mut ws = tungstenite::accept(tcp).unwrap();
+                let offer: Value = match ws.read().unwrap() {
+                    tungstenite::Message::Text(t) => serde_json::from_str(&t).unwrap(),
+                    m => panic!("{m:?}"),
+                };
+                assert_eq!(offer["type"], "webrtc/offer");
+                let say = move |kind: &str, value: String| {
+                    let message = json!({ "type": kind, "value": value }).to_string();
+                    ws.send(tungstenite::Message::text(message)).unwrap();
+                };
+                (raw, offer, say)
             };
-            assert_eq!(offer["type"], "webrtc/offer");
-            let mut say = |kind: &str, value: String| {
-                let message = json!({ "type": kind, "value": value }).to_string();
-                ws.send(tungstenite::Message::text(message)).unwrap();
-            };
-            if refuse {
-                say("error", "streams: codecs not matched".to_owned());
+            for why in refusals {
+                let (_raw, _offer, mut say) = offered();
+                say("error", (*why).to_owned());
+            }
+            if !takes {
                 return;
             }
+            let (raw, offer, mut say) = offered();
             let udp = UdpSocket::bind((local_address(&raw).unwrap(), 0)).unwrap();
             let here = udp.local_addr().unwrap();
             let mut rtc = Rtc::builder()
@@ -588,7 +612,7 @@ mod tests {
 
     #[test]
     fn a_tone_reaches_the_other_end() {
-        let (base, heard, server) = go2rtc(false);
+        let (base, heard, server) = go2rtc(&[], true);
         let session = Session::new(&base, "", &base, Vec::new());
         let control = Arc::new(Control::new().unwrap());
         let (tell, on_air) = mpsc::channel();
@@ -617,7 +641,7 @@ mod tests {
 
     #[test]
     fn says_when_the_camera_refuses() {
-        let (base, _heard, server) = go2rtc(true);
+        let (base, _heard, server) = go2rtc(&["streams: codecs not matched"], false);
         let session = Session::new(&base, "", &base, Vec::new());
         let control = Control::new().unwrap();
         let accepts = Accepts { a: true, mu: false };
@@ -628,6 +652,34 @@ mod tests {
             ended,
             Ended::Refused("streams: codecs not matched".to_owned())
         );
+        server.join().unwrap();
+    }
+
+    #[test]
+    fn tries_again_while_the_last_talk_closes() {
+        const BUSY: &str = "webrtc/offer: streams: exec: Stdin already set";
+        let (base, heard, server) = go2rtc(&[BUSY], true);
+        let session = Session::new(&base, "", &base, Vec::new());
+        let control = Arc::new(Control::new().unwrap());
+        let ending = Arc::clone(&control);
+        let accepts = Accepts { a: true, mu: false };
+        let ended = run(&session, "drive", accepts, &control, true, move || {
+            std::thread::spawn(move || {
+                heard.recv_timeout(Duration::from_secs(10)).unwrap();
+                ending.end();
+            });
+        });
+        assert_eq!(ended, Ended::Released);
+        drop(server); // ends when its socket has been quiet
+
+        // Once: then it is for the user to know.
+        let (base, _heard, server) = go2rtc(&[BUSY, BUSY], false);
+        let session = Session::new(&base, "", &base, Vec::new());
+        let control = Control::new().unwrap();
+        let ended = run(&session, "drive", accepts, &control, true, || {
+            panic!("never on air")
+        });
+        assert_eq!(ended, Ended::Refused(BUSY.to_owned()));
         server.join().unwrap();
     }
 
