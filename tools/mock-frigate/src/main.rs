@@ -130,6 +130,8 @@ struct State {
     /// When Frigate started, and when its stats got stuck.
     up_since: f64,
     stuck_at: f64,
+    /// The profile in use, or "".
+    profile: String,
     /// Pictures served: each is another frame.
     frames: usize,
 }
@@ -327,6 +329,7 @@ fn build(started: f64, media: PathBuf, viewer: bool) -> State {
         media,
         faults: BTreeMap::new(),
         up_since: started - 3.0 * 86_400.0,
+        profile: String::new(),
         stuck_at: 0.0,
         frames: 0,
     }
@@ -503,8 +506,8 @@ fn stats_at(state: &State, t: f64) -> Value {
                    "skipped_fps": fps(skipped), "detection_enabled": true,
                    "pid": pid, "capture_pid": if down { Value::Null } else { json!(pid + 1) },
                    "ffmpeg_pid": pid + 2, "audio_rms": 0.0, "audio_dBFS": 0,
-                   "connection_quality": if down { "unusable" } else { "excellent" },
-                   "expected_fps": 5, "reconnects_last_hour": i64::from(down), "stalls_last_hour": 0}),
+                   "connection_quality": if down { "unusable" } else if i == 1 { "fair" } else { "excellent" },
+                   "expected_fps": 5, "reconnects_last_hour": i64::from(down) + if i == 1 { 2 } else { 0 }, "stalls_last_hour": if i == 1 { 5 } else { 0 }}),
         );
         cpu.insert(pid.to_string(), json!({"cpu": "3.5", "mem": "1.1"}));
         cpu.insert((pid + 1).to_string(), json!({"cpu": "1.2", "mem": "0.4"}));
@@ -778,6 +781,20 @@ fn handle(state: &Mutex<State>, method: &str, url: &str, body: &str, range: Opti
         }
         ("GET" | "POST", ["api", "logout" | "restart"]) => ok(),
         ("GET", ["api", "profile"]) => json_reply(&json!({"username": "anonymous", "role": "admin"})),
+        ("GET", ["api", "profiles"]) => json_reply(&json!({
+            "profiles": [{"name": "away", "friendly_name": "Away"}, {"name": "night", "friendly_name": "Night"}],
+            "active_profile": if s.profile.is_empty() { Value::Null } else { json!(s.profile) },
+            "last_activated": {},
+        })),
+        ("PUT", ["api", "camera", "*", "set", "profile"]) => {
+            let body: Value = serde_json::from_str(body).unwrap_or_default();
+            let to = body["value"].as_str().unwrap_or("none");
+            // As Frigate does: yes, whether there is one or not.
+            if matches!(to, "none" | "away" | "night") {
+                s.profile = to.replace("none", "");
+            }
+            ok()
+        }
         ("GET", ["api", "stats"]) => json_reply(&stats(&s)),
         ("GET", ["api", "stats", "history"]) => json_reply(&stats_history(&s)),
         // Keyed by friendly name, as Frigate does; the share is of the

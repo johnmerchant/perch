@@ -275,6 +275,7 @@ Kirigami.ScrollablePage {
             visible: page.tab === "cameras"
             Layout.fillWidth: true
             spacing: 0
+            CameraTable { health: page.health }
             Repeater {
                 model: page.health.cameras.length
                 ColumnLayout {
@@ -295,7 +296,11 @@ Kirigami.ScrollablePage {
                             description: cam.offline
                                 ? (cam.modelData.offlineFor >= 60 ? qsTr("No frames from the camera for %1").arg(App.duration(cam.modelData.offlineFor))
                                                                   : qsTr("No frames from the camera"))
-                                : cam.online ? (cam.modelData.quality !== "" ? qsTr("Connection: %1").arg(cam.modelData.quality) : "")
+                                : cam.online ? (cam.modelData.quality === "" ? ""
+                                    : cam.modelData.reconnects >= 0 && cam.modelData.stalls >= 0
+                                        ? qsTr("Connection: %1 · %2 reconnects and %3 stalls in the last hour").arg(cam.modelData.qualityName)
+                                            .arg(cam.modelData.reconnects).arg(cam.modelData.stalls)
+                                        : qsTr("Connection: %1").arg(cam.modelData.qualityName))
                                 : qsTr("Turned off in Frigate")
                         }
                         FormCard.FormDelegateSeparator {}

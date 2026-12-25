@@ -387,6 +387,17 @@ pub fn camera_state(cameras: &Cameras, id: &str, c: &Value) -> &'static str {
     }
 }
 
+/// Frigate's word for a camera's connection, as shown.
+fn quality_name(quality: &str) -> &str {
+    match quality {
+        "excellent" => "Excellent",
+        "fair" => "Fair",
+        "poor" => "Poor",
+        "unusable" => "Unusable",
+        other => other,
+    }
+}
+
 /// Each camera in the stats, in name order: its state, rates, process use
 /// and connection quality, and since when it has been offline.
 pub fn camera_rows(
@@ -409,11 +420,23 @@ pub fn camera_rows(
             let (ffmpeg_cpu, ffmpeg_mem) = cpu("ffmpeg_pid", "ffmpeg_cpu");
             let (detection_cpu, detection_mem) = cpu("pid", "detect_cpu");
             let condition = camera_state(cameras, id, c);
+            let quality = c["connection_quality"].as_str().unwrap_or("");
+            let all_cpu: Vec<f64> = [&capture_cpu, &ffmpeg_cpu, &detection_cpu]
+                .into_iter()
+                .filter_map(Value::as_f64)
+                .filter(|v| *v >= 0.0)
+                .collect();
             let audio = number(&c["audio_dBFS"]).filter(|d| *d != 0.0);
             json!({
                 "camera": id,
                 "name": cameras.name(id),
                 "state": condition,
+                // The same, but "unstable" where frames come and go.
+                "condition": if condition == "online" && !matches!(quality, "" | "excellent") {
+                    "unstable"
+                } else {
+                    condition
+                },
                 "offlineFor": offline_since.get(id).map_or(0.0, |t| (now - t).max(0.0).round()),
                 "cameraFps": shown(number(&c["camera_fps"])),
                 "processFps": shown(number(&c["process_fps"])),
@@ -421,8 +444,11 @@ pub fn camera_rows(
                 "skippedFps": shown(number(&c["skipped_fps"])),
                 "expectedFps": shown(number(&c["expected_fps"])),
                 "detectionEnabled": c["detection_enabled"].as_bool().unwrap_or(true),
-                "quality": c["connection_quality"].as_str().unwrap_or(""),
+                "quality": quality,
+                "qualityName": quality_name(quality),
                 "reconnects": shown(number(&c["reconnects_last_hour"])),
+                "stalls": shown(number(&c["stalls_last_hour"])),
+                "cpu": shown((!all_cpu.is_empty()).then(|| all_cpu.iter().sum())),
                 "captureCpu": capture_cpu, "captureMem": capture_mem,
                 "ffmpegCpu": ffmpeg_cpu, "ffmpegMem": ffmpeg_mem,
                 "detectCpu": detection_cpu, "detectMem": detection_mem,
@@ -480,6 +506,7 @@ pub fn overview(stats: &Value, rows: &[Value]) -> Value {
         }),
         "camerasOnline": online,
         "camerasOffline": offline,
+        "camerasUnstable": rows.iter().filter(|r| r["condition"] == "unstable").count(),
         "camerasOff": off,
         "camerasTotal": rows.len(),
         "offlineNames": offline_names.join(", "),
@@ -1046,12 +1073,36 @@ mod tests {
         assert_eq!(by("front")["captureCpu"], 1.5);
         assert_eq!(by("front")["hasAudio"], false);
         assert_eq!(by("front")["quality"], "excellent");
+        assert_eq!(by("front")["condition"], "online");
+        assert_eq!(by("front")["cpu"], 1.5);
+        assert_eq!(by("front")["stalls"], -1.0);
         assert_eq!(by("back")["state"], "offline");
         assert_eq!(by("back")["offlineFor"], 90.0);
         assert_eq!(by("back")["captureCpu"], -1.0);
         assert_eq!(by("side")["state"], "off");
         // Sorted by name.
         assert_eq!(rows[0]["name"], "Back");
+    }
+
+    #[test]
+    fn a_camera_whose_frames_come_and_go_is_unstable() {
+        let mut s = stats();
+        s["cameras"]["front"]["connection_quality"] = json!("fair");
+        s["cameras"]["front"]["stalls_last_hour"] = json!(5);
+        let rows = camera_rows(
+            &s,
+            &Cameras::new(&config(), &json!({})),
+            &BTreeMap::new(),
+            0.0,
+        );
+        let front = rows.iter().find(|r| r["camera"] == "front").unwrap();
+        assert_eq!(front["state"], "online");
+        assert_eq!(front["condition"], "unstable");
+        assert_eq!(front["qualityName"], "Fair");
+        assert_eq!(front["stalls"], 5.0);
+        // Offline is worse, and stays that.
+        assert_eq!(rows[0]["condition"], "offline");
+        assert_eq!(overview(&s, &rows)["camerasUnstable"], 1);
     }
 
     #[test]
