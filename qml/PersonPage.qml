@@ -7,8 +7,6 @@ import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 import dev.johnmerchant.perch
 
-// One person in Frigate's face library: their face images, and what an
-// administrator can do with them (add, move, delete, rename).
 Kirigami.ScrollablePage {
     id: page
     required property string name
@@ -24,14 +22,13 @@ Kirigami.ScrollablePage {
             images.append(Array.from(library.personImages))
         }
         onDone: {
-            if (library.succeeded && page.leaveAfter) App.window.pageStack.pop()
-            page.leaveAfter = false
+            if (library.succeeded && page.leaveOnceChanged) App.window.pageStack.pop()
+            page.leaveOnceChanged = false
             library.succeeded ? App.noticeRaised(library.message) : App.errorRaised(library.message)
         }
     }
     ListModel { id: images }
-    /// Go back to People once the change is made (renamed, or deleted).
-    property bool leaveAfter: false
+    property bool leaveOnceChanged: false
 
     actions: [
         Kirigami.Action {
@@ -74,7 +71,7 @@ Kirigami.ScrollablePage {
         standardButtons: Kirigami.Dialog.Ok | Kirigami.Dialog.Cancel
         onOpened: { renameField.text = page.name; renameField.selectAll(); renameField.forceActiveFocus() }
         Controls.TextField { id: renameField }
-        onAccepted: { page.leaveAfter = true; library.rename(page.name, renameField.text) }
+        onAccepted: { page.leaveOnceChanged = true; library.rename(page.name, renameField.text) }
     }
 
     Kirigami.PromptDialog {
@@ -84,11 +81,10 @@ Kirigami.ScrollablePage {
         standardButtons: Kirigami.Dialog.Cancel
         customFooterActions: Kirigami.Action {
             text: qsTr("Delete"); icon.name: "edit-delete"
-            onTriggered: { deleteDialog.close(); page.leaveAfter = true; library.removePerson(page.name) }
+            onTriggered: { deleteDialog.close(); page.leaveOnceChanged = true; library.removePerson(page.name) }
         }
     }
 
-    // Move one image to someone else.
     property string menuFile
     Kirigami.PromptDialog {
         id: moveDialog

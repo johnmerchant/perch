@@ -5,10 +5,6 @@ import QtQuick.Controls as Controls
 import org.kde.kirigami as Kirigami
 import dev.johnmerchant.perch
 
-// A review item on a camera's lane, or several that would overlap there
-// (with their count): a span over its time, and unless the lane is small,
-// a card with its thumbnail and objects. Red for alerts, orange for
-// detections. Click plays from just before it; double-click opens it.
 Item {
     id: card
     required property TimelineView timeline
@@ -28,22 +24,20 @@ Item {
     readonly property real spanWidth: Math.max(3, (end - start) * timeline.scale)
     readonly property bool shown: x + width > 0 && x < laneWidth
 
-    /// Clicked: play from just before it.
     signal activated()
 
     x: (start - timeline.start) * timeline.scale
     width: small ? spanWidth : Math.max(timeline.cardWidth, spanWidth)
     visible: shown
 
-    // The span.
     Rectangle {
+        id: span
         width: card.spanWidth
         height: Kirigami.Units.smallSpacing * (card.small ? 2 : 1)
         radius: height / 2
         color: card.color
     }
 
-    // The card.
     Rectangle {
         id: body
         visible: !card.small
@@ -77,7 +71,6 @@ Item {
                 verticalAlignment: Text.AlignVCenter
             }
         }
-        // How many items this card stands for.
         Rectangle {
             visible: card.count > 1
             anchors { right: parent.right; top: parent.top; margins: 2 }
@@ -97,7 +90,7 @@ Item {
 
     HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }
     TapHandler {
-        // Exclusive: the lane under the card mustn't take the click too.
+        id: tapKeptFromTheLane
         gesturePolicy: TapHandler.ReleaseWithinBounds
         onTapped: card.activated()
         onDoubleTapped: App.window.openReview(card.timeline.review(card.review))

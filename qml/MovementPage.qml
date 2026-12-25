@@ -7,26 +7,18 @@ import QtQuick.Shapes
 import org.kde.kirigami as Kirigami
 import dev.johnmerchant.perch
 
-// Where a camera's tracked objects went on one day: their paths over the
-// camera's latest picture, picked by object and by hour. Pointing at a path
-// or a row picks out the object; clicking plays its clip.
 Kirigami.Page {
     id: page
-    /// The camera; the first when none is given.
     property string camera: App.cameras.length > 0 ? App.cameras[0] : ""
-    /// The day shown, as its local midnight; 0 for today.
     property real day: 0
     readonly property real today: App.client.localMidnight(Date.now() / 1000)
     readonly property real shownDay: day > 0 ? day : today
-    /// Labels left out, comma-separated.
-    property string hidden: ""
-    /// The hours chosen on the chart (first, last, either order); -1 for all.
+    property string hiddenLabels: ""
     property int hourFrom: -1
     property int hourTo: -1
     property bool hideStationary: false
-    /// The object pointed at, and the one whose clip plays.
-    property string pointed: ""
-    property string playing: ""
+    property string pointedEvent: ""
+    property string playingEvent: ""
     property real playingStart: 0
 
     title: qsTr("Movement · %1").arg(App.client.cameraName(camera))
@@ -37,7 +29,6 @@ Kirigami.Page {
         auto: true
         path: "/api/events" + App.client.query({ cameras: page.camera, after: page.shownDay, before: page.shownDay + 86400, limit: 2000 })
     }
-    // Today's keeps coming.
     Timer { interval: 60000; repeat: true; running: page.day === 0; onTriggered: eventList.send() }
 
     MovementModel {
@@ -45,7 +36,7 @@ Kirigami.Page {
         view: "tracks"
         events: eventList.ok ? eventList.result : []
         day: page.shownDay
-        hidden: page.hidden
+        hidden: page.hiddenLabels
         hourFrom: page.hourFrom
         hourTo: page.hourTo
         hideStationary: page.hideStationary
@@ -58,7 +49,7 @@ Kirigami.Page {
         view: "labels"
         events: eventList.ok ? eventList.result : []
         day: page.shownDay
-        hidden: page.hidden
+        hidden: page.hiddenLabels
         hourFrom: page.hourFrom
         hourTo: page.hourTo
         hideStationary: page.hideStationary
@@ -69,7 +60,7 @@ Kirigami.Page {
         view: "hours"
         events: eventList.ok ? eventList.result : []
         day: page.shownDay
-        hidden: page.hidden
+        hidden: page.hiddenLabels
         hourFrom: page.hourFrom
         hourTo: page.hourTo
         hideStationary: page.hideStationary
@@ -115,8 +106,6 @@ Kirigami.Page {
         anchors.fill: parent
         spacing: 0
 
-        // ---- The day: its hours, and the objects in them -------------------
-
         ColumnLayout {
             Layout.fillWidth: true
             Layout.margins: Kirigami.Units.largeSpacing
@@ -150,7 +139,6 @@ Kirigami.Page {
                 }
             }
 
-            // Objects by hour, stacked by label; click or drag to pick hours.
             Item {
                 id: chart
                 Layout.fillWidth: true
@@ -187,8 +175,8 @@ Kirigami.Page {
                     color: Kirigami.Theme.textColor
                     opacity: 0.2
                 }
-                // Now, on today's chart.
                 Rectangle {
+                    id: nowLine
                     x: hours.nowX
                     visible: hours.nowX >= 0
                     width: 2
@@ -218,7 +206,6 @@ Kirigami.Page {
                     text: qsTr("No tracked objects")
                 }
             }
-            // The hours under the chart.
             Item {
                 Layout.fillWidth: true
                 Layout.preferredHeight: Kirigami.Units.gridUnit
@@ -235,7 +222,6 @@ Kirigami.Page {
                 }
             }
 
-            // Labels, with their counts: click to leave one out.
             Flow {
                 Layout.fillWidth: true
                 spacing: Kirigami.Units.smallSpacing
@@ -268,15 +254,13 @@ Kirigami.Page {
                         Controls.ToolTip.visible: chip.hovered
                         checkable: true
                         checked: chip.included
-                        onClicked: page.hidden = labels.withLabel(page.hidden, chip.label, !chip.included)
+                        onClicked: page.hiddenLabels = labels.withLabel(page.hiddenLabels, chip.label, !chip.included)
                     }
                 }
             }
         }
 
         Kirigami.Separator { Layout.fillWidth: true }
-
-        // ---- The paths, and the objects -----------------------------------
 
         RowLayout {
             Layout.fillWidth: true
@@ -299,18 +283,18 @@ Kirigami.Page {
                 }
                 Loader {
                     anchors.fill: parent
-                    active: page.playing !== ""
+                    active: page.playingEvent !== ""
                     sourceComponent: VideoView {
                         id: clipVideo
-                        sources: [App.client.mediaUrl("/api/events/" + page.playing + "/clip.mp4")]
+                        sources: [App.client.mediaUrl("/api/events/" + page.playingEvent + "/clip.mp4")]
                         startTime: page.playingStart
                         shape: App.client.cameraAspect(page.camera)
-                        recordingOf: qsTr("%1 detected").arg(App.client.labelName((tracks.eventFor(page.playing) || {}).label || ""))
+                        recordingOf: qsTr("%1 detected").arg(App.client.labelName((tracks.eventFor(page.playingEvent) || {}).label || ""))
                         recordingCamera: page.camera
                         onFullscreenRequested: App.window.fullscreen(sources, false, page.playingStart, player.position, recordingOf, recordingCamera)
-                        // Where the object is now, on its path.
                         Rectangle {
-                            readonly property point at: tracks.pointAt(page.playing, clipVideo.wallClock)
+                            id: objectNow
+                            readonly property point at: tracks.pointAt(page.playingEvent, clipVideo.wallClock)
                             visible: at.x >= 0
                             x: overlay.x + at.x - width / 2
                             y: overlay.y + at.y - height / 2
@@ -324,7 +308,6 @@ Kirigami.Page {
                     }
                 }
 
-                // Over the picture as painted, so the paths land on it.
                 Item {
                     id: overlay
                     anchors.centerIn: parent
@@ -341,18 +324,18 @@ Kirigami.Page {
                             required property color colour
                             required property point startPoint
                             required property bool hasPath
-                            readonly property bool picked: trail.eventId === page.pointed || trail.eventId === page.playing
-                            readonly property bool faded: (page.pointed !== "" || page.playing !== "") && !trail.picked
+                            readonly property bool picked: trail.eventId === page.pointedEvent || trail.eventId === page.playingEvent
+                            readonly property bool faded: (page.pointedEvent !== "" || page.playingEvent !== "") && !trail.picked
                             anchors.fill: parent
-                            visible: trail.hasPath && !(page.playing !== "" && !picked)
+                            visible: trail.hasPath && !(page.playingEvent !== "" && !picked)
                             opacity: trail.faded ? 0.25 : 1
                             z: trail.picked ? 1 : 0
 
                             Shape {
                                 anchors.fill: parent
                                 preferredRendererType: Shape.CurveRenderer
-                                // A dark edge keeps a path readable on any picture.
                                 ShapePath {
+                                    id: edgeReadableOnAnyPicture
                                     strokeColor: Qt.rgba(0, 0, 0, 0.5)
                                     strokeWidth: trail.picked ? 7 : 5
                                     fillColor: "transparent"
@@ -375,8 +358,8 @@ Kirigami.Page {
                                     PathSvg { path: trail.arrow }
                                 }
                             }
-                            // Where it was first seen.
                             Rectangle {
+                                id: firstSeen
                                 x: trail.startPoint.x - width / 2
                                 y: trail.startPoint.y - height / 2
                                 width: Kirigami.Units.smallSpacing * 2.5
@@ -392,26 +375,26 @@ Kirigami.Page {
                     MouseArea {
                         anchors.fill: parent
                         hoverEnabled: true
-                        enabled: page.playing === ""
-                        cursorShape: page.pointed !== "" ? Qt.PointingHandCursor : Qt.ArrowCursor
-                        onPositionChanged: page.pointed = tracks.nearest(mouseX, mouseY)
-                        onExited: page.pointed = ""
+                        enabled: page.playingEvent === ""
+                        cursorShape: page.pointedEvent !== "" ? Qt.PointingHandCursor : Qt.ArrowCursor
+                        onPositionChanged: page.pointedEvent = tracks.nearest(mouseX, mouseY)
+                        onExited: page.pointedEvent = ""
                         onClicked: {
-                            if (page.pointed === "") return
-                            if (!tracks.hasClip(page.pointed)) return App.window.openEvent(tracks.eventFor(page.pointed))
-                            page.playingStart = tracks.startOf(page.pointed)
-                            page.playing = page.pointed
+                            if (page.pointedEvent === "") return
+                            if (!tracks.hasClip(page.pointedEvent)) return App.window.openEvent(tracks.eventFor(page.pointedEvent))
+                            page.playingStart = tracks.startOf(page.pointedEvent)
+                            page.playingEvent = page.pointedEvent
                         }
                     }
                 }
 
                 Controls.RoundButton {
                     anchors { top: parent.top; right: parent.right; margins: Kirigami.Units.largeSpacing }
-                    visible: page.playing !== ""
+                    visible: page.playingEvent !== ""
                     icon.name: "window-close"
                     text: qsTr("Back to the Paths")
                     display: Controls.AbstractButton.IconOnly
-                    onClicked: page.playing = ""
+                    onClicked: page.playingEvent = ""
                     Controls.ToolTip.text: text
                     Controls.ToolTip.visible: hovered
                 }
@@ -432,7 +415,6 @@ Kirigami.Page {
 
             Kirigami.Separator { Layout.fillHeight: true; visible: side.visible }
 
-            // The objects shown, oldest first.
             Controls.ScrollView {
                 id: side
                 Layout.preferredWidth: Kirigami.Units.gridUnit * 15
@@ -454,12 +436,12 @@ Kirigami.Page {
                         required property bool stationary
                         required property bool hasPath
                         width: ListView.view.width
-                        highlighted: row.eventId === page.pointed || row.eventId === page.playing
-                        onHoveredChanged: if (row.hovered) page.pointed = row.eventId; else if (page.pointed === row.eventId) page.pointed = ""
+                        highlighted: row.eventId === page.pointedEvent || row.eventId === page.playingEvent
+                        onHoveredChanged: if (row.hovered) page.pointedEvent = row.eventId; else if (page.pointedEvent === row.eventId) page.pointedEvent = ""
                         onClicked: {
                             if (!tracks.hasClip(row.eventId)) return App.window.openEvent(tracks.eventFor(row.eventId))
                             page.playingStart = row.startTime
-                            page.playing = row.eventId
+                            page.playingEvent = row.eventId
                         }
                         contentItem: RowLayout {
                             spacing: Kirigami.Units.smallSpacing

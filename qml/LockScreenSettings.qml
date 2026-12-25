@@ -5,8 +5,6 @@ import QtQuick.Layouts
 import org.kde.kirigamiaddons.formcard as FormCard
 import dev.johnmerchant.perch
 
-// Which cameras Plasma's lock screen may show (src/lock.rs); none, unless
-// turned on here.
 ColumnLayout {
     id: section
     visible: App.client.lockScreenAvailable()

@@ -4,20 +4,14 @@ import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 import dev.johnmerchant.perch
 
-// The live pop-up: a camera's small live stream, muted, in a corner of the
-// screen. A click opens the camera in Perch. The window's flags and place
-// work on X11; LivePopupLayer.qml does the same on Wayland.
 Window {
     id: win
     required property LivePopup popup
     readonly property bool atTop: App.settings.livePopupCorner.startsWith("top")
     readonly property bool atLeft: App.settings.livePopupCorner.endsWith("left")
-    /// Clear space around the picture, off the screen's edges.
-    readonly property int gap: Kirigami.Units.largeSpacing
-    /// The camera's shape, width over height; 0 if not known.
-    readonly property real aspect: App.client.cameraAspect(popup.camera)
+    readonly property int screenEdgeGap: Kirigami.Units.largeSpacing
+    readonly property real cameraAspect: App.client.cameraAspect(popup.camera)
 
-    /// The window is above the others for sure.
     property bool onTop: Qt.platform.pluginName !== "wayland"
     Binding { target: win.popup; property: "playing"; value: win.onTop && video.playing && video.hasVideo }
 
@@ -25,15 +19,15 @@ Window {
         : qsTr("%1 · %2").arg(App.client.labelName(popup.label)).arg(App.client.cameraName(popup.camera)))
     flags: Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint | Qt.WindowDoesNotAcceptFocus
     color: "transparent"
-    width: Kirigami.Units.gridUnit * (App.settings.livePopupSize === "small" ? 16 : App.settings.livePopupSize === "large" ? 36 : 24) + gap * 2
-    height: Math.round((width - gap * 2) / (aspect || 16 / 9)) + gap * 2
+    width: Kirigami.Units.gridUnit * (App.settings.livePopupSize === "small" ? 16 : App.settings.livePopupSize === "large" ? 36 : 24) + screenEdgeGap * 2
+    height: Math.round((width - screenEdgeGap * 2) / (cameraAspect || 16 / 9)) + screenEdgeGap * 2
     x: Screen.virtualX + (atLeft ? 0 : Screen.width - width)
     y: Screen.virtualY + (atTop ? 0 : Math.min(Screen.height, Screen.desktopAvailableHeight) - height)
     visible: true
     onClosing: popup.close()
 
     Rectangle {
-        anchors { fill: parent; margins: win.gap }
+        anchors { fill: parent; margins: win.screenEdgeGap }
         color: "black"
         Kirigami.Theme.colorSet: Kirigami.Theme.Complementary
         Kirigami.Theme.inherit: false
@@ -42,7 +36,7 @@ Window {
             id: video
             anchors.fill: parent
             sources: App.client.cameraLiveUrls(win.popup.camera, "sub", false)
-            aspect: win.aspect
+            aspect: win.cameraAspect
             live: true
             muted: true
             controlsVisible: false

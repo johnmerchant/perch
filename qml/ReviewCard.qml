@@ -4,8 +4,6 @@ import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 import dev.johnmerchant.perch
 
-// A review segment (alert or detection) in the camera page's sidebar:
-// thumbnail, what and where.
 Controls.ItemDelegate {
     id: card
     required property var item
@@ -13,10 +11,9 @@ Controls.ItemDelegate {
     readonly property bool alert: item.severity === "alert"
     readonly property bool reviewed: !!item.has_been_reviewed
     readonly property bool ongoing: item.end_time === null || item.end_time === undefined
-    /// Frigate's generative AI summary, once written: {title, shortSummary,
-    /// scene, potential_threat_level (0 normal, 1 suspicious, 2 threat), ...}.
     readonly property var summary: (item.data && item.data.metadata) || null
-    readonly property int threat: summary ? (summary.potential_threat_level || 0) : 0
+    readonly property int suspicious: 1
+    readonly property int threatLevel: summary ? (summary.potential_threat_level || 0) : 0
 
     hoverEnabled: true
     padding: Kirigami.Units.smallSpacing
@@ -51,13 +48,13 @@ Controls.ItemDelegate {
                 Layout.fillWidth: true
                 spacing: Kirigami.Units.smallSpacing
                 Kirigami.Icon {
-                    visible: card.threat > 0
-                    source: card.threat > 1 ? "security-low" : "security-medium"
-                    color: card.threat > 1 ? Kirigami.Theme.negativeTextColor : Kirigami.Theme.neutralTextColor
+                    visible: card.threatLevel > 0
+                    source: card.threatLevel > card.suspicious ? "security-low" : "security-medium"
+                    color: card.threatLevel > card.suspicious ? Kirigami.Theme.negativeTextColor : Kirigami.Theme.neutralTextColor
                     isMask: true
                     Layout.preferredWidth: Kirigami.Units.iconSizes.small
                     Layout.preferredHeight: Layout.preferredWidth
-                    Controls.ToolTip.text: card.threat > 1 ? qsTr("Frigate's AI rates this a threat") : qsTr("Frigate's AI rates this suspicious")
+                    Controls.ToolTip.text: card.threatLevel > card.suspicious ? qsTr("Frigate's AI rates this a threat") : qsTr("Frigate's AI rates this suspicious")
                     Controls.ToolTip.visible: threatHover.hovered
                     HoverHandler { id: threatHover }
                 }

@@ -4,17 +4,13 @@ import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 import dev.johnmerchant.perch
 
-// Under a page of pictures: how many there are, whether they have captions,
-// and how large they are, in grid units.
 Controls.ToolBar {
     id: bar
     property alias value: slider.value
     property alias from: slider.from
     property alias to: slider.to
-    /// How many pictures are loaded, and whether those are all.
     property int count: 0
     property bool all: false
-    /// The user chose another `value`.
     signal moved()
 
     position: Controls.ToolBar.Footer

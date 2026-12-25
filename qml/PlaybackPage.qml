@@ -7,21 +7,18 @@ import org.kde.kirigami as Kirigami
 import org.kde.kirigamiaddons.formcard as FormCard
 import dev.johnmerchant.perch
 
-// A recorded moment: a review segment, with its details and actions.
 Kirigami.Page {
     id: page
     required property var review
     padding: 0
     title: (App.client.labelsText(review) || qsTr("Motion")) + " · " + App.client.cameraName(review.camera)
 
-    // Frigate's own UI starts a few seconds early.
-    readonly property real padStart: 5
-    readonly property real start: review.start_time - padStart
+    readonly property real secondsEarlyAsInFrigate: 5
+    readonly property real start: review.start_time - secondsEarlyAsInFrigate
     readonly property real end: (review.end_time || Date.now() / 1000) + 5
 
-    // Watching an item reviews it, as in Frigate's own UI. (PERCH_PAGE test
-    // runs leave the server's data alone.)
-    Component.onCompleted: if (!review.has_been_reviewed && App.client.env("PERCH_PAGE") === "") App.client.markReviewed([review.id])
+    readonly property bool testRunLeavesServerAlone: App.client.env("PERCH_PAGE") !== ""
+    Component.onCompleted: if (!review.has_been_reviewed && !testRunLeavesServerAlone) App.client.markReviewed([review.id])
 
     readonly property int preRollClip: App.preRoll.clipFor(review.id, App.preRoll.revision)
 
@@ -30,7 +27,7 @@ Kirigami.Page {
             icon.name: "media-seek-backward"
             text: qsTr("What Led Up to This")
             visible: page.preRollClip !== 0
-            onTriggered: App.window.pageStack.push(Qt.resolvedUrl("PreRollPage.qml"), { camera: page.review.camera, kept: page.preRollClip })
+            onTriggered: App.window.pageStack.push(Qt.resolvedUrl("PreRollPage.qml"), { camera: page.review.camera, keptClip: page.preRollClip })
         },
         Kirigami.Action {
             icon.name: "view-history"
@@ -98,7 +95,6 @@ Kirigami.Page {
             sources: App.client.recordingSources(page.review.camera, page.start, page.end)
             startTime: page.start
             shape: App.client.cameraAspect(page.review.camera)
-            // Frigate's AI title, when it wrote one.
             recordingOf: summary.meta?.title || qsTr("%1 detected").arg(App.client.labelsText(page.review) || qsTr("Motion"))
             recordingCamera: page.review.camera
             fallbackImage: App.client.image(App.client.filePath(page.review.thumb_path))
@@ -144,7 +140,6 @@ Kirigami.Page {
                         visible: !!(meta && (meta.scene || meta.title))
                         text: meta && meta.title ? meta.title : qsTr("Summary")
                     }
-                    // Generative AI summaries come as Markdown.
                     FormCard.FormSectionText {
                         visible: summary.visible
                         text: summary.meta ? (summary.meta.scene || "") : ""

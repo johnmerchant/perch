@@ -3,7 +3,6 @@ import QtQuick.Layouts
 import org.kde.kirigamiaddons.formcard as FormCard
 import dev.johnmerchant.perch
 
-// Settings: system-wide keys. The desktop's settings hold the keys.
 ColumnLayout {
     id: section
     Layout.fillWidth: true

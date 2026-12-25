@@ -7,14 +7,11 @@ import org.kde.kirigami as Kirigami
 import org.kde.kirigamiaddons.formcard as FormCard
 import dev.johnmerchant.perch
 
-// Which days Frigate has recordings of, and a camera's day by the hour:
-// choose a day to see it, and an hour for its figures.
 ColumnLayout {
     id: section
     property string camera: App.cameras.length > 0 ? App.cameras[0] : ""
-    /// The hour chosen, or -1.
-    property int hour: -1
-    readonly property bool chosen: hour >= 0
+    property int chosenHour: -1
+    readonly property bool chosen: chosenHour >= 0
 
     Layout.fillWidth: true
     spacing: 0
@@ -24,8 +21,8 @@ ColumnLayout {
     RecordedTime {
         id: time
         camera: section.camera
-        onDayChanged: section.hour = -1
-        onCameraChanged: section.hour = -1
+        onDayChanged: section.chosenHour = -1
+        onCameraChanged: section.chosenHour = -1
     }
 
     FormCard.FormHeader { title: qsTr("Days Recorded") }
@@ -95,25 +92,23 @@ ColumnLayout {
                     Controls.Label {
                         Layout.fillWidth: true
                         elide: Text.ElideRight
-                        text: section.chosen ? qsTr("%1, for an hour").arg(App.dateTime(time.hours[section.hour]?.start ?? 0))
+                        text: section.chosen ? qsTr("%1, for an hour").arg(App.dateTime(time.hours[section.chosenHour]?.start ?? 0))
                             : Qt.formatDate(new Date((time.hours[0]?.start ?? 0) * 1000), Locale.LongFormat)
                     }
                     Controls.Button {
                         icon.name: "view-history"
                         text: qsTr("Open in History")
-                        onClicked: App.window.openHistory(section.camera, time.hours[Math.max(0, section.hour)]?.start ?? 0)
+                        onClicked: App.window.openHistory(section.camera, time.hours[Math.max(0, section.chosenHour)]?.start ?? 0)
                     }
                 }
                 Flow {
                     Layout.fillWidth: true
                     spacing: Kirigami.Units.gridUnit * 2
-                    Figure { name: qsTr("Recorded"); value: App.duration(section.chosen ? time.hours[section.hour]?.seconds ?? 0 : time.seconds) }
-                    Figure { name: qsTr("Tracked objects"); value: section.chosen ? time.hours[section.hour]?.events ?? 0 : time.events }
-                    Figure { name: qsTr("Objects in frames"); value: section.chosen ? time.hours[section.hour]?.objects ?? 0 : time.objects }
-                    Figure { name: qsTr("Motion"); value: section.chosen ? time.hours[section.hour]?.motion ?? 0 : time.motion }
+                    Figure { name: qsTr("Recorded"); value: App.duration(section.chosen ? time.hours[section.chosenHour]?.seconds ?? 0 : time.seconds) }
+                    Figure { name: qsTr("Tracked objects"); value: section.chosen ? time.hours[section.chosenHour]?.events ?? 0 : time.events }
+                    Figure { name: qsTr("Objects in frames"); value: section.chosen ? time.hours[section.chosenHour]?.objects ?? 0 : time.objects }
+                    Figure { name: qsTr("Motion"); value: section.chosen ? time.hours[section.chosenHour]?.motion ?? 0 : time.motion }
                 }
-                // As high as the hour is recorded; a dot where something
-                // was tracked.
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 2
@@ -133,7 +128,7 @@ ColumnLayout {
                             Accessible.description: qsTr("%1 recorded, %2 tracked objects").arg(App.duration(seconds)).arg(events)
                             Controls.ToolTip.text: Accessible.name + "\n" + Accessible.description
                             Controls.ToolTip.visible: hovered
-                            onClicked: section.hour = section.hour === bar.index ? -1 : bar.index
+                            onClicked: section.chosenHour = section.chosenHour === bar.index ? -1 : bar.index
                             contentItem: Item {
                                 Rectangle {
                                     id: fill
@@ -141,7 +136,7 @@ ColumnLayout {
                                     height: Math.max(2, (parent.height - label.height - dot.height - 6) * bar.fraction)
                                     radius: 2
                                     color: Kirigami.Theme.highlightColor
-                                    opacity: section.hour === bar.index ? 1 : bar.hovered || bar.visualFocus ? 0.8 : 0.5
+                                    opacity: section.chosenHour === bar.index ? 1 : bar.hovered || bar.visualFocus ? 0.8 : 0.5
                                 }
                                 Rectangle {
                                     id: dot
@@ -155,8 +150,9 @@ ColumnLayout {
                                 Controls.Label {
                                     id: label
                                     anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom }
-                                    // Every third, where all would run together.
-                                    opacity: bar.width > implicitWidth || bar.index % 3 === 0 ? 0.7 : 0
+                                    readonly property bool fits: bar.width > implicitWidth
+                                    readonly property bool everyThird: bar.index % 3 === 0
+                                    opacity: fits || everyThird ? 0.7 : 0
                                     text: String(bar.index).padStart(2, "0")
                                     font: Kirigami.Theme.smallFont
                                 }

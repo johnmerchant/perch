@@ -9,9 +9,6 @@ import QtQuick.Effects
 import org.kde.kirigami as Kirigami
 import dev.johnmerchant.perch
 
-// Video with the usual controls. `sources` are tried in order until one
-// plays (HLS first, then an MP4); `live` streams reconnect when they drop.
-// `startTime` (Unix seconds) turns the position into a wall-clock time.
 Rectangle {
     id: view
 
@@ -22,57 +19,37 @@ Rectangle {
     property bool controlsVisible: true
     property alias player: media
     property alias muted: audio.muted
-    /// Silent for now, whatever the user's mute says.
     property bool hushed: false
     property url fallbackImage
-    /// Said instead of the player's error when a recording can't be
-    /// opened (as where a camera recorded nothing).
     property string unavailableText
     property real playbackRate: 1
-    /// The picture's true shape (width over height), where the stream's own
-    /// may be squashed; 0 to use the stream's.
     property real aspect: 0
-    /// The picture's shape until the video says (a camera's, from Frigate);
-    /// 0 when not known.
     property real shape: 0
-    /// A live view's camera, whose last picture is shown while the video
-    /// connects.
     property string liveCamera
-    /// Live video, paused by the user: its last picture stays.
     property bool held: false
     onHeldChanged: {
         lastPicture.dropped = false
         held ? media.pause() : reload()
     }
-    /// Live video that was there, or should be, is not.
-    readonly property bool reconnecting: lastPicture.wanted && !held && (_flowed || _failures > 0)
-    /// Where the picture is, for what goes over it.
+    readonly property bool reconnecting: lastPicture.wanted && !held && (_flowed || _failuresInARow > 0)
     readonly property Item picture: frame
-    /// Digital zoom: the picture is shown as `point * zoom + (panX, panY)`.
     property real zoom: 1
     property real panX: 0
     property real panY: 0
-    /// Picture adjustments, each -1 to 1 (MultiEffect's).
     property real brightness: 0
     property real contrast: 0
     property real saturation: 0
     readonly property bool adjusted: brightness !== 0 || contrast !== 0 || saturation !== 0
-    /// Where to start (seconds), once the video plays; -1 for the start.
     property real startPosition: -1
 
-    /// A recording's subject and camera, for the desktop's own playback
-    /// controls (RecordingPlayer); without a subject it has none.
     property string recordingOf: ""
     property string recordingCamera: ""
-    /// Playing or paused: not finished, failed or yet to load.
     readonly property bool opened: media.playbackState !== MediaPlayer.StoppedState
-    /// In the tray. A recording pauses there, where nobody can stop it.
     readonly property bool windowHidden: Window.visibility === Window.Hidden
     onWindowHiddenChanged: if (windowHidden && !live && playing) media.pause()
     Loader {
+        id: inlineAsQt68RejectsTypeCycles
         active: !view.live && view.recordingOf !== "" && App.settings.mediaControls
-        // Here and not in a file of its own: Qt 6.8 takes no two
-        // types that name each other.
         sourceComponent: RecordingPlayer {
             id: remote
             open: view.opened && !view.windowHidden
@@ -91,49 +68,43 @@ Rectangle {
 
     readonly property bool playing: media.playbackState === MediaPlayer.PlayingState
     readonly property bool hasVideo: media.hasVideo
-    /// The window is on screen. Wayland does not say "minimized", only that
-    /// the window is no longer exposed, which QML cannot see: so a live
-    /// view asks every few seconds.
     property bool exposed: true
     Timer {
+        id: exposurePollAsWaylandHidesMinimizing
         interval: 5000
         repeat: true
         running: view.live
         onTriggered: view.exposed = App.live.windowExposed(view.Window.window)
     }
-    /// Can be seen: shown, in a window that is neither minimized nor hidden.
     readonly property bool seen: visible && exposed && Window.visibility !== Window.Minimized && Window.visibility !== Window.Hidden
     readonly property real wallClock: startTime + media.position / 1000
 
     signal fullscreenRequested()
-    /// Double-clicked while zoomed in.
     signal zoomResetRequested()
 
-    // Around the picture; only behind it is it black.
     color: Kirigami.Theme.backgroundColor
     clip: zoom > 1
 
     property int _index: 0
     property string _error: ""
-    property bool _unplayable: false // needs a codec this system lacks
-    property int _failures: 0 // in a row, of a live stream
-    property bool _stalled: false // for more than a moment
-    property bool _opened: false // this source has played
-    /// Live video is moving.
-    readonly property bool _flowing: live && media.hasVideo && playing && media.position > 0 && !_stalled
+    property bool _codecMissing: false
+    property int _failuresInARow: 0
+    property bool _stalledForLong: false
+    property bool _sourceHasPlayed: false
+    readonly property bool _flowing: live && media.hasVideo && playing && media.position > 0 && !_stalledForLong
     property bool _flowed: false
-    property bool _fresh: true // these sources have yet to play
-    property real _lastSeen: 0 // when it last did (Unix seconds)
+    property bool _sourcesYetToPlay: true
+    property real _lastFlowedAtSeconds: 0
     on_FlowingChanged: {
-        _lastSeen = Date.now() / 1000
-        // Closed because nobody could see it is not dropped.
-        _flowed = _flowing || (_flowed && seen)
-        if (_flowing) _fresh = false
+        _lastFlowedAtSeconds = Date.now() / 1000
+        const droppedInSight = _flowed && seen
+        _flowed = _flowing || droppedInSight
+        if (_flowing) _sourcesYetToPlay = false
     }
     Timer {
         interval: 2000
         running: view.live && media.mediaStatus === MediaPlayer.StalledMedia
-        onTriggered: view._stalled = true
+        onTriggered: view._stalledForLong = true
     }
 
     function reload(): void {
@@ -142,14 +113,13 @@ Rectangle {
         _open()
     }
     function _open(): void {
-        // Setting a source opens it, playing or not: a live stream waits
-        // until it can be seen.
-        if (live && (!seen || held))
+        const settingASourceWouldDownload = live && (!seen || held)
+        if (settingASourceWouldDownload)
             return
         media.stop()
-        _opened = false
-        // Through "" so that the same URL opens again (a live retry).
-        media.source = ""
+        _sourceHasPlayed = false
+        const blankSoTheSameUrlReopens = ""
+        media.source = blankSoTheSameUrlReopens
         media.source = sources.length > _index ? sources[_index] : ""
         media.playbackRate = playbackRate
         if (media.source.toString() !== "" && autoPlay)
@@ -158,21 +128,16 @@ Rectangle {
     function seekTo(seconds: real): void { media.position = Math.max(0, seconds * 1000) }
     function seekBy(seconds: real): void { media.position = Math.max(0, Math.min(media.duration, media.position + seconds * 1000)) }
 
-    // Another camera's, or stream: what was playing is not its last picture.
     onSourcesChanged: {
         _flowed = false
-        _fresh = true
+        _sourcesYetToPlay = true
         lastPicture.dropped = false
         lastPicture.video = null
         held ? held = false : reload()
     }
-    // Out of sight (hidden, or its window minimized or closed to the
-    // tray), a live stream pauses at once: stopping it there would hold up
-    // the window. A paused player still downloads until its buffers fill,
-    // which takes a small stream a minute, so moments later it closes.
-    // Seen again, it opens afresh at the live edge. So does one paused.
     onSeenChanged: if (live) { if (seen) reload(); else media.pause() }
     Timer {
+        id: closeAsPausedPlayersStillDownload
         interval: 3000
         running: view.live && (!view.seen || view.held)
         onTriggered: { media.stop(); media.source = "" }
@@ -184,15 +149,14 @@ Rectangle {
         videoOutput: output
         audioOutput: AudioOutput { id: audio; muted: App.settings.muted; volume: view.hushed ? 0 : 1 }
         onErrorOccurred: (error, message) => {
-            // The next source is for one that never opened. A live stream
-            // that drops comes back as it was, not as the camera's largest.
-            if (view._index + 1 < view.sources.length && !(view.live && view._opened)) {
+            const droppedLiveStream = view.live && view._sourceHasPlayed
+            if (view._index + 1 < view.sources.length && !droppedLiveStream) {
                 view._index++
                 view._open()
             } else if (view.live) {
-                view._failures++
-                view._unplayable = App.client.liveUnplayable(media.source)
-                view._error = view._unplayable
+                view._failuresInARow++
+                view._codecMissing = App.client.liveUnplayable(media.source)
+                view._error = view._codecMissing
                     ? qsTr("This camera's video can't be played here.") + " " + App.codecHelp
                     : App.client.liveProblem(media.source) !== ""
                         ? qsTr("Reconnecting… %1").arg(App.client.liveProblem(media.source))
@@ -202,57 +166,54 @@ Rectangle {
                 view._error = view.unavailableText || message || qsTr("This video could not be played.")
             }
         }
-        // A seek before playback has begun is lost: wait for it to move.
-        onPositionChanged: if (view.startPosition >= 0 && media.seekable && media.position > 0) {
-            const to = view.startPosition * 1000
-            view.startPosition = -1
-            media.position = to
+        onPositionChanged: {
+            const seekWouldBeKept = media.seekable && media.position > 0
+            if (view.startPosition >= 0 && seekWouldBeKept) {
+                const to = view.startPosition * 1000
+                view.startPosition = -1
+                media.position = to
+            }
         }
         onMediaStatusChanged: {
             if (mediaStatus !== MediaPlayer.StalledMedia)
-                view._stalled = false
+                view._stalledForLong = false
             if (mediaStatus === MediaPlayer.EndOfMedia && view.live)
                 retry.restart()
             if (mediaStatus === MediaPlayer.BufferedMedia || mediaStatus === MediaPlayer.LoadedMedia) {
-                view._opened = true
+                view._sourceHasPlayed = true
                 view._error = ""
-                view._failures = 0
-                retry.interval = 2000
+                view._failuresInARow = 0
+                retry.interval = retry.firstWaitMs
             }
         }
     }
-    // Kept across sources (set again on each in _open).
     Binding { target: media; property: "playbackRate"; value: view.playbackRate }
-    // A live stream tries again, keeping its message until video comes:
-    // after 2 seconds, then waiting twice as long each time up to half a
-    // minute, so a camera that stays unreachable is not asked every moment.
     Timer {
         id: retry
-        interval: 2000
+        readonly property int firstWaitMs: 2000
+        readonly property int longestWaitMs: 30000
+        interval: firstWaitMs
         onTriggered: {
             view._index = 0
             view._open()
-            interval = Math.min(interval * 2, 30000)
+            interval = Math.min(interval * 2, longestWaitMs)
         }
     }
 
-    // Behind the picture, in its shape, while there is one to come.
     Rectangle {
         id: frame
-        // Its own copies, as in the output below.
-        property real told: view.aspect
-        property real expected: view.shape
-        property bool fresh: view.live && view._fresh
-        property bool whole: view.zoom <= 1
+        property real aspectOutlivingView: view.aspect
+        property real shapeOutlivingView: view.shape
+        property bool yetToPlayOutlivingView: view.live && view._sourcesYetToPlay
+        property bool unzoomedOutlivingView: view.zoom <= 1
         readonly property real roomWidth: parent?.width ?? 0
         readonly property real roomHeight: parent?.height ?? 0
         readonly property rect video: output?.sourceRect ?? Qt.rect(0, 0, 0, 0)
-        readonly property real shape: told > 0 ? told
-            : video.height > 0 && !(fresh && expected > 0) ? video.width / video.height
-            : expected
-        readonly property bool fitted: shape > 0 && whole
+        readonly property real shape: aspectOutlivingView > 0 ? aspectOutlivingView
+            : video.height > 0 && !(yetToPlayOutlivingView && shapeOutlivingView > 0) ? video.width / video.height
+            : shapeOutlivingView
+        readonly property bool fitted: shape > 0 && unzoomedOutlivingView
         anchors.centerIn: parent
-        /// The picture's own size, before any zoom.
         readonly property real pictureWidth: shape > 0 ? Math.min(roomWidth, roomHeight * shape) : roomWidth
         readonly property real pictureHeight: shape > 0 ? pictureWidth / shape : roomHeight
         width: fitted ? pictureWidth : roomWidth
@@ -261,7 +222,6 @@ Rectangle {
         color: "black"
     }
 
-    // The picture, zoomed and adjusted.
     Item {
         anchors.fill: parent
         transform: [
@@ -281,45 +241,37 @@ Rectangle {
         VideoOutput {
             id: output
             anchors.centerIn: parent
-            // Its own copies: these are worked out again as the window closes,
-            // when `view` is already gone.
-            property real aspect: view.aspect
+            property real aspectOutlivingView: view.aspect
             readonly property real roomWidth: parent?.width ?? 0
             readonly property real roomHeight: parent?.height ?? 0
-            width: aspect > 0 ? Math.min(roomWidth, roomHeight * aspect) : roomWidth
-            height: aspect > 0 ? width / aspect : roomHeight
-            fillMode: aspect > 0 ? VideoOutput.Stretch : VideoOutput.PreserveAspectFit
-            // Since Qt 6.9; Debian 13 has 6.8. Without it, the picture saved
-            // last stands in for the last frame.
-            readonly property bool keepsLastFrame: "endOfStreamPolicy" in output
-            Component.onCompleted: if (keepsLastFrame) output.endOfStreamPolicy = VideoOutput.KeepLastFrame
-            visible: !view.adjusted && !(view.live && view._fresh)
+            width: aspectOutlivingView > 0 ? Math.min(roomWidth, roomHeight * aspectOutlivingView) : roomWidth
+            height: aspectOutlivingView > 0 ? width / aspectOutlivingView : roomHeight
+            fillMode: aspectOutlivingView > 0 ? VideoOutput.Stretch : VideoOutput.PreserveAspectFit
+            readonly property bool keepsLastFrameSinceQt69: "endOfStreamPolicy" in output
+            Component.onCompleted: if (keepsLastFrameSinceQt69) output.endOfStreamPolicy = VideoOutput.KeepLastFrame
+            visible: !view.adjusted && !(view.live && view._sourcesYetToPlay)
         }
         MultiEffect {
             id: effect
             anchors.fill: output
             source: view.adjusted ? output : null
-            visible: view.adjusted && !(view.live && view._fresh)
+            visible: view.adjusted && !(view.live && view._sourcesYetToPlay)
             brightness: view.brightness
             contrast: view.contrast
             saturation: view.saturation
         }
     }
 
-    // Until live video comes, and when it drops: the last picture. The two
-    // fade into each other.
     Loader {
         id: lastPicture
         readonly property bool wanted: view.live && view.liveCamera !== "" && (view.held || !view._flowing) && view.sources.length > 0
-        // As the video stops: what it was. The video that ends this is not
-        // the one it stands in for.
         property bool dropped: false
         property Item video: null
         property int taken: 0
         onWantedChanged: if (wanted) {
             dropped = view._flowed && !view.held
-            // Paused, the output still has it, whatever the Qt.
-            video = !view._flowed || !(output.keepsLastFrame || view.held) ? null : view.adjusted ? effect : output
+            const outputStillHasIt = output.keepsLastFrameSinceQt69 || view.held
+            video = !view._flowed || !outputStillHasIt ? null : view.adjusted ? effect : output
             taken++
         }
         anchors.fill: frame
@@ -337,7 +289,7 @@ Rectangle {
             zoom: view.zoom
             panX: view.panX
             panY: view.panY
-            videoTime: view._lastSeen
+            videoTime: view._lastFlowedAtSeconds
             latest: view.fallbackImage
         }
     }
@@ -349,8 +301,8 @@ Rectangle {
                      || (media.mediaStatus === MediaPlayer.BufferingMedia && !media.hasVideo))
     }
 
-    // Keeps the message readable over the snapshot shown meanwhile.
     Rectangle {
+        id: messageBackdrop
         anchors.fill: frame
         visible: message.visible
         color: Qt.rgba(0, 0, 0, 0.6)
@@ -359,9 +311,9 @@ Rectangle {
         id: message
         anchors.centerIn: parent
         width: frame.width - Kirigami.Units.gridUnit * 4
-        // A live view that lost its stream says why only if it stays lost.
-        visible: view._error !== "" && (!lastPicture.wanted || view._unplayable || view._failures > 2)
-        icon.name: view._unplayable ? "data-warning" : view.live ? "network-disconnect" : "emblem-error"
+        readonly property bool staysLost: view._failuresInARow > 2
+        visible: view._error !== "" && (!lastPicture.wanted || view._codecMissing || staysLost)
+        icon.name: view._codecMissing ? "data-warning" : view.live ? "network-disconnect" : "emblem-error"
         text: view._error
         helpfulAction: view.live ? null : retryAction
         Kirigami.Theme.colorSet: Kirigami.Theme.Complementary
@@ -369,7 +321,6 @@ Rectangle {
     }
     Kirigami.Action { id: retryAction; icon.name: "view-refresh"; text: qsTr("Try Again"); onTriggered: view.reload() }
 
-    // Controls: shown while the pointer is over the video.
     HoverHandler { id: hover }
     TapHandler {
         acceptedButtons: Qt.LeftButton
@@ -380,8 +331,8 @@ Rectangle {
     Rectangle {
         id: bar
         anchors { horizontalCenter: parent.horizontalCenter; bottom: frame.bottom }
-        // Under a narrow picture, wide enough for the controls.
-        width: Math.min(parent.width, Math.max(frame.width, Kirigami.Units.gridUnit * 24))
+        readonly property real roomForControls: Kirigami.Units.gridUnit * 24
+        width: Math.min(parent.width, Math.max(frame.width, roomForControls))
         height: controls.implicitHeight + Kirigami.Units.smallSpacing * 2
         visible: view.controlsVisible && view.sources.length > 0
         opacity: hover.hovered || !view.playing ? 1 : 0

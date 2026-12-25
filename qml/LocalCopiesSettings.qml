@@ -6,7 +6,6 @@ import QtQuick.Layouts
 import org.kde.kirigamiaddons.formcard as FormCard
 import dev.johnmerchant.perch
 
-// Settings: clips of alerts, saved to a folder on this computer.
 ColumnLayout {
     id: root
     spacing: 0

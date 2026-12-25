@@ -4,8 +4,6 @@ import QtQuick
 import QtQuick.Controls as Controls
 import dev.johnmerchant.perch
 
-// The saved Frigate servers: switch to one, add one, or change the one in
-// use. In the File menu and behind the server at the foot of the sidebar.
 Controls.Menu {
     title: qsTr("Servers")
 
@@ -15,10 +13,9 @@ Controls.Menu {
             id: item
             required property string modelData
             text: App.client.serverField(item.modelData, "title")
-            // The one in use is ticked; not checkable, or a click would
-            // untick it.
-            icon.name: item.modelData === App.client.activeServer ? "checkmark" : "network-server"
-            font.bold: item.modelData === App.client.activeServer
+            readonly property bool inUse: item.modelData === App.client.activeServer
+            icon.name: inUse ? "checkmark" : "network-server"
+            font.bold: inUse
             onTriggered: {
                 if (item.modelData !== App.client.activeServer || !App.connected) {
                     App.client.switchServer(item.modelData)
