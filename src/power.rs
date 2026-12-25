@@ -1,21 +1,14 @@
-//! Whether this computer is on battery or in Power Saver mode: read from
-//! `UPower` and the desktop portal, and followed only while somebody asks
-//! (`watch`). And the rule for when that, or a metered network, holds back
-//! the grid's live video.
-
 use crate::bus::{self, At, Bus, PROPERTIES};
 use dbus::channel::BusType;
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
-/// What the power supply is doing.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Power {
     pub on_battery: bool,
     pub power_saver: bool,
 }
 
-/// Why to save power or data; the first that applies.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Reason {
     #[default]
@@ -26,7 +19,6 @@ pub enum Reason {
 }
 
 impl Reason {
-    /// As QML knows it.
     pub fn key(self) -> &'static str {
         match self {
             Self::None => "",
@@ -37,21 +29,18 @@ impl Reason {
     }
 }
 
-/// Which reason holds, of those the user turned on.
-pub fn reason(on_power: bool, on_metered: bool, power: Power, metered: bool) -> Reason {
-    if on_power && power.on_battery {
+pub fn reason(save_on_power: bool, save_on_metered: bool, power: Power, metered: bool) -> Reason {
+    if save_on_power && power.on_battery {
         Reason::Battery
-    } else if on_power && power.power_saver {
+    } else if save_on_power && power.power_saver {
         Reason::PowerSaver
-    } else if on_metered && metered {
+    } else if save_on_metered && metered {
         Reason::Metered
     } else {
         Reason::None
     }
 }
 
-/// The `PERCH_POWER` test hook, for screenshots: any of "battery",
-/// "powersaver" and "metered", as if they were so.
 pub fn pretended() -> Option<(Power, bool)> {
     std::env::var("PERCH_POWER").ok().map(|v| pretend(&v))
 }
@@ -65,7 +54,6 @@ fn pretend(text: &str) -> (Power, bool) {
     (power, has("metered"))
 }
 
-/// A true or false D-Bus property that says when it changes.
 struct Property {
     bus: BusType,
     of: At<'static>,
@@ -82,9 +70,7 @@ const ON_BATTERY: Property = Property {
     name: "OnBattery",
 };
 
-/// Through the portal rather than from power-profiles-daemon, so a Flatpak
-/// needs no permission for it.
-const POWER_SAVER: Property = Property {
+const POWER_SAVER_NEEDING_NO_FLATPAK_PERMISSION: Property = Property {
     bus: BusType::Session,
     of: At {
         service: "org.freedesktop.portal.Desktop",
@@ -96,7 +82,6 @@ const POWER_SAVER: Property = Property {
 
 const ANSWER_WITHIN: Duration = Duration::from_secs(5);
 
-/// A property being followed on a bus connection of its own.
 struct Followed {
     property: &'static Property,
     bus: Bus,
@@ -117,8 +102,7 @@ impl Followed {
             .property(self.property.of, self.property.name, ANSWER_WITHIN)
     }
 
-    /// Take in what has arrived; true if the property may have changed.
-    fn signalled(&self) -> bool {
+    fn take_in_signals(&self) -> bool {
         let _ = self.bus.read_write(Some(Duration::ZERO));
         let mut any = false;
         while let Some(message) = self.bus.pop_message() {
@@ -126,22 +110,24 @@ impl Followed {
         }
         any
     }
+
+    fn would_not_wake_poll_for_ever(&self) -> bool {
+        self.bus.is_connected()
+    }
 }
 
-/// Follows the power supply until dropped.
 pub struct Watch {
-    /// Closing this end wakes the thread, which then ends.
-    _stop: UnixStream,
+    _closing_ends_thread: UnixStream,
 }
 
-/// Call `changed` with the power supply's state, now and whenever it
-/// changes, from a thread that otherwise sleeps.
 pub fn watch(changed: impl Fn(Power) + Send + 'static) -> std::io::Result<Watch> {
     let (ours, theirs) = UnixStream::pair()?;
     std::thread::Builder::new()
         .name("power".into())
         .spawn(move || follow(&theirs, changed))?;
-    Ok(Watch { _stop: ours })
+    Ok(Watch {
+        _closing_ends_thread: ours,
+    })
 }
 
 fn follow(stop: &UnixStream, changed: impl Fn(Power)) {
@@ -153,20 +139,18 @@ fn follow(stop: &UnixStream, changed: impl Fn(Power)) {
         }
     };
     let mut battery = open(&ON_BATTERY);
-    let mut saver = open(&POWER_SAVER);
+    let mut saver = open(&POWER_SAVER_NEEDING_NO_FLATPAK_PERMISSION);
     let read = |followed: Option<&Followed>| {
         followed.is_some_and(|f| match f.read() {
             Ok(on) => on,
-            Err(e) => {
-                // No UPower (a desktop, perhaps) or no portal.
-                log::debug!("cannot read {}: {e}", f.property.name);
+            Err(no_upower_or_portal) => {
+                log::debug!("cannot read {}: {no_upower_or_portal}", f.property.name);
                 false
             }
         })
     };
     let mut last = None;
     loop {
-        // Reading may take in more signals: read until none are left.
         loop {
             let power = Power {
                 on_battery: read(battery.as_ref()),
@@ -176,17 +160,16 @@ fn follow(stop: &UnixStream, changed: impl Fn(Power)) {
                 last = Some(power);
                 changed(power);
             }
-            let again = [&battery, &saver]
+            let more_came_while_reading = [&battery, &saver]
                 .into_iter()
                 .flatten()
-                .any(Followed::signalled);
-            if !again {
+                .any(Followed::take_in_signals);
+            if !more_came_while_reading {
                 break;
             }
         }
-        // A bus that went away would wake the poll for ever.
-        battery = battery.filter(|f| f.bus.is_connected());
-        saver = saver.filter(|f| f.bus.is_connected());
+        battery = battery.filter(Followed::would_not_wake_poll_for_ever);
+        saver = saver.filter(Followed::would_not_wake_poll_for_ever);
         let buses: Vec<&Bus> = [&battery, &saver]
             .into_iter()
             .flatten()
@@ -229,7 +212,10 @@ mod tests {
         assert_eq!(reason(true, false, PLUGGED_IN, true), Reason::None);
         assert_eq!(reason(false, true, BATTERY, false), Reason::None);
         assert_eq!(reason(false, true, BATTERY, true), Reason::Metered);
-        // Battery is named first when more than one holds.
+    }
+
+    #[test]
+    fn battery_is_named_first_when_more_than_one_holds() {
         assert_eq!(reason(true, true, BATTERY, true), Reason::Battery);
     }
 

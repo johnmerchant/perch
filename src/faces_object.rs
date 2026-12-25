@@ -1,22 +1,9 @@
-//! `FaceLibrary`: Frigate's face library (the People page). The people
-//! Frigate knows, each with their face images and when and where they were
-//! last seen; the faces it saw but could not name ("train"); and the changes
-//! an administrator can make: name a face, add a person or an image, rename,
-//! move and delete.
-//!
-//! Frigate keeps the library as folders of images (`/api/faces`, served
-//! under `/clips/faces/`). Everything here but the list needs an admin
-//! account; for others Frigate answers 403, which is said plainly.
-
-// cxx-qt's bridge needs `unsafe extern "C++"` and generates unsafe FFI glue,
-// and it takes no attribute on the bridge module, so the crate's
-// `unsafe_code = "deny"` is lifted for this file only. The generated code
-// also compares the f64 property for changes.
 #![allow(
     unsafe_code,
     clippy::multiple_unsafe_ops_per_block,
     clippy::unnecessary_box_returns,
-    clippy::float_cmp
+    clippy::float_cmp,
+    reason = "cxx-qt's bridge generates unsafe FFI glue and takes no attribute itself, and compares f64 properties"
 )]
 
 #[cxx_qt::bridge]
@@ -33,39 +20,21 @@ pub mod qobject {
     extern "RustQt" {
         #[qobject]
         #[qml_element]
-        /// The people, by name: {name, image (a path on Frigate, or ""),
-        /// count (images), lastSeen (Unix seconds, or 0), camera (where)}.
         #[qproperty(QVariant, people)]
-        /// Their names.
         #[qproperty(QStringList, names)]
-        /// Faces Frigate saw but did not name, newest first: {file, image,
-        /// guess (the closest name, or ""), score (0 to 1), time, event}.
         #[qproperty(QVariant, unknown)]
-        /// The library is being fetched.
         #[qproperty(bool, loading)]
-        /// It has been, at least once.
         #[qproperty(bool, loaded)]
-        /// Frigate would not show it to this account (not an admin).
         #[qproperty(bool, forbidden)]
-        /// The account may change it.
         #[qproperty(bool, admin)]
-        /// A change is on its way.
         #[qproperty(bool, busy)]
-        /// Frigate's version (`FrigateClient.version`): moving one image to
-        /// another person needs 0.18.
         #[qproperty(QString, version, READ, WRITE = set_version, NOTIFY)]
         #[qproperty(bool, can_move, cxx_name = "canMove")]
-        /// Why the last fetch failed, or "".
         #[qproperty(QString, error)]
-        /// The last change worked; `message` says so, or why not.
         #[qproperty(bool, succeeded)]
         #[qproperty(QString, message)]
-        /// One person whose images to keep in `personImages`, or "".
         #[qproperty(QString, person, READ, WRITE = set_person, NOTIFY)]
-        /// `person`'s images, newest first: {file, image}.
         #[qproperty(QVariant, person_images, cxx_name = "personImages")]
-        /// When and where `person` was last seen: Unix seconds (0 if
-        /// never) and the camera.
         #[qproperty(f64, person_seen, cxx_name = "personSeen")]
         #[qproperty(QString, person_camera, cxx_name = "personCamera")]
         type FaceLibrary = super::FaceLibraryRust;
@@ -76,31 +45,24 @@ pub mod qobject {
         #[cxx_name = "setPerson"]
         fn set_person(self: Pin<&mut Self>, person: QString);
 
-        /// Fetch the library again.
         #[qinvokable]
         fn refresh(self: Pin<&mut Self>);
 
-        /// A person's images, newest first: {file, image}.
         #[qinvokable]
         fn images(&self, name: &QString) -> QVariant;
 
-        /// Name an unknown face: it becomes one of `name`'s images.
         #[qinvokable]
         fn assign(self: Pin<&mut Self>, file: &QString, name: &QString);
 
-        /// Add a person, with no images yet.
         #[qinvokable]
         fn create(self: Pin<&mut Self>, name: &QString);
 
-        /// Add an image to `name` from a local file (a file:// URL or path).
         #[qinvokable]
         fn upload(self: Pin<&mut Self>, name: &QString, file: &QString);
 
-        /// Delete some of `name`'s images ("train" for unknown faces).
         #[qinvokable]
         fn remove(self: Pin<&mut Self>, name: &QString, files: &QStringList);
 
-        /// Delete a person and all their images.
         #[qinvokable]
         #[cxx_name = "removePerson"]
         fn remove_person(self: Pin<&mut Self>, name: &QString);
@@ -108,13 +70,10 @@ pub mod qobject {
         #[qinvokable]
         fn rename(self: Pin<&mut Self>, name: &QString, new_name: &QString);
 
-        /// Move one of `name`'s images to `new_name`.
         #[qinvokable]
         #[cxx_name = "moveImage"]
         fn move_image(self: Pin<&mut Self>, name: &QString, file: &QString, new_name: &QString);
 
-        /// A change was made (and the library is fetched again), or not:
-        /// see `succeeded` and `message`.
         #[qsignal]
         fn done(self: Pin<&mut Self>);
     }
@@ -132,10 +91,8 @@ use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{QString, QStringList, QVariant};
 use serde_json::{json, Map, Value};
 
-/// The folder Frigate keeps unnamed faces in.
-const TRAIN: &str = "train";
-/// Unknown faces shown at most.
-const UNKNOWN_SHOWN: usize = 200;
+const UNNAMED_FACES_FOLDER: &str = "train";
+const MAX_UNKNOWN_SHOWN: usize = 200;
 
 #[derive(Default)]
 pub struct FaceLibraryRust {
@@ -156,22 +113,16 @@ pub struct FaceLibraryRust {
     person_images: QVariant,
     person_seen: f64,
     person_camera: QString,
-    /// When and where each person was last seen.
     seen: std::collections::BTreeMap<String, (f64, String)>,
-    /// `/api/faces` as it last came.
     faces: Map<String, Value>,
-    /// Bumped by each fetch, so only the latest one's answer is kept.
-    fetch: u64,
+    latest_fetch: u64,
 }
 
-/// A path on Frigate for one image in the library.
 pub fn image_path(name: &str, file: &str) -> String {
     format!("/clips/faces/{}/{}", encode(name), encode(file))
 }
 
-/// The time an image was added, from its name (`<name>-<unix time>.webp`,
-/// as Frigate saves them); 0 when it has none.
-fn image_time(file: &str) -> f64 {
+fn time_in_image_name(file: &str) -> f64 {
     let stem = file.rsplit_once('.').map_or(file, |(s, _)| s);
     stem.rsplit_once('-')
         .and_then(|(_, t)| t.parse::<f64>().ok())
@@ -179,7 +130,6 @@ fn image_time(file: &str) -> f64 {
         .unwrap_or(0.0)
 }
 
-/// A person's image files, newest first.
 pub fn person_images(faces: &Map<String, Value>, name: &str) -> Vec<String> {
     let mut files: Vec<String> = faces
         .get(name)
@@ -190,32 +140,32 @@ pub fn person_images(faces: &Map<String, Value>, name: &str) -> Vec<String> {
         .map(str::to_owned)
         .collect();
     files.sort_by(|a, b| {
-        image_time(b)
-            .total_cmp(&image_time(a))
+        time_in_image_name(b)
+            .total_cmp(&time_in_image_name(a))
             .then_with(|| a.cmp(b))
     });
     files
 }
 
-/// The people in `/api/faces`, by name, without the unknown faces.
 pub fn names(faces: &Map<String, Value>) -> Vec<String> {
-    let mut names: Vec<String> = faces.keys().filter(|k| *k != TRAIN).cloned().collect();
+    let mut names: Vec<String> = faces
+        .keys()
+        .filter(|k| *k != UNNAMED_FACES_FOLDER)
+        .cloned()
+        .collect();
     names.sort_by_key(|n| n.to_lowercase());
     names
 }
 
-/// An unknown face from its file name, as Frigate names them:
-/// `<event id>-<unix time>-<closest name>-<score>.webp`, where the event id
-/// is itself `<time>-<random>`.
 pub fn unknown_face(file: &str) -> Value {
     let stem = file.rsplit_once('.').map_or(file, |(s, _)| s);
     let parts: Vec<&str> = stem.split('-').collect();
     let (event, time, guess, score) = match parts.as_slice() {
-        [a, b, t, rest @ .., s] if !rest.is_empty() => (
-            format!("{a}-{b}"),
-            t.parse::<f64>().unwrap_or(0.0),
-            rest.join("-"),
-            s.parse::<f64>().unwrap_or(0.0),
+        [event_time, event_random, time, guess @ .., score] if !guess.is_empty() => (
+            format!("{event_time}-{event_random}"),
+            time.parse::<f64>().unwrap_or(0.0),
+            guess.join("-"),
+            score.parse::<f64>().unwrap_or(0.0),
         ),
         _ => (String::new(), 0.0, String::new(), 0.0),
     };
@@ -225,16 +175,15 @@ pub fn unknown_face(file: &str) -> Value {
         guess
     };
     json!({
-        "file": file, "image": image_path(TRAIN, file), "guess": guess,
+        "file": file, "image": image_path(UNNAMED_FACES_FOLDER, file), "guess": guess,
         "score": if score.is_finite() { score } else { 0.0 },
         "time": if time.is_finite() { time } else { 0.0 }, "event": event,
     })
 }
 
-/// The unknown faces, newest first, at most `UNKNOWN_SHOWN`.
 pub fn unknown_faces(faces: &Map<String, Value>) -> Vec<Value> {
     let mut list: Vec<Value> = faces
-        .get(TRAIN)
+        .get(UNNAMED_FACES_FOLDER)
         .and_then(Value::as_array)
         .into_iter()
         .flatten()
@@ -245,14 +194,12 @@ pub fn unknown_faces(faces: &Map<String, Value>) -> Vec<Value> {
         let t = |v: &Value| v["time"].as_f64().unwrap_or(0.0);
         t(b).total_cmp(&t(a))
     });
-    list.truncate(UNKNOWN_SHOWN);
+    list.truncate(MAX_UNKNOWN_SHOWN);
     list
 }
 
-/// When and where a person was last seen: the newest tracked object with
-/// their sub-label, from `/api/events?sub_labels=<name>&limit=1`.
-pub fn last_seen(events: &Value) -> (f64, String) {
-    events
+pub fn last_seen(newest_events: &Value) -> (f64, String) {
+    newest_events
         .as_array()
         .and_then(|a| a.first())
         .map_or((0.0, String::new()), |e| {
@@ -263,7 +210,6 @@ pub fn last_seen(events: &Value) -> (f64, String) {
         })
 }
 
-/// A person as the page shows them.
 pub fn person(faces: &Map<String, Value>, name: &str, seen: &(f64, String)) -> Value {
     let images = person_images(faces, name);
     json!({
@@ -274,7 +220,6 @@ pub fn person(faces: &Map<String, Value>, name: &str, seen: &(f64, String)) -> V
     })
 }
 
-/// Frigate's version is at least `major.minor`.
 pub fn at_least(version: &str, major: u64, minor: u64) -> bool {
     let mut parts = version
         .trim()
@@ -287,14 +232,12 @@ pub fn at_least(version: &str, major: u64, minor: u64) -> bool {
     }
 }
 
-/// A name as Frigate takes it: trimmed, and not empty or a path.
 pub fn clean_name(name: &str) -> Option<String> {
     let name = name.trim();
     (!name.is_empty() && name != "." && name != ".." && !name.contains(['/', '\\']))
         .then(|| name.to_owned())
 }
 
-/// What to say when a change failed.
 pub fn failure(status: i32, text: &str) -> String {
     match status {
         0 => text.to_owned(),
@@ -306,8 +249,6 @@ pub fn failure(status: i32, text: &str) -> String {
     }
 }
 
-/// A multipart form with one file, as Frigate's upload takes it: the body
-/// and its content type.
 pub fn multipart(file_name: &str, data: &[u8], boundary: &str) -> (Vec<u8>, String) {
     let safe: String = file_name
         .chars()
@@ -328,8 +269,7 @@ pub fn multipart(file_name: &str, data: &[u8], boundary: &str) -> (Vec<u8>, Stri
     (body, format!("multipart/form-data; boundary={boundary}"))
 }
 
-/// Upload a local file to `name`'s images.
-fn register(name: &str, local: &str) -> (i32, String) {
+fn upload_image(name: &str, local: &str) -> (i32, String) {
     let local = local.strip_prefix("file://").unwrap_or(local);
     let local = crate::proxy::percent_decode(local);
     let data = match std::fs::read(&local) {
@@ -360,7 +300,6 @@ fn register(name: &str, local: &str) -> (i32, String) {
     }
 }
 
-/// Everything a fetch brings back.
 struct Fetched {
     status: i32,
     text: String,
@@ -442,14 +381,14 @@ impl qobject::FaceLibrary {
     }
 
     pub fn refresh(mut self: Pin<&mut Self>) {
-        self.as_mut().rust_mut().fetch += 1;
-        let id = self.rust().fetch;
+        self.as_mut().rust_mut().latest_fetch += 1;
+        let id = self.rust().latest_fetch;
         self.as_mut().set_loading(true);
         let qt_thread = self.qt_thread();
         std::thread::spawn(move || {
             let f = fetch();
             let _ = qt_thread.queue(move |mut this| {
-                if this.rust().fetch != id {
+                if this.rust().latest_fetch != id {
                     return;
                 }
                 let ok = success(f.status);
@@ -486,8 +425,6 @@ impl qobject::FaceLibrary {
         to_variant(&Value::Array(list))
     }
 
-    /// Send a change on a background thread; `changed` says how it went,
-    /// and the library is fetched again after one that worked.
     fn change(
         mut self: Pin<&mut Self>,
         done: &'static str,
@@ -515,8 +452,7 @@ impl qobject::FaceLibrary {
         });
     }
 
-    /// Say a change was refused before it was sent.
-    fn refuse(mut self: Pin<&mut Self>, message: &str) {
+    fn refuse_unsent(mut self: Pin<&mut Self>, message: &str) {
         self.as_mut().set_succeeded(false);
         self.as_mut().set_message(QString::from(message));
         self.as_mut().done();
@@ -524,7 +460,7 @@ impl qobject::FaceLibrary {
 
     pub fn assign(self: Pin<&mut Self>, file: &QString, name: &QString) {
         let Some(name) = clean_name(&name.to_string()) else {
-            return self.refuse("Give the person a name.");
+            return self.refuse_unsent("Give the person a name.");
         };
         let path = format!("/api/faces/train/{}/classify", encode(&name));
         let body = json!({"training_file": file.to_string()});
@@ -533,7 +469,7 @@ impl qobject::FaceLibrary {
 
     pub fn create(self: Pin<&mut Self>, name: &QString) {
         let Some(name) = clean_name(&name.to_string()) else {
-            return self.refuse("Give the person a name.");
+            return self.refuse_unsent("Give the person a name.");
         };
         let path = format!("/api/faces/{}/create", encode(&name));
         self.change("Person added.", move || http("POST", &path, None));
@@ -541,7 +477,7 @@ impl qobject::FaceLibrary {
 
     pub fn upload(self: Pin<&mut Self>, name: &QString, file: &QString) {
         let (name, file) = (name.to_string(), file.to_string());
-        self.change("Image added.", move || register(&name, &file));
+        self.change("Image added.", move || upload_image(&name, &file));
     }
 
     pub fn remove(self: Pin<&mut Self>, name: &QString, files: &QStringList) {
@@ -561,7 +497,7 @@ impl qobject::FaceLibrary {
 
     pub fn rename(self: Pin<&mut Self>, name: &QString, new_name: &QString) {
         let Some(new_name) = clean_name(&new_name.to_string()) else {
-            return self.refuse("Give the person a name.");
+            return self.refuse_unsent("Give the person a name.");
         };
         let path = format!("/api/faces/{}/rename", encode(&name.to_string()));
         let body = json!({ "new_name": new_name });
@@ -570,7 +506,7 @@ impl qobject::FaceLibrary {
 
     pub fn move_image(self: Pin<&mut Self>, name: &QString, file: &QString, new_name: &QString) {
         let Some(new_name) = clean_name(&new_name.to_string()) else {
-            return self.refuse("Give the person a name.");
+            return self.refuse_unsent("Give the person a name.");
         };
         let path = format!("/api/faces/{}/reclassify", encode(&name.to_string()));
         let body = json!({"id": file.to_string(), "new_name": new_name});
@@ -632,7 +568,16 @@ mod tests {
         );
         assert_eq!(u[2]["file"], "garbage.webp");
         assert_eq!(u[2]["time"], 0.0);
-        // A name with a dash in it.
+    }
+
+    #[test]
+    fn images_are_dated_by_their_names() {
+        assert_eq!(time_in_image_name("bob-1700000000.5.webp"), 1_700_000_000.5);
+        assert_eq!(time_in_image_name("odd.png"), 0.0);
+    }
+
+    #[test]
+    fn a_guessed_name_may_have_dashes() {
         assert_eq!(
             unknown_face("1.1-a-2.0-Anne-Marie-0.9.webp")["guess"],
             "Anne-Marie"
