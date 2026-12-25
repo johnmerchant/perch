@@ -153,7 +153,7 @@ Kirigami.Page {
                     spacing: 0
 
                     FormCard.FormHeader { title: qsTr("Stream") }
-                    StreamCard { video: video }
+                    StreamCard { video: page.view }
 
                     FormCard.FormHeader { title: qsTr("Camera") }
                     FormCard.FormCard {
