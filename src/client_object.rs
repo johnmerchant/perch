@@ -1867,8 +1867,8 @@ impl qobject::FrigateClient {
     }
 
     pub fn camera_connection(&self, stats: &QVariant, camera: &QString) -> QString {
-        let state = Value::Object(self.rust().state.0.clone());
-        let cameras = health::Cameras::new(&Value::Null, &state);
+        let live = Value::Object(self.rust().state.0.clone());
+        let cameras = health::Cameras::new(&Value::Null, &live);
         let stats = from_variant(stats);
         QString::from(health::connection(&cameras, &camera.to_string(), &stats))
     }
