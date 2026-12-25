@@ -1,12 +1,3 @@
-//! Local copies of alerts: clips of the review items the user chose, saved
-//! to a folder on this computer as each one ends, so they outlive the
-//! server. One thread does it all, one clip at a time, and only while the
-//! feature is on; between clips it sleeps.
-//!
-//! What it saved is listed in `copies.json` in Perch's data folder. Old
-//! clips are deleted from that list alone, and only while they are still
-//! the files Perch wrote.
-
 use crate::frigate::{encode, label_name, secs_f64, title_words, whole_secs};
 use crate::model::{self, Review, Severity};
 use crate::session::Session;
@@ -22,41 +13,23 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-/// Recordings are written in segments of about ten seconds, some time after
-/// they end: the first look for a clip waits this long after its alert.
-const FIRST_LOOK: Duration = Duration::from_secs(20);
-/// Waits between tries for a clip that isn't there or doesn't come whole.
-const RETRIES: [u64; 6] = [20, 30, 60, 120, 300, 900];
-/// After this many tries, take a clip whose recording stops short: the
-/// camera may record only while something happens.
-const PATIENCE: usize = 3;
-/// Seconds kept either side of the item, as when playing one.
-const PADDING: f64 = 2.0;
-/// Alerts missed while Perch was off or offline are fetched if they began
-/// no longer ago than this...
-const CATCH_UP_SECS: i64 = 3 * 86_400;
-/// ... and no more of them than this at once, the newest.
-const MOST_WAITING: usize = 200;
-/// How often to look for missed alerts and clips past their time, when
-/// nothing else happens.
-const TICK: Duration = Duration::from_hours(1);
-/// The wait after a problem that no other clip would escape either.
-const REST: Duration = Duration::from_mins(5);
-/// Leave at least this much of the disk free.
-const RESERVE: u64 = 1 << 30;
-/// Check the free space this often while writing.
-const CHECK_EVERY: u64 = 16 << 20;
-/// Frigate cuts a clip before it answers, and a clip may come slowly, but
-/// neither for ever.
-const ANSWER_WITHIN: Duration = Duration::from_mins(5);
-const WHOLE_WITHIN: Duration = Duration::from_mins(30);
+const WAIT_FOR_RECORDING_ON_DISK: Duration = Duration::from_secs(20);
+const RETRY_WAITS_SECONDS: [u64; 6] = [20, 30, 60, 120, 300, 900];
+const TRIES_BEFORE_TAKING_IT_SHORT: usize = 3;
+const PADDING_SECONDS: f64 = 2.0;
+const CATCH_UP_SECONDS: i64 = 3 * 86_400;
+const MAX_WAITING: usize = 200;
+const IDLE_LOOK_INTERVAL: Duration = Duration::from_hours(1);
+const REST_WHEN_NO_CLIP_WOULD_DO: Duration = Duration::from_mins(5);
+const DISK_BYTES_LEFT_FREE: u64 = 1 << 30;
+const BYTES_BETWEEN_SPACE_CHECKS: u64 = 16 << 20;
+const CLIP_ANSWERED_WITHIN: Duration = Duration::from_mins(5);
+const CLIP_WHOLE_WITHIN: Duration = Duration::from_mins(30);
 
-/// What the user chose.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Options {
     pub folder: PathBuf,
-    /// Detections as well as alerts.
-    pub detections: bool,
+    pub detections_too: bool,
     pub skip_cameras: Vec<String>,
     pub skip_labels: Vec<String>,
     pub days: i64,
@@ -67,7 +40,7 @@ impl Options {
     pub fn wants(&self, item: &Review) -> bool {
         let mut labels = item.data.objects.iter().chain(&item.data.audio).peekable();
         (item.severity == Severity::Alert
-            || (self.detections && item.severity == Severity::Detection))
+            || (self.detections_too && item.severity == Severity::Detection))
             && !self.skip_cameras.contains(&item.camera)
             && (labels.peek().is_none()
                 || labels.any(|l| {
@@ -77,25 +50,19 @@ impl Options {
     }
 }
 
-/// A clip Perch saved.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 struct Saved {
     path: PathBuf,
     bytes: u64,
-    /// When what it shows began.
     start: f64,
 }
 
-/// What Perch remembers between runs.
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(default)]
 struct Index {
-    /// When the feature was turned on: nothing older is fetched.
     since: f64,
     files: Vec<Saved>,
-    /// Review items dealt with, and when they began.
     seen: BTreeMap<String, f64>,
-    /// A file being written; there when Perch starts, it was cut short.
     partial: Option<PathBuf>,
 }
 
@@ -117,7 +84,6 @@ impl Index {
     }
 }
 
-/// Where the list is kept.
 pub fn index_file() -> Option<PathBuf> {
     let data = std::env::var_os("XDG_DATA_HOME")
         .map(PathBuf::from)
@@ -125,14 +91,17 @@ pub fn index_file() -> Option<PathBuf> {
     Some(data.join("perch").join("copies.json"))
 }
 
-/// The file is still the one Perch wrote: a plain file of the same size.
-fn untouched(file: &Saved) -> bool {
+fn still_as_perch_wrote_it(file: &Saved) -> bool {
     std::fs::symlink_metadata(&file.path).is_ok_and(|m| m.is_file() && m.len() == file.bytes)
 }
 
-/// Which of `files` (began, size), have had their `days`, or must go,
-/// oldest first, for the rest and `incoming` bytes to fit in `max`.
-fn to_delete(files: &[(f64, u64)], now: f64, days: i64, max: u64, incoming: u64) -> Vec<usize> {
+fn expired_or_over_the_limit(
+    files: &[(f64, u64)],
+    now: f64,
+    days: i64,
+    max: u64,
+    incoming: u64,
+) -> Vec<usize> {
     let oldest = now - secs_f64(days.saturating_mul(86_400));
     let mut order: Vec<usize> = (0..files.len()).collect();
     order.sort_by(|a, b| files[*a].0.total_cmp(&files[*b].0));
@@ -150,9 +119,7 @@ fn to_delete(files: &[(f64, u64)], now: f64, days: i64, max: u64, incoming: u64)
     order
 }
 
-/// `text` made safe as part of a file name: letters, digits and a little
-/// punctuation, and not too long.
-fn safe(text: &str) -> String {
+fn safe_in_a_file_name(text: &str) -> String {
     let mut out = String::new();
     for c in text.chars() {
         let c = if c.is_alphanumeric() || matches!(c, ' ' | '-' | ',') {
@@ -168,7 +135,6 @@ fn safe(text: &str) -> String {
     out.trim().to_owned()
 }
 
-/// "2026-12-21 14.03.22" for a time, local.
 fn local_stamp(ts: f64) -> String {
     use cxx_qt_lib::{DateFormat, QDateTime};
     let ago = whole_secs(ts) - QDateTime::current_secs_since_epoch();
@@ -182,8 +148,6 @@ fn local_stamp(ts: f64) -> String {
         .replace(':', ".")
 }
 
-/// The clip's file name: when, which camera and what, and the end of its
-/// id, so two never share a name.
 fn file_name(stamp: &str, item: &Review) -> String {
     let mut names: Vec<String> = Vec::new();
     for l in item.data.objects.iter().chain(&item.data.audio) {
@@ -201,90 +165,77 @@ fn file_name(stamp: &str, item: &Review) -> String {
     let what = if names.is_empty() {
         "Motion".into()
     } else {
-        safe(&names.join(", "))
+        safe_in_a_file_name(&names.join(", "))
     };
     format!(
         "{} {} - {what} ({id}).mp4",
-        safe(stamp).replace('_', "."),
-        safe(&title_words(&item.camera)),
+        safe_in_a_file_name(stamp).replace('_', "."),
+        safe_in_a_file_name(&title_words(&item.camera)),
     )
 }
 
-/// Bytes free for us where `path` is; None when the filesystem won't say.
-fn free_space(path: &Path) -> Option<u64> {
+fn free_space_if_told(path: &Path) -> Option<u64> {
     let fs = statvfs(path).ok()?;
     (fs.f_blocks > 0).then(|| fs.f_bavail.saturating_mul(fs.f_frsize))
 }
 
-/// Give `from` the name `to`, unless something has it.
-fn rename_new(from: &Path, to: &Path) -> std::io::Result<()> {
+fn rename_unless_taken(from: &Path, to: &Path) -> std::io::Result<()> {
     match renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE) {
-        // Filesystems that can't promise it (FAT, some network and FUSE
-        // ones, the Flatpak portal's among them): look first.
-        Err(Errno::INVAL | Errno::NOSYS | Errno::OPNOTSUPP) => {
-            if std::fs::symlink_metadata(to).is_ok() {
-                return Err(std::io::ErrorKind::AlreadyExists.into());
-            }
-            std::fs::rename(from, to)
-        }
+        Err(e) if filesystem_cannot_promise_that(e) => look_then_rename(from, to),
         r => r.map_err(Into::into),
     }
 }
 
-/// How saving a clip went wrong.
+fn filesystem_cannot_promise_that(e: Errno) -> bool {
+    matches!(e, Errno::INVAL | Errno::NOSYS | Errno::OPNOTSUPP)
+}
+
+fn look_then_rename(from: &Path, to: &Path) -> std::io::Result<()> {
+    if std::fs::symlink_metadata(to).is_ok() {
+        return Err(std::io::ErrorKind::AlreadyExists.into());
+    }
+    std::fs::rename(from, to)
+}
+
 #[derive(Debug, PartialEq)]
 enum Fault {
-    /// Not there yet, or not whole: try again, so many times.
-    Retry(String),
-    /// It will never come.
-    GiveUp(String),
-    /// No clip would fare better now: rest, then try again.
-    Rest(String),
-    /// Told to stop, or to hold.
+    RetryThisClip(String),
+    NeverComing(String),
+    NoClipWouldDo(String),
     Interrupted,
 }
 
 fn disk(what: &str, e: &std::io::Error) -> Fault {
-    Fault::Rest(format!("{what}: {e}"))
+    Fault::NoClipWouldDo(format!("{what}: {e}"))
 }
 
-/// For the thread that writes, from outside it.
 #[derive(Default)]
 struct Signals {
     stop: AtomicBool,
-    /// On a metered network that is to be spared.
-    hold: AtomicBool,
+    hold_while_metered: AtomicBool,
 }
 
 impl Signals {
     fn interrupted(&self) -> bool {
-        self.stop.load(Ordering::Relaxed) || self.hold.load(Ordering::Relaxed)
+        self.stop.load(Ordering::Relaxed) || self.hold_while_metered.load(Ordering::Relaxed)
     }
 }
 
 enum Message {
     Options(Options),
-    /// A review item ended.
-    Ended(Review),
-    /// Connected to a server, perhaps after a while.
+    ReviewEnded(Review),
     Connected,
-    /// Look at the signals again.
-    Wake,
-    /// Turned off by the user: next time, start from then.
-    Forget,
+    LookAtSignals,
+    StartAfreshNextTime,
 }
 
-/// How things stand, for showing.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Status {
     pub count: usize,
     pub bytes: u64,
-    /// Waiting to be saved.
     pub waiting: usize,
-    /// The last file saved, since Perch started.
-    pub last: String,
-    /// What went wrong last; "" once something goes right.
-    pub error: String,
+    pub last_saved: String,
+    pub last_error: String,
 }
 
 struct Job {
@@ -301,7 +252,6 @@ struct Worker {
     index: Index,
     index_file: PathBuf,
     jobs: Vec<Job>,
-    /// Nothing is tried before then.
     rest_until: Option<Instant>,
     signals: Arc<Signals>,
     sessions: Sessions,
@@ -309,7 +259,6 @@ struct Worker {
     report: Box<dyn Fn(Status) + Send>,
 }
 
-/// Saves copies until dropped.
 pub struct Copies {
     tx: mpsc::Sender<Message>,
     signals: Arc<Signals>,
@@ -318,7 +267,7 @@ pub struct Copies {
 impl Drop for Copies {
     fn drop(&mut self) {
         self.signals.stop.store(true, Ordering::Relaxed);
-        let _ = self.tx.send(Message::Wake);
+        let _ = self.tx.send(Message::LookAtSignals);
     }
 }
 
@@ -353,21 +302,26 @@ impl Copies {
     }
 
     pub fn set_hold(&self, hold: bool) {
-        if self.signals.hold.swap(hold, Ordering::Relaxed) != hold {
-            let _ = self.tx.send(Message::Wake);
+        if self
+            .signals
+            .hold_while_metered
+            .swap(hold, Ordering::Relaxed)
+            != hold
+        {
+            let _ = self.tx.send(Message::LookAtSignals);
         }
     }
 
     pub fn ended(&self, item: Review) {
-        let _ = self.tx.send(Message::Ended(item));
+        let _ = self.tx.send(Message::ReviewEnded(item));
     }
 
     pub fn connected(&self) {
         let _ = self.tx.send(Message::Connected);
     }
 
-    pub fn forget(&self) {
-        let _ = self.tx.send(Message::Forget);
+    pub fn start_afresh_next_time(&self) {
+        let _ = self.tx.send(Message::StartAfreshNextTime);
     }
 }
 
@@ -379,10 +333,8 @@ fn now() -> f64 {
 
 impl Worker {
     fn run(mut self, rx: &mpsc::Receiver<Message>) {
-        // Turned off and on again, the last one may still be finishing:
-        // only one at a time has the list.
-        static ONE: Mutex<()> = Mutex::new(());
-        let _one = crate::sync::lock(&ONE);
+        static ONLY_ONE_HAS_THE_LIST: Mutex<()> = Mutex::new(());
+        let _the_list = crate::sync::lock(&ONLY_ONE_HAS_THE_LIST);
         self.index = Index::load(&self.index_file);
         if self.index.since <= 0.0 {
             self.index.since = now();
@@ -397,13 +349,12 @@ impl Worker {
             self.tell();
             let message = rx.recv_timeout(self.next_wait());
             if self.signals.stop.load(Ordering::Relaxed) {
-                if let Ok(Message::Forget) = message {
-                    self.forget();
+                if let Ok(Message::StartAfreshNextTime) = message {
+                    self.start_afresh_next_time();
                 }
-                // One sent just before the end is still in the channel.
-                while let Ok(m) = rx.try_recv() {
-                    if matches!(m, Message::Forget) {
-                        self.forget();
+                while let Ok(sent_just_before_the_end) = rx.try_recv() {
+                    if matches!(sent_just_before_the_end, Message::StartAfreshNextTime) {
+                        self.start_afresh_next_time();
                     }
                 }
                 return;
@@ -416,20 +367,17 @@ impl Worker {
                     self.jobs.retain(|j| wanted.wants(&j.item));
                     if moved {
                         self.rest_until = None;
-                        self.status.error.clear();
+                        self.status.last_error.clear();
                     }
                     self.make_room(0);
                 }
-                Ok(Message::Ended(item)) => self.add(item, FIRST_LOOK),
+                Ok(Message::ReviewEnded(item)) => self.add(item, WAIT_FOR_RECORDING_ON_DISK),
                 Ok(Message::Connected) => {
                     self.rest_until = None;
-                    // Those of a server left behind are looked up again if
-                    // it is this one.
-                    self.jobs.clear();
-                    self.catch_up();
+                    self.queue_afresh_for_this_server();
                 }
-                Ok(Message::Wake) => {}
-                Ok(Message::Forget) => self.forget(),
+                Ok(Message::LookAtSignals) => {}
+                Ok(Message::StartAfreshNextTime) => self.start_afresh_next_time(),
                 Err(RecvTimeoutError::Timeout) => {
                     if self.jobs.is_empty() {
                         self.make_room(0);
@@ -443,27 +391,26 @@ impl Worker {
         }
     }
 
-    fn forget(&mut self) {
+    fn start_afresh_next_time(&mut self) {
         self.index.since = 0.0;
         self.keep_index();
     }
 
-    /// How long to sleep if nobody calls.
     fn next_wait(&self) -> Duration {
-        if self.signals.hold.load(Ordering::Relaxed) || (self.sessions)().is_none() {
-            return TICK;
+        if self.signals.hold_while_metered.load(Ordering::Relaxed) || (self.sessions)().is_none() {
+            return IDLE_LOOK_INTERVAL;
         }
         let Some(due) = self.jobs.iter().map(|j| j.due).min() else {
-            return TICK;
+            return IDLE_LOOK_INTERVAL;
         };
         self.rest_until
             .map_or(due, |r| due.max(r))
             .saturating_duration_since(Instant::now())
-            .min(TICK)
+            .min(IDLE_LOOK_INTERVAL)
     }
 
     fn keep_index(&mut self) {
-        let oldest = now() - secs_f64(CATCH_UP_SECS + 86_400);
+        let oldest = now() - secs_f64(CATCH_UP_SECONDS + 86_400);
         self.index.seen.retain(|_, start| *start > oldest);
         if let Err(e) = self.index.save(&self.index_file) {
             log::warn!("local copies: their list was not saved: {e}");
@@ -477,7 +424,6 @@ impl Worker {
         (self.report)(self.status.clone());
     }
 
-    /// Queue an item that has ended, if it is wanted and new.
     fn add(&mut self, item: Review, wait: Duration) {
         let Some(end) = item.end_time.filter(|e| e.is_finite()) else {
             return;
@@ -488,7 +434,7 @@ impl Worker {
             || !self.options.wants(&item)
             || self.index.seen.contains_key(&item.id)
             || self.jobs.iter().any(|j| j.item.id == item.id)
-            || self.jobs.len() >= MOST_WAITING
+            || self.jobs.len() >= MAX_WAITING
         {
             return;
         }
@@ -500,7 +446,11 @@ impl Worker {
         });
     }
 
-    /// Queue what ended while nobody was listening.
+    fn queue_afresh_for_this_server(&mut self) {
+        self.jobs.clear();
+        self.catch_up();
+    }
+
     fn catch_up(&mut self) {
         if self.signals.interrupted() {
             return;
@@ -511,9 +461,9 @@ impl Worker {
         let after = self
             .index
             .since
-            .max(now() - secs_f64(CATCH_UP_SECS.min(self.options.days.saturating_mul(86_400))));
+            .max(now() - secs_f64(CATCH_UP_SECONDS.min(self.options.days.saturating_mul(86_400))));
         let mut path = format!("/api/review?limit=1000&after={}", whole_secs(after.floor()));
-        if !self.options.detections {
+        if !self.options.detections_too {
             path.push_str("&severity=alert");
         }
         let items = session
@@ -529,14 +479,13 @@ impl Worker {
         items.retain(|i| i.start_time >= after);
         items.sort_by(|a, b| b.start_time.total_cmp(&a.start_time));
         for item in items {
-            // One that has only just ended is not on disk yet.
-            let ended = now() - item.end_time.unwrap_or(0.0);
-            let wait = FIRST_LOOK.saturating_sub(Duration::from_secs_f64(ended.clamp(0.0, 60.0)));
-            self.add(item, wait);
+            let ended_seconds_ago = now() - item.end_time.unwrap_or(0.0);
+            let until_on_disk = WAIT_FOR_RECORDING_ON_DISK
+                .saturating_sub(Duration::from_secs_f64(ended_seconds_ago.clamp(0.0, 60.0)));
+            self.add(item, until_on_disk);
         }
     }
 
-    /// Try the clip that has waited longest.
     fn next_job(&mut self) {
         if self.signals.interrupted() {
             return;
@@ -557,18 +506,18 @@ impl Worker {
         let title = file_name(&local_stamp(job.item.start_time), &job.item);
         match self.save(&session, &job, &title) {
             Ok(()) => {
-                self.status.error.clear();
+                self.status.last_error.clear();
                 self.done(&job);
             }
             Err(Fault::Interrupted) => self.jobs.push(job),
-            Err(Fault::Rest(why)) => {
+            Err(Fault::NoClipWouldDo(why)) => {
                 log::warn!("local copies: {why}; trying again later");
-                self.status.error = why;
-                self.rest_until = Some(Instant::now() + REST);
+                self.status.last_error = why;
+                self.rest_until = Some(Instant::now() + REST_WHEN_NO_CLIP_WOULD_DO);
                 self.jobs.push(job);
             }
-            Err(Fault::Retry(why)) => {
-                if let Some(wait) = RETRIES.get(job.tries) {
+            Err(Fault::RetryThisClip(why)) => {
+                if let Some(wait) = RETRY_WAITS_SECONDS.get(job.tries) {
                     log::debug!("local copies: {title}: {why}");
                     job.tries += 1;
                     job.due = Instant::now() + Duration::from_secs(*wait);
@@ -577,13 +526,13 @@ impl Worker {
                     self.give_up(&job, &title, &why);
                 }
             }
-            Err(Fault::GiveUp(why)) => self.give_up(&job, &title, &why),
+            Err(Fault::NeverComing(why)) => self.give_up(&job, &title, &why),
         }
     }
 
     fn give_up(&mut self, job: &Job, title: &str, why: &str) {
         log::warn!("local copies: {title}: {why}");
-        self.status.error = format!("{title}: {why}");
+        self.status.last_error = format!("{title}: {why}");
         self.done(job);
     }
 
@@ -594,27 +543,25 @@ impl Worker {
         self.keep_index();
     }
 
-    /// Whether the recording has reached past the item's end.
     fn check_recorded(&self, session: &Session, job: &Job) -> Result<(), Fault> {
         let (start, end) = (job.item.start_time, job.end);
         let path = format!(
             "/api/{}/recordings?after={}&before={}",
             encode(&job.item.camera),
-            whole_secs((start - PADDING).floor()),
+            whole_secs((start - PADDING_SECONDS).floor()),
             whole_secs((end + 60.0).ceil())
         );
         let mut answer = session
             .send("GET", &path, None, &[])
-            .map_err(|e| Fault::Rest(format!("could not reach Frigate: {e}")))?;
-        let segments = answer
+            .map_err(|e| Fault::NoClipWouldDo(format!("could not reach Frigate: {e}")))?;
+        let segments_if_frigate_can_say = answer
             .status()
             .is_success()
             .then(|| answer.body_mut().read_to_string().ok())
             .flatten()
             .and_then(|t| serde_json::from_str::<Value>(&t).ok())
             .filter(Value::is_array);
-        // A Frigate that can't say: go by the clip alone.
-        let Some(segments) = segments else {
+        let Some(segments) = segments_if_frigate_can_say else {
             return Ok(());
         };
         let reached = segments
@@ -623,12 +570,14 @@ impl Worker {
             .flatten()
             .filter_map(|s| s["end_time"].as_f64())
             .fold(0.0, f64::max);
-        let whole = reached >= end + PADDING || now() - end > 600.0;
-        if !whole && job.tries < PATIENCE {
-            return Err(Fault::Retry("still being recorded".into()));
+        let whole = reached >= end + PADDING_SECONDS || now() - end > 600.0;
+        if !whole && job.tries < TRIES_BEFORE_TAKING_IT_SHORT {
+            return Err(Fault::RetryThisClip("still being recorded".into()));
         }
         if crate::cases::coverage(&segments, start, end).covered <= 0.0 {
-            return Err(Fault::Retry("Frigate has no recording of it".into()));
+            return Err(Fault::RetryThisClip(
+                "Frigate has no recording of it".into(),
+            ));
         }
         Ok(())
     }
@@ -636,29 +585,35 @@ impl Worker {
     fn save(&mut self, session: &Session, job: &Job, name: &str) -> Result<(), Fault> {
         let folder = self.options.folder.clone();
         if !folder.is_dir() {
-            return Err(Fault::Rest(format!(
+            return Err(Fault::NoClipWouldDo(format!(
                 "there is no folder {}",
                 folder.display()
             )));
         }
         let dest = folder.join(name);
-        if std::fs::symlink_metadata(&dest).is_ok() {
-            // Saved before, and the list of it lost: leave it be.
+        let saved_before_the_list_was_lost = std::fs::symlink_metadata(&dest).is_ok();
+        if saved_before_the_list_was_lost {
             return Ok(());
         }
         self.check_recorded(session, job)?;
         let path = format!(
             "/api/{}/start/{}/end/{}/clip.mp4",
             encode(&job.item.camera),
-            whole_secs((job.item.start_time - PADDING).floor()),
-            whole_secs((job.end + PADDING).ceil())
+            whole_secs((job.item.start_time - PADDING_SECONDS).floor()),
+            whole_secs((job.end + PADDING_SECONDS).ceil())
         );
         let answer = session
-            .send_within("GET", &path, None, &[], ANSWER_WITHIN, WHOLE_WITHIN)
-            // It answered a moment ago: this clip's trouble, not all clips'.
-            .map_err(|e| Fault::Retry(format!("Frigate did not send it: {e}")))?;
+            .send_within(
+                "GET",
+                &path,
+                None,
+                &[],
+                CLIP_ANSWERED_WITHIN,
+                CLIP_WHOLE_WITHIN,
+            )
+            .map_err(|e| Fault::RetryThisClip(format!("Frigate did not send it: {e}")))?;
         if !answer.status().is_success() {
-            return Err(Fault::Retry(format!(
+            return Err(Fault::RetryThisClip(format!(
                 "Frigate answered HTTP {}",
                 answer.status().as_u16()
             )));
@@ -666,10 +621,12 @@ impl Worker {
         let mut body = answer.into_body();
         let length = body.content_length();
         if length.is_some_and(|l| l > self.options.max_bytes) {
-            return Err(Fault::GiveUp("it is larger than all clips may be".into()));
+            return Err(Fault::NeverComing(
+                "it is larger than all clips may be".into(),
+            ));
         }
         self.make_room(length.unwrap_or(0));
-        spacious(&folder, length.unwrap_or(0))?;
+        check_disk_has_room(&folder, length.unwrap_or(0))?;
 
         let part = folder.join(format!(".{name}.part"));
         self.index.partial = Some(part.clone());
@@ -677,7 +634,7 @@ impl Worker {
         let reader = body.with_config().limit(u64::MAX).reader();
         let result = self
             .write(reader, length, &part, &folder)
-            .and_then(|bytes| match rename_new(&part, &dest) {
+            .and_then(|bytes| match rename_unless_taken(&part, &dest) {
                 Ok(()) => Ok(Some(bytes)),
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(None),
                 Err(e) => Err(disk("could not name the clip", &e)),
@@ -692,15 +649,13 @@ impl Worker {
                 bytes,
                 start: job.item.start_time,
             });
-            name.clone_into(&mut self.status.last);
+            name.clone_into(&mut self.status.last_saved);
             log::info!("local copies: saved {name}");
-            // Its size may not have been known before.
             self.make_room(0);
         }
         Ok(())
     }
 
-    /// Write a clip to `part` as it comes; its size.
     fn write(
         &self,
         mut from: impl Read,
@@ -715,7 +670,7 @@ impl Worker {
             .map_err(|e| disk("could not write to the folder", &e))?;
         let mut buffer = vec![0u8; 64 * 1024];
         let (mut written, mut checked) = (0u64, 0u64);
-        let mut head = Vec::new();
+        let mut first_box = Vec::new();
         loop {
             if self.signals.interrupted() {
                 return Err(Fault::Interrupted);
@@ -724,50 +679,49 @@ impl Worker {
                 Ok(0) => break,
                 Ok(n) => n,
                 Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-                Err(e) => return Err(Fault::Retry(format!("the clip was cut off: {e}"))),
+                Err(e) => return Err(Fault::RetryThisClip(format!("the clip was cut off: {e}"))),
             };
-            if head.len() < 8 {
-                head.extend_from_slice(&buffer[..n.min(8)]);
+            if first_box.len() < 8 {
+                first_box.extend_from_slice(&buffer[..n.min(8)]);
             }
             file.write_all(&buffer[..n])
                 .map_err(|e| disk("could not write the clip", &e))?;
             written += n as u64;
             if written > self.options.max_bytes {
-                return Err(Fault::GiveUp("it is larger than all clips may be".into()));
+                return Err(Fault::NeverComing(
+                    "it is larger than all clips may be".into(),
+                ));
             }
-            if written - checked >= CHECK_EVERY {
+            if written - checked >= BYTES_BETWEEN_SPACE_CHECKS {
                 checked = written;
-                spacious(folder, 0)?;
+                check_disk_has_room(folder, 0)?;
             }
         }
         if length.is_some_and(|l| l != written) {
-            return Err(Fault::Retry("the clip was cut off".into()));
+            return Err(Fault::RetryThisClip("the clip was cut off".into()));
         }
-        // An MP4 says so in its first box; an error in place of one doesn't.
-        if head.get(4..8) != Some(b"ftyp".as_slice()) {
-            return Err(Fault::Retry("Frigate sent no video".into()));
+        let is_mp4 = first_box.get(4..8) == Some(b"ftyp".as_slice());
+        if !is_mp4 {
+            return Err(Fault::RetryThisClip("Frigate sent no video".into()));
         }
         file.sync_all()
             .map_err(|e| disk("could not write the clip", &e))?;
         Ok(written)
     }
 
-    /// Delete clips past their days, and the oldest ones until the rest
-    /// and `incoming` bytes fit the limit. Files the user moved, changed
-    /// or replaced are the user's: they are only taken off the list.
     fn make_room(&mut self, incoming: u64) {
         let before = self.index.files.len();
-        // Of files on a disk that isn't there now, keep track.
+        let on_an_absent_disk = |f: &Saved| !f.path.parent().is_some_and(Path::is_dir);
         self.index
             .files
-            .retain(|f| untouched(f) || !f.path.parent().is_some_and(Path::is_dir));
+            .retain(|f| still_as_perch_wrote_it(f) || on_an_absent_disk(f));
         let sizes: Vec<(f64, u64)> = self
             .index
             .files
             .iter()
             .map(|f| (f.start, f.bytes))
             .collect();
-        let mut gone = to_delete(
+        let mut gone = expired_or_over_the_limit(
             &sizes,
             now(),
             self.options.days,
@@ -777,7 +731,7 @@ impl Worker {
         gone.sort_unstable();
         for i in gone.into_iter().rev() {
             let file = &self.index.files[i];
-            if !untouched(file) {
+            if !still_as_perch_wrote_it(file) {
                 continue;
             }
             match std::fs::remove_file(&file.path) {
@@ -794,11 +748,10 @@ impl Worker {
     }
 }
 
-/// The disk has room for `incoming` bytes and some to spare.
-fn spacious(folder: &Path, incoming: u64) -> Result<(), Fault> {
-    match free_space(folder) {
-        Some(free) if free < RESERVE.saturating_add(incoming) => {
-            Err(Fault::Rest("the disk is nearly full".into()))
+fn check_disk_has_room(folder: &Path, incoming: u64) -> Result<(), Fault> {
+    match free_space_if_told(folder) {
+        Some(free) if free < DISK_BYTES_LEFT_FREE.saturating_add(incoming) => {
+            Err(Fault::NoClipWouldDo("the disk is nearly full".into()))
         }
         _ => Ok(()),
     }
@@ -809,7 +762,6 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// A folder of the test's own, gone when dropped.
     struct Scratch(PathBuf);
     impl Scratch {
         fn new(name: &str) -> Self {
@@ -844,7 +796,6 @@ mod tests {
         }))
     }
 
-    /// Frigate, as far as clips go: `clip` answers for each clip asked for.
     fn frigate(
         reviews: Value,
         recorded_to: f64,
@@ -910,7 +861,7 @@ mod tests {
     }
 
     #[test]
-    fn a_clip_is_saved_whole_and_once() {
+    fn a_clip_is_saved_whole_and_once_even_after_a_restart() {
         let scratch = Scratch::new("saved");
         let t = now() - 100.0;
         let (session, server) = frigate(json!([]), t + 100.0, |_| (200, video(200_000)));
@@ -919,7 +870,7 @@ mod tests {
         w.add(i.clone(), Duration::ZERO);
         w.next_job();
         let names = scratch.names();
-        assert_eq!(names.len(), 1, "{names:?} {}", w.status.error);
+        assert_eq!(names.len(), 1, "{names:?} {}", w.status.last_error);
         assert!(
             names[0].ends_with(" Front Door - Person (15abcdef).mp4"),
             "{names:?}"
@@ -928,8 +879,7 @@ mod tests {
             std::fs::read(scratch.clips().join(&names[0])).unwrap(),
             video(200_000)
         );
-        assert_eq!(w.status.last, names[0]);
-        // Not again, now or after a restart.
+        assert_eq!(w.status.last_saved, names[0]);
         w.add(i.clone(), Duration::ZERO);
         assert!(w.jobs.is_empty());
         let mut later = worker(&scratch, &session);
@@ -944,10 +894,10 @@ mod tests {
     fn failures_leave_nothing_behind_and_are_tried_again() {
         let scratch = Scratch::new("retry");
         let t = now() - 100.0;
+        let error_in_place_of_a_video = br#"{"success": false}"#;
         let (session, server) = frigate(json!([]), t + 100.0, |n| match n {
             0 => (404, b"{}".to_vec()),
-            // An error in place of a video.
-            1 => (200, br#"{"success": false}"#.to_vec()),
+            1 => (200, error_in_place_of_a_video.to_vec()),
             _ => (200, video(1000)),
         });
         let mut w = worker(&scratch, &session);
@@ -977,11 +927,23 @@ mod tests {
         };
         assert_eq!(write(Some(1000), 5000), Ok(1000));
         assert_eq!(write(None, 5000), Ok(1000));
-        assert!(matches!(write(Some(5000), 5000), Err(Fault::Retry(_))));
-        assert!(matches!(write(None, 500), Err(Fault::GiveUp(_))));
-        // A file already there is never written over.
+        assert!(matches!(
+            write(Some(5000), 5000),
+            Err(Fault::RetryThisClip(_))
+        ));
+        assert!(matches!(write(None, 500), Err(Fault::NeverComing(_))));
+    }
+
+    #[test]
+    fn a_file_already_there_is_never_written_over() {
+        let scratch = Scratch::new("there");
+        let closed = "http://127.0.0.1:9";
+        let w = worker(&scratch, &Session::new(closed, "", closed, Vec::new()));
+        let part = scratch.0.join("part");
+        std::fs::write(&part, "mine").unwrap();
         let e = w.write(video(9).as_slice(), None, &part, &scratch.0);
-        assert!(matches!(e, Err(Fault::Rest(_))));
+        assert!(matches!(e, Err(Fault::NoClipWouldDo(_))));
+        assert_eq!(std::fs::read_to_string(&part).unwrap(), "mine");
     }
 
     #[test]
@@ -991,12 +953,16 @@ mod tests {
         let (session, server) = frigate(json!([]), t + 100.0, |_| (404, Vec::new()));
         let mut w = worker(&scratch, &session);
         w.add(item("1.5-a", "front", "alert", &[], t), Duration::ZERO);
-        for _ in 0..=RETRIES.len() {
+        for _ in 0..=RETRY_WAITS_SECONDS.len() {
             assert_eq!(w.jobs.len(), 1);
             w.next_job();
         }
         assert!(w.jobs.is_empty());
-        assert!(w.status.error.contains("404"), "{}", w.status.error);
+        assert!(
+            w.status.last_error.contains("404"),
+            "{}",
+            w.status.last_error
+        );
         assert!(w.index.seen.contains_key("1.5-a"));
         server.unblock();
     }
@@ -1005,11 +971,11 @@ mod tests {
     fn waits_for_the_recording_but_not_for_ever() {
         let scratch = Scratch::new("recording");
         let t = now() - 30.0;
-        // Recorded only to the middle of it.
-        let (session, server) = frigate(json!([]), t + 5.0, |_| (200, video(1000)));
+        let the_middle_of_it = t + 5.0;
+        let (session, server) = frigate(json!([]), the_middle_of_it, |_| (200, video(1000)));
         let mut w = worker(&scratch, &session);
         w.add(item("1.5-a", "front", "alert", &[], t), Duration::ZERO);
-        for _ in 0..PATIENCE {
+        for _ in 0..TRIES_BEFORE_TAKING_IT_SHORT {
             w.next_job();
             assert_eq!(scratch.names(), Vec::<String>::new());
         }
@@ -1035,7 +1001,11 @@ mod tests {
         w.options.folder = scratch.0.join("unplugged");
         w.next_job();
         assert_eq!((w.jobs.len(), w.jobs[0].tries), (1, 0));
-        assert!(w.status.error.contains("no folder"), "{}", w.status.error);
+        assert!(
+            w.status.last_error.contains("no folder"),
+            "{}",
+            w.status.last_error
+        );
         assert!(!w.options.folder.exists());
     }
 
@@ -1072,7 +1042,7 @@ mod tests {
         let motion = item("c", "back", "alert", &[], 0.0);
         let detection = item("d", "front", "detection", &["person"], 0.0);
         assert!(o.wants(&person) && !o.wants(&detection));
-        o.detections = true;
+        o.detections_too = true;
         assert!(o.wants(&detection));
         o.skip_labels = vec!["person".into()];
         assert!(!o.wants(&person) && o.wants(&both) && o.wants(&motion));
@@ -1104,21 +1074,31 @@ mod tests {
     }
 
     #[test]
-    fn nothing_is_written_over() {
+    fn names_differ_by_the_end_of_the_id() {
+        let name = |id| file_name("2026-12-21 14.03.22", &item(id, "front", "alert", &[], 0.0));
+        assert_ne!(name("1.5-abcdef"), name("1.5-abcdeg"));
+    }
+
+    #[test]
+    fn a_rename_never_replaces_a_file() {
         let scratch = Scratch::new("over");
         let (from, to) = (scratch.clips().join("from"), scratch.clips().join("to"));
         std::fs::write(&from, "new").unwrap();
         std::fs::write(&to, "mine").unwrap();
-        let e = rename_new(&from, &to).unwrap_err();
-        assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists);
-        assert_eq!(std::fs::read_to_string(&to).unwrap(), "mine");
+        for rename in [rename_unless_taken, look_then_rename] {
+            let e = rename(&from, &to).unwrap_err();
+            assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists);
+            assert_eq!(std::fs::read_to_string(&to).unwrap(), "mine");
+            assert_eq!(std::fs::read_to_string(&from).unwrap(), "new");
+        }
     }
 
     #[test]
-    fn what_to_delete() {
+    fn the_expired_go_then_the_oldest_until_the_rest_fit() {
         let day = 86_400.0;
         let files = [(5.0 * day, 10), (1.0 * day, 10), (3.0 * day, 10)];
-        let gone = |days, max, incoming| to_delete(&files, 6.0 * day, days, max, incoming);
+        let gone =
+            |days, max, incoming| expired_or_over_the_limit(&files, 6.0 * day, days, max, incoming);
         assert_eq!(gone(30, 100, 0), Vec::<usize>::new());
         assert_eq!(gone(4, 100, 0), [1]);
         assert_eq!(gone(30, 25, 0), [1]);
@@ -1158,8 +1138,102 @@ mod tests {
         w.make_room(0);
         assert_eq!(scratch.names(), ["edited.mp4", "link.mp4", "theirs.mp4"]);
         assert!(secret.exists());
-        // Still looked after, for when its disk is back.
         assert_eq!(w.index.files.len(), 1);
+        server.unblock();
+    }
+
+    fn write_and_list(w: &mut Worker, path: PathBuf, start: f64) {
+        std::fs::write(&path, "ours").unwrap();
+        w.index.files.push(Saved {
+            path,
+            bytes: 4,
+            start,
+        });
+    }
+
+    fn offline_worker(scratch: &Scratch) -> Worker {
+        let closed = "http://127.0.0.1:9";
+        worker(scratch, &Session::new(closed, "", closed, Vec::new()))
+    }
+
+    #[test]
+    fn over_the_limit_the_oldest_listed_go_and_unlisted_stay() {
+        let scratch = Scratch::new("limit");
+        let mut w = offline_worker(&scratch);
+        for (name, ago) in [("b.mp4", 200.0), ("a.mp4", 100.0), ("c.mp4", 300.0)] {
+            write_and_list(&mut w, scratch.clips().join(name), now() - ago);
+        }
+        std::fs::write(scratch.clips().join("theirs.mp4"), "theirs").unwrap();
+        w.options.max_bytes = 12;
+        w.make_room(0);
+        assert_eq!(scratch.names().len(), 4);
+        w.make_room(1);
+        assert_eq!(scratch.names(), ["a.mp4", "b.mp4", "theirs.mp4"]);
+        w.options.max_bytes = 0;
+        w.make_room(0);
+        assert_eq!(scratch.names(), ["theirs.mp4"]);
+        assert_eq!(Index::load(&w.index_file).files, []);
+    }
+
+    #[test]
+    fn a_clip_on_an_absent_disk_stays_listed_until_it_is_back() {
+        let scratch = Scratch::new("absent");
+        let mut w = offline_worker(&scratch);
+        let (disk, away) = (scratch.0.join("disk"), scratch.0.join("away"));
+        std::fs::create_dir(&disk).unwrap();
+        let clip = disk.join("ours.mp4");
+        write_and_list(&mut w, clip.clone(), now() - 90.0 * 86_400.0);
+        std::fs::rename(&disk, &away).unwrap();
+        w.make_room(0);
+        assert_eq!(w.index.files.len(), 1);
+        std::fs::rename(&away, &disk).unwrap();
+        w.make_room(0);
+        assert!(!clip.exists() && w.index.files.is_empty());
+    }
+
+    #[test]
+    fn a_file_under_a_clips_name_is_left_be_and_never_listed() {
+        let scratch = Scratch::new("named");
+        let mut w = offline_worker(&scratch);
+        w.add(item("1.5-a", "front", "alert", &[], now()), Duration::ZERO);
+        let job = w.jobs.remove(0);
+        let theirs = scratch.clips().join("clip.mp4");
+        std::fs::write(&theirs, "theirs").unwrap();
+        let session = (w.sessions)().unwrap();
+        assert_eq!(w.save(&session, &job, "clip.mp4"), Ok(()));
+        assert_eq!(std::fs::read_to_string(&theirs).unwrap(), "theirs");
+        assert_eq!(w.index.files, []);
+    }
+
+    #[test]
+    fn a_clip_of_unknown_size_still_makes_the_older_go() {
+        let scratch = Scratch::new("unknown");
+        let t = now() - 100.0;
+        let sent_in_chunks_without_a_length = 200_000;
+        let (session, server) = frigate(json!([]), t + 100.0, move |_| {
+            (200, video(sent_in_chunks_without_a_length))
+        });
+        let mut w = worker(&scratch, &session);
+        w.options.max_bytes = 300_000;
+        for (id, start) in [("1.5-old", t - 50.0), ("1.5-new", t)] {
+            w.add(item(id, "front", "alert", &[], start), Duration::ZERO);
+            w.next_job();
+        }
+        let names = scratch.names();
+        assert_eq!(names.len(), 1, "{names:?}");
+        assert!(names[0].ends_with("(15new).mp4"), "{names:?}");
+        assert_eq!(w.index.files.len(), 1);
+        server.unblock();
+    }
+
+    #[test]
+    fn a_new_connection_drops_what_waited_for_another_server() {
+        let scratch = Scratch::new("another");
+        let (session, server) = frigate(json!([]), 0.0, |_| (404, Vec::new()));
+        let mut w = worker(&scratch, &session);
+        w.add(item("1.5-a", "front", "alert", &[], now()), Duration::ZERO);
+        w.queue_afresh_for_this_server();
+        assert!(w.jobs.is_empty());
         server.unblock();
     }
 
@@ -1170,16 +1244,16 @@ mod tests {
         let (session, server) = frigate(json!([]), t + 100.0, |_| (200, video(1000)));
         let mut w = worker(&scratch, &session);
         w.add(item("1.5-a", "front", "alert", &[], t), Duration::ZERO);
-        w.signals.hold.store(true, Ordering::Relaxed);
-        assert_eq!(w.next_wait(), TICK);
+        w.signals.hold_while_metered.store(true, Ordering::Relaxed);
+        assert_eq!(w.next_wait(), IDLE_LOOK_INTERVAL);
         w.next_job();
         assert!(scratch.names().is_empty() && w.jobs.len() == 1);
-        // And one it comes in the middle of.
-        let job = w.jobs.remove(0);
-        assert_eq!(w.save(&session, &job, "clip.mp4"), Err(Fault::Interrupted));
+        let job_under_way = w.jobs.remove(0);
+        let stopped = w.save(&session, &job_under_way, "clip.mp4");
+        assert_eq!(stopped, Err(Fault::Interrupted));
         assert!(scratch.names().is_empty() && w.index.partial.is_none());
-        w.jobs.push(job);
-        w.signals.hold.store(false, Ordering::Relaxed);
+        w.jobs.push(job_under_way);
+        w.signals.hold_while_metered.store(false, Ordering::Relaxed);
         w.next_job();
         assert_eq!(scratch.names().len(), 1);
         server.unblock();
@@ -1212,12 +1286,56 @@ mod tests {
         .unwrap();
         let saved = rx.iter().find(|s| s.count == 1).unwrap();
         assert_eq!((saved.bytes, saved.waiting), (1000, 0));
-        copies.forget();
+        copies.start_afresh_next_time();
         drop(copies);
-        // The thread, and its sender, are gone.
-        while rx.recv().is_ok() {}
+        let ended_with_its_sender = || rx.recv().is_err();
+        while !ended_with_its_sender() {}
         let kept = Index::load(&index);
         assert!(kept.since <= 0.0 && kept.files.len() == 1);
+        server.unblock();
+    }
+
+    #[test]
+    fn turning_on_fetches_nothing_older_and_clears_a_cut_short_file() {
+        let scratch = Scratch::new("turned-on");
+        let t = now();
+        let missed = json!([{"id": "1.5-a", "camera": "front", "severity": "alert",
+            "start_time": t - 100.0, "end_time": t - 90.0, "data": {}}]);
+        let (session, server) = frigate(missed, t, |_| (200, video(1000)));
+        let index = scratch.0.join("copies.json");
+        let partial = scratch.clips().join(".clip.mp4.part");
+        let theirs = scratch.clips().join(".other.mp4.part");
+        for file in [&partial, &theirs] {
+            std::fs::write(file, "half").unwrap();
+        }
+        std::fs::write(
+            &index,
+            json!({"since": 0.0, "partial": partial}).to_string(),
+        )
+        .unwrap();
+        let options = Options {
+            folder: scratch.clips(),
+            days: 30,
+            max_bytes: 1 << 20,
+            ..Options::default()
+        };
+        let (tx, rx) = mpsc::channel();
+        let copies = Copies::start(
+            options,
+            index.clone(),
+            move || Some(Arc::clone(&session)),
+            move |s| {
+                let _ = tx.send(s);
+            },
+        )
+        .unwrap();
+        let first = rx.recv().unwrap();
+        assert_eq!((first.count, first.waiting), (0, 0));
+        drop(copies);
+        while rx.recv().is_ok() {}
+        assert_eq!(scratch.names(), [".other.mp4.part"]);
+        let kept = Index::load(&index);
+        assert!(kept.since >= t && kept.partial.is_none());
         server.unblock();
     }
 }

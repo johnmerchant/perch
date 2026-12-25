@@ -1,15 +1,9 @@
-//! `LocalCopies`: saves clips of alerts to a folder on this computer while
-//! turned on, and says how it is going. The work is in `copies`.
-
-// cxx-qt's bridge needs `unsafe extern "C++"` and generates unsafe FFI glue,
-// and it takes no attribute on the bridge module, so the crate's
-// `unsafe_code = "deny"` is lifted for this file only. The generated code
-// also compares the f64 property for changes.
 #![allow(
     unsafe_code,
     clippy::multiple_unsafe_ops_per_block,
     clippy::unnecessary_box_returns,
-    clippy::float_cmp
+    clippy::float_cmp,
+    reason = "the bridge takes no attribute, and its glue is unsafe FFI that compares f64s"
 )]
 
 #[cxx_qt::bridge]
@@ -22,32 +16,23 @@ pub mod qobject {
     extern "RustQt" {
         #[qobject]
         #[qml_element]
-        /// The settings: whether, where to (a path), and what to save.
         #[qproperty(bool, active)]
         #[qproperty(QString, folder)]
         #[qproperty(bool, detections)]
-        /// Left out, comma-separated.
         #[qproperty(QString, skip_cameras, cxx_name = "skipCameras")]
         #[qproperty(QString, skip_labels, cxx_name = "skipLabels")]
-        /// How long to keep a clip, and how much all of them may take (GB).
         #[qproperty(i32, days)]
         #[qproperty(i32, limit_gb, cxx_name = "limitGb")]
-        /// Wait while the network is metered.
         #[qproperty(bool, spare_metered, cxx_name = "spareMetered")]
-        /// The folder's name, for showing.
         #[qproperty(QString, folder_name, cxx_name = "folderName")]
-        /// Clips kept, their size (MB), and those waiting to be saved.
         #[qproperty(i32, count)]
         #[qproperty(f64, megabytes)]
         #[qproperty(i32, waiting)]
-        /// Holding back for a metered network now.
         #[qproperty(bool, held)]
-        /// The last clip saved since Perch started, and the last problem.
         #[qproperty(QString, last)]
         #[qproperty(QString, error)]
         type LocalCopies = super::LocalCopiesRust;
 
-        /// The path of a file:// URL, from the folder dialog.
         #[qinvokable]
         #[cxx_name = "localPath"]
         fn local_path(&self, url: &QString) -> QString;
@@ -83,9 +68,7 @@ pub struct LocalCopiesRust {
     held: bool,
     last: QString,
     error: QString,
-    /// A change to the settings is about to be applied.
-    pending: bool,
-    /// All only while active.
+    apply_is_queued: bool,
     copies: Option<Arc<Copies>>,
     feed: Option<feed::Subscription>,
     metered_watch: Option<cxx_qt::QMetaObjectConnectionGuard>,
@@ -93,20 +76,33 @@ pub struct LocalCopiesRust {
 
 impl cxx_qt::Initialize for qobject::LocalCopies {
     fn initialize(mut self: Pin<&mut Self>) {
-        self.as_mut().on_active_changed(Self::soon).release();
-        self.as_mut().on_folder_changed(Self::soon).release();
-        self.as_mut().on_detections_changed(Self::soon).release();
-        self.as_mut().on_skip_cameras_changed(Self::soon).release();
-        self.as_mut().on_skip_labels_changed(Self::soon).release();
-        self.as_mut().on_days_changed(Self::soon).release();
-        self.as_mut().on_limit_gb_changed(Self::soon).release();
-        self.on_spare_metered_changed(Self::soon).release();
+        self.as_mut()
+            .on_active_changed(Self::apply_once_all_settings_are_in)
+            .release();
+        self.as_mut()
+            .on_folder_changed(Self::apply_once_all_settings_are_in)
+            .release();
+        self.as_mut()
+            .on_detections_changed(Self::apply_once_all_settings_are_in)
+            .release();
+        self.as_mut()
+            .on_skip_cameras_changed(Self::apply_once_all_settings_are_in)
+            .release();
+        self.as_mut()
+            .on_skip_labels_changed(Self::apply_once_all_settings_are_in)
+            .release();
+        self.as_mut()
+            .on_days_changed(Self::apply_once_all_settings_are_in)
+            .release();
+        self.as_mut()
+            .on_limit_gb_changed(Self::apply_once_all_settings_are_in)
+            .release();
+        self.on_spare_metered_changed(Self::apply_once_all_settings_are_in)
+            .release();
     }
 }
 
-/// A folder's name to show: its path, or only its name for one the Flatpak
-/// portal lends, whose path means nothing to people.
-fn shown(folder: &str) -> String {
+fn folder_name_for_people(folder: &str) -> String {
     if folder.starts_with("/run/") {
         Path::new(folder)
             .file_name()
@@ -117,15 +113,13 @@ fn shown(folder: &str) -> String {
 }
 
 impl qobject::LocalCopies {
-    /// Apply the settings once they are all in: they come one by one, at
-    /// start-up above all, and half of them could save the wrong clips.
-    fn soon(mut self: Pin<&mut Self>) {
-        if self.pending {
+    fn apply_once_all_settings_are_in(mut self: Pin<&mut Self>) {
+        if self.apply_is_queued {
             return;
         }
-        self.as_mut().rust_mut().pending = true;
+        self.as_mut().rust_mut().apply_is_queued = true;
         let _ = self.qt_thread().queue(|mut this| {
-            this.as_mut().rust_mut().pending = false;
+            this.as_mut().rust_mut().apply_is_queued = false;
             this.apply();
         });
     }
@@ -133,7 +127,7 @@ impl qobject::LocalCopies {
     fn options(&self) -> Options {
         Options {
             folder: PathBuf::from(self.folder.to_string()),
-            detections: self.detections,
+            detections_too: self.detections,
             skip_cameras: frigate::muted(&self.skip_cameras.to_string()),
             skip_labels: frigate::muted(&self.skip_labels.to_string()),
             days: i64::from(self.days.max(1)),
@@ -142,7 +136,7 @@ impl qobject::LocalCopies {
     }
 
     fn apply(mut self: Pin<&mut Self>) {
-        let name = shown(&self.folder.to_string());
+        let name = folder_name_for_people(&self.folder.to_string());
         self.as_mut().set_folder_name(QString::from(name.as_str()));
         if !self.active || self.folder.is_empty() {
             self.as_mut().stop();
@@ -162,7 +156,7 @@ impl qobject::LocalCopies {
         };
         let qt_thread = self.qt_thread();
         let started = Copies::start(self.options(), index, session::current, move |status| {
-            let _ = qt_thread.queue(move |this| this.show(&status));
+            let _ = qt_thread.queue(move |this| this.show_unless_turned_off(&status));
         });
         let copies = match started {
             Ok(c) => Arc::new(c),
@@ -186,13 +180,11 @@ impl qobject::LocalCopies {
         self.as_mut().rust_mut().feed = Some(feed);
     }
 
-    /// Turned off, or left without a folder.
     fn stop(mut self: Pin<&mut Self>) {
         self.as_mut().rust_mut().feed = None;
         self.as_mut().rust_mut().metered_watch = None;
         if let Some(copies) = self.as_mut().rust_mut().copies.take() {
-            // What happens while it is off is not to be fetched later.
-            copies.forget();
+            copies.start_afresh_next_time();
         }
         self.as_mut().set_held(false);
         self.as_mut().set_waiting(0);
@@ -228,19 +220,20 @@ impl qobject::LocalCopies {
         self.as_mut().set_held(hold);
     }
 
-    fn show(mut self: Pin<&mut Self>, status: &Status) {
-        // One still on its way when it was turned off.
-        if self.copies.is_none() {
+    fn show_unless_turned_off(mut self: Pin<&mut Self>, status: &Status) {
+        let turned_off = self.copies.is_none();
+        if turned_off {
             return;
         }
         let whole = |n: usize| i32::try_from(n).unwrap_or(i32::MAX);
         self.as_mut().set_count(whole(status.count));
-        #[allow(clippy::cast_precision_loss)] // For showing.
+        #[allow(clippy::cast_precision_loss, reason = "for showing")]
         self.as_mut()
             .set_megabytes(status.bytes as f64 / f64::from(1 << 20));
         self.as_mut().set_waiting(whole(status.waiting));
-        self.as_mut().set_last(QString::from(status.last.as_str()));
-        self.set_error(QString::from(status.error.as_str()));
+        self.as_mut()
+            .set_last(QString::from(status.last_saved.as_str()));
+        self.set_error(QString::from(status.last_error.as_str()));
     }
 
     pub fn local_path(&self, url: &QString) -> QString {
@@ -252,8 +245,14 @@ impl qobject::LocalCopies {
 mod tests {
     #[test]
     fn a_portal_folder_is_shown_by_its_name() {
-        assert_eq!(super::shown("/run/user/1000/doc/ab12/Clips"), "Clips");
-        assert_eq!(super::shown("/home/me/Clips"), "/home/me/Clips");
-        assert_eq!(super::shown(""), "");
+        assert_eq!(
+            super::folder_name_for_people("/run/user/1000/doc/ab12/Clips"),
+            "Clips"
+        );
+        assert_eq!(
+            super::folder_name_for_people("/home/me/Clips"),
+            "/home/me/Clips"
+        );
+        assert_eq!(super::folder_name_for_people(""), "");
     }
 }

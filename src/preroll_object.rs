@@ -1,15 +1,9 @@
-//! `PreRoll`: pre-roll (see `preroll`) as QML sees it. Its properties say
-//! what to keep; while they say nothing, it only holds them.
-
-// cxx-qt's bridge needs `unsafe extern "C++"` and generates unsafe FFI glue,
-// and it takes no attribute on the bridge module, so the crate's
-// `unsafe_code = "deny"` is lifted for this file only. The generated code
-// also boxes the Rust struct and compares the f64 properties for changes.
 #![allow(
     unsafe_code,
     clippy::multiple_unsafe_ops_per_block,
     clippy::unnecessary_box_returns,
-    clippy::float_cmp
+    clippy::float_cmp,
+    reason = "the bridge takes no attribute, and its glue is unsafe FFI that boxes and compares f64s"
 )]
 
 #[cxx_qt::bridge]
@@ -22,72 +16,47 @@ pub mod qobject {
     extern "RustQt" {
         #[qobject]
         #[qml_element]
-        /// Keep video: turned on, and connected. When this goes, so does
-        /// everything kept.
         #[qproperty(bool, active)]
-        /// Hold off for now (on battery, say): no video is downloaded or
-        /// kept, but for the clips already cut.
         #[qproperty(bool, held)]
-        /// Frigate's config (`FrigateClient.configJson`).
         #[qproperty(QString, config_json, cxx_name = "configJson")]
-        /// The cameras, comma-separated.
         #[qproperty(QString, cameras)]
-        /// How much to keep, in seconds.
         #[qproperty(i32, seconds)]
-        /// The full stream, not the small one.
         #[qproperty(bool, full)]
-        /// Keep what led up to detections too.
         #[qproperty(bool, detections)]
-        /// Goes up whenever a clip, or a camera, comes or goes: pass it to
-        /// `clipFor` and `keeps`, so that a binding follows.
         #[qproperty(i32, revision)]
-        /// As of the last `measure`: GB a day downloaded, at the rate of
-        /// the last seconds (0 until known), and MB of memory taken.
         #[qproperty(f64, daily)]
         #[qproperty(f64, memory)]
-        /// Where `save` last saved, and why it could not ("" if it did).
         #[qproperty(QString, saved_to, cxx_name = "savedTo")]
         #[qproperty(QString, save_error, cxx_name = "saveError")]
         type PreRoll = super::PreRollRust;
 
-        /// Video of `camera` is being kept.
         #[qinvokable]
         fn keeps(&self, camera: &QString, revision: i32) -> bool;
 
-        /// The clip of what led up to a review item, or 0.
         #[qinvokable]
         #[cxx_name = "clipFor"]
         fn clip_for(&self, review: &QString, revision: i32) -> i32;
 
-        /// Make a clip of `camera`'s last seconds, in place of the last one
-        /// made so; 0 when there is no video yet.
         #[qinvokable]
         fn recent(&self, camera: &QString) -> i32;
 
-        /// What the media player opens for a clip.
         #[qinvokable]
         #[cxx_name = "clipUrl"]
         fn clip_url(&self, clip: i32) -> QString;
 
-        /// When a clip starts (seconds since the epoch).
         #[qinvokable]
         #[cxx_name = "clipStart"]
         fn clip_start(&self, clip: i32) -> f64;
 
-        /// Save a clip to a file:// URL; `saved` follows.
         #[qinvokable]
         fn save(&self, clip: i32, dest: &QString);
 
-        /// A clip was saved, or not: see `savedTo` and `saveError`.
         #[qsignal]
         fn saved(self: Pin<&mut Self>);
 
-        /// Bring `daily` and `memory` up to date.
         #[qinvokable]
         fn measure(self: Pin<&mut Self>);
 
-        /// What to expect of one camera, before measuring: GB a day, and MB
-        /// of memory for `seconds`.
         #[qinvokable]
         #[cxx_name = "typicalDaily"]
         fn typical_daily(&self, full: bool) -> f64;
@@ -122,20 +91,19 @@ pub struct PreRollRust {
     save_error: QString,
 }
 
-/// Bytes a second a camera's streams usually take: 0.5 and 4 Mbit/s.
-fn typical_rate(full: bool) -> f64 {
-    if full {
-        500_000.0
-    } else {
-        62_500.0
-    }
+fn typical_bytes_per_second(full: bool) -> f64 {
+    let bits_per_second = if full { 4_000_000.0 } else { 500_000.0 };
+    bits_per_second / 8.0
 }
 
-/// The least and most to keep, in seconds.
-const SECONDS: std::ops::RangeInclusive<i32> = 10..=120;
+const SECONDS_BACK_TO_A_KEY_FRAME: i32 = 4;
+const SECONDS_TO_KEEP: std::ops::RangeInclusive<i32> = 10..=120;
 
-/// The cameras to keep and their streams: those of `chosen` Frigate has.
-fn wanted(config: &frigate::Config, chosen: &str, full: bool) -> Vec<(String, String)> {
+fn chosen_streams_frigate_has(
+    config: &frigate::Config,
+    chosen: &str,
+    full: bool,
+) -> Vec<(String, String)> {
     let chosen = frigate::muted(chosen);
     let quality = if full { "main" } else { "sub" };
     config
@@ -162,22 +130,21 @@ impl cxx_qt::Initialize for qobject::PreRoll {
 }
 
 impl qobject::PreRoll {
-    /// Something to keep, or not, changed.
     fn apply(mut self: Pin<&mut Self>) {
         let settings = self.active().then(|| preroll::Settings {
-            cameras: if *self.held() {
+            cameras_and_streams: if *self.held() {
                 Vec::new()
             } else {
                 let config = frigate::Config::parse(&self.config_json().to_string());
-                wanted(&config, &self.cameras().to_string(), *self.full())
+                chosen_streams_frigate_has(&config, &self.cameras().to_string(), *self.full())
             },
             keep: Duration::from_secs(
                 (*self.seconds())
-                    .clamp(*SECONDS.start(), *SECONDS.end())
+                    .clamp(*SECONDS_TO_KEEP.start(), *SECONDS_TO_KEEP.end())
                     .unsigned_abs()
                     .into(),
             ),
-            detections: *self.detections(),
+            clips_for_detections: *self.detections(),
         });
         let qt_thread = self.qt_thread();
         preroll::configure(settings, move || {
@@ -208,7 +175,7 @@ impl qobject::PreRoll {
     }
 
     pub fn clip_start(&self, clip: i32) -> f64 {
-        preroll::clip(clip).map_or(0.0, |c| c.start)
+        preroll::clip(clip).map_or(0.0, |c| c.starts_at_epoch_seconds)
     }
 
     pub fn save(&self, clip: i32, dest: &QString) {
@@ -233,22 +200,23 @@ impl qobject::PreRoll {
     }
 
     pub fn measure(mut self: Pin<&mut Self>) {
-        let (rate, held) = preroll::usage();
+        let usage = preroll::usage();
         #[allow(clippy::cast_precision_loss)]
-        let held = held as f64;
-        self.as_mut().set_daily(rate * 86400.0 / 1e9);
-        self.as_mut().set_memory(held / 1e6);
+        let held_bytes = usage.held_bytes as f64;
+        self.as_mut()
+            .set_daily(usage.downloaded_bytes_per_second * 86400.0 / 1e9);
+        self.as_mut().set_memory(held_bytes / 1e6);
     }
 
     pub fn typical_daily(&self, full: bool) -> f64 {
-        typical_rate(full) * 86400.0 / 1e9
+        typical_bytes_per_second(full) * 86400.0 / 1e9
     }
 
     pub fn typical_memory(&self, full: bool, seconds: i32) -> f64 {
         #[allow(clippy::cast_precision_loss)]
-        let cap = preroll::PER_CAMERA as f64;
-        // Up to a few seconds more, to start at a key frame.
-        (typical_rate(full) * f64::from(seconds + 4)).min(cap) / 1e6
+        let cap = preroll::MAX_RING_BYTES_PER_CAMERA as f64;
+        (typical_bytes_per_second(full) * f64::from(seconds + SECONDS_BACK_TO_A_KEY_FRAME)).min(cap)
+            / 1e6
     }
 }
 
@@ -265,10 +233,13 @@ mod tests {
         );
         let pair = |c: &str, s: &str| (c.to_owned(), s.to_owned());
         assert_eq!(
-            wanted(&config, "b,a,gone", false),
+            chosen_streams_frigate_has(&config, "b,a,gone", false),
             [pair("a", "a_sub"), pair("b", "b")]
         );
-        assert_eq!(wanted(&config, "a", true), [pair("a", "a_main")]);
-        assert_eq!(wanted(&config, "", false), []);
+        assert_eq!(
+            chosen_streams_frigate_has(&config, "a", true),
+            [pair("a", "a_main")]
+        );
+        assert_eq!(chosen_streams_frigate_has(&config, "", false), []);
     }
 }

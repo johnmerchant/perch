@@ -1,17 +1,10 @@
-//! Exports and the cases that group them (Frigate 0.18 and later): the
-//! Exports page's rows and filters, the files a case downloads to, and how
-//! much of a period the recordings cover.
-
 use crate::model::lenient;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The filter for exports in no case, as Frigate's `export_case_id` has it.
 pub const UNFILED: &str = "unassigned";
 
-/// Whether Frigate's version ("0.18.4-2d3a9c1") is at least `major.minor`.
-/// An unknown version is not.
 pub fn version_at_least(version: &str, major: u64, minor: u64) -> bool {
     let mut parts = version
         .trim()
@@ -23,8 +16,10 @@ pub fn version_at_least(version: &str, major: u64, minor: u64) -> bool {
     }
 }
 
-/// Frigate's names for the case fields start with the struct's.
-#[allow(clippy::struct_field_names)]
+#[allow(
+    clippy::struct_field_names,
+    reason = "Frigate's names for the case fields start with the struct's"
+)]
 #[derive(Deserialize, Default, Debug, Clone, PartialEq)]
 pub struct Export {
     #[serde(default, deserialize_with = "lenient")]
@@ -41,10 +36,8 @@ pub struct Export {
     pub video_path: String,
     #[serde(default, deserialize_with = "lenient")]
     pub thumb_path: String,
-    /// The case's id: `/api/exports` names it after the foreign key.
     #[serde(default, deserialize_with = "lenient")]
     pub export_case: Option<String>,
-    /// ... and an export job after its column.
     #[serde(default, deserialize_with = "lenient")]
     pub export_case_id: Option<String>,
 }
@@ -68,27 +61,22 @@ pub struct Case {
     pub created_at: f64,
 }
 
-/// A list from Frigate, each item lenient; anything else is empty.
 pub fn parse_list<T: serde::de::DeserializeOwned + Default>(v: &Value) -> Vec<T> {
     v.as_array()
         .map(|a| a.iter().map(crate::model::from_value).collect())
         .unwrap_or_default()
 }
 
-/// Whether `export` shows under `filter`: "" for all, `UNFILED`, or a case.
-/// An export whose case is gone counts as unfiled.
 fn shows(export: &Export, filter: &str, cases: &[Case]) -> bool {
     let case = export.case();
-    let known = !case.is_empty() && cases.iter().any(|c| c.id == case);
+    let filed = !case.is_empty() && cases.iter().any(|c| c.id == case);
     match filter {
         "" => true,
-        UNFILED => !known,
+        UNFILED => !filed,
         f => case == f,
     }
 }
 
-/// The exports under `filter`, newest first, as rows for QML with typed
-/// roles (`id` is QML's own, so `exportId`).
 pub fn rows(exports: &[Export], cases: &[Case], filter: &str) -> Vec<Value> {
     let names: BTreeMap<&str, &str> = cases
         .iter()
@@ -112,8 +100,6 @@ pub fn rows(exports: &[Export], cases: &[Case], filter: &str) -> Vec<Value> {
         .collect()
 }
 
-/// The Exports page's filters: all, unfiled, then each case by name, with
-/// how many exports each holds (`key`, `label`, `count`).
 pub fn filters(exports: &[Export], cases: &[Case], all: &str, unfiled: &str) -> Vec<Value> {
     let count = |f: &str| exports.iter().filter(|e| shows(e, f, cases)).count();
     let entry = |key: &str, name: &str| {
@@ -127,8 +113,6 @@ pub fn filters(exports: &[Export], cases: &[Case], all: &str, unfiled: &str) -> 
     out
 }
 
-/// Where an export can be filed: no case (`unfiled`), then each case by
-/// name (`key`, `label`).
 pub fn choices(cases: &[Case], unfiled: &str) -> Vec<Value> {
     let mut sorted: Vec<&Case> = cases.iter().collect();
     sorted.sort_by_key(|c| c.name.to_lowercase());
@@ -141,8 +125,6 @@ pub fn choices(cases: &[Case], unfiled: &str) -> Vec<Value> {
         .collect()
 }
 
-/// A file name from an export's name: no path separators or characters
-/// file systems refuse, and never empty.
 pub fn safe_name(name: &str, fallback: &str) -> String {
     let cleaned: String = name
         .chars()
@@ -162,8 +144,6 @@ pub fn safe_name(name: &str, fallback: &str) -> String {
     }
 }
 
-/// The finished exports of `case` and the file each saves to, named after
-/// the export and unique among them and `taken` (files already there).
 pub fn case_files(
     exports: &[Export],
     case: &str,
@@ -191,23 +171,18 @@ pub fn case_files(
         .collect()
 }
 
-/// How much of a period the recordings cover.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
 pub struct Coverage {
-    /// Seconds of the period with recordings.
     pub covered: f64,
-    /// The period's length.
     pub length: f64,
-    /// Stretches without recordings longer than a few seconds.
     pub gaps: i32,
 }
 
 impl Coverage {
-    /// "full", "partial" or "none".
     pub fn state(&self) -> &'static str {
         if self.length <= 0.0 || self.covered <= 0.0 {
             "none"
-        } else if self.gaps == 0 && self.covered >= self.length - GAP {
+        } else if self.gaps == 0 && self.covered >= self.length - CONTINUOUS_WITHIN_SECONDS {
             "full"
         } else {
             "partial"
@@ -215,12 +190,8 @@ impl Coverage {
     }
 }
 
-/// Segments closer than this are continuous: Frigate's segments meet with
-/// small gaps between them.
-const GAP: f64 = 5.0;
+const CONTINUOUS_WITHIN_SECONDS: f64 = 5.0;
 
-/// How `/api/{camera}/recordings` segments (`start_time`, `end_time`) cover
-/// `start` to `end`.
 pub fn coverage(segments: &Value, start: f64, end: f64) -> Coverage {
     let length = (end - start).max(0.0);
     let mut spans: Vec<(f64, f64)> = segments
@@ -234,7 +205,7 @@ pub fn coverage(segments: &Value, start: f64, end: f64) -> Coverage {
     spans.sort_by(|a, b| a.0.total_cmp(&b.0));
     let (mut covered, mut gaps, mut reached) = (0.0, 0, start);
     for (a, b) in spans {
-        if a - reached > GAP {
+        if a - reached > CONTINUOUS_WITHIN_SECONDS {
             gaps += 1;
         }
         if b > reached {
@@ -242,7 +213,7 @@ pub fn coverage(segments: &Value, start: f64, end: f64) -> Coverage {
             reached = b;
         }
     }
-    if covered > 0.0 && end - reached > GAP {
+    if covered > 0.0 && end - reached > CONTINUOUS_WITHIN_SECONDS {
         gaps += 1;
     }
     Coverage {
@@ -277,17 +248,21 @@ mod tests {
     }
 
     #[test]
-    fn versions() {
+    fn versions_compare_by_major_and_minor() {
         assert!(version_at_least("0.18.4-2d3a9c1", 0, 18));
         assert!(version_at_least("0.18.0", 0, 18));
         assert!(version_at_least("1.0.0", 0, 18));
         assert!(!version_at_least("0.17.0-mock", 0, 18));
+    }
+
+    #[test]
+    fn an_unknown_version_is_never_recent_enough() {
         assert!(!version_at_least("", 0, 18));
         assert!(!version_at_least("dev", 0, 18));
     }
 
     #[test]
-    fn the_case_comes_by_either_name() {
+    fn the_case_comes_by_foreign_key_or_by_column() {
         let a: Export = crate::model::from_value(&json!({"id": "a", "export_case": "c1"}));
         let b: Export = crate::model::from_value(&json!({"id": "b", "export_case_id": "c2"}));
         let c: Export = crate::model::from_value(&json!({"id": "c", "export_case": null}));
@@ -316,8 +291,6 @@ mod tests {
         assert_eq!(first["caseName"], "Parcels");
         assert_eq!(first["video"], "/exports/d.mp4");
         assert_eq!(first["thumb"], "/clips/export/d.webp");
-        // An export of a case that is gone is unfiled.
-        assert_eq!(rows(&exports, &cases, UNFILED)[1]["caseId"], "");
 
         let f = filters(&exports, &cases, "All", "Unfiled");
         let labels: Vec<&str> = f.iter().map(|v| v["label"].as_str().unwrap()).collect();
@@ -328,6 +301,13 @@ mod tests {
         let c = choices(&cases, "No case");
         assert_eq!(c[0], json!({"key": "", "label": "No case"}));
         assert_eq!(c[1]["key"], "c1");
+    }
+
+    #[test]
+    fn an_export_whose_case_is_gone_is_unfiled() {
+        let cases = [case("c1", "Burglary")];
+        let unfiled = rows(&[export("a", Some("gone"), 1.0)], &cases, UNFILED);
+        assert_eq!((unfiled.len(), &unfiled[0]["caseId"]), (1, &json!("")));
     }
 
     #[test]
@@ -375,14 +355,21 @@ mod tests {
         assert_eq!((full.gaps, full.state()), (0, "full"));
         let none = coverage(&json!([]), 100.0, 200.0);
         assert_eq!(none.state(), "none");
-        // A gap at the end counts.
+        assert_eq!(coverage(&json!("junk"), 0.0, 10.0).state(), "none");
+    }
+
+    #[test]
+    fn a_gap_at_the_end_counts() {
         let tail = coverage(
             &json!([{"start_time": 100.0, "end_time": 150.0}]),
             100.0,
             200.0,
         );
         assert_eq!((tail.gaps, tail.state()), (1, "partial"));
-        // Overlaps count once.
+    }
+
+    #[test]
+    fn overlapping_segments_count_once() {
         let o = coverage(
             &json!([{"start_time": 100.0, "end_time": 160.0}, {"start_time": 150.0, "end_time": 200.0}]),
             100.0,
@@ -390,6 +377,5 @@ mod tests {
         );
         assert!((o.covered - 100.0).abs() < 1e-9);
         assert_eq!(o.state(), "full");
-        assert_eq!(coverage(&json!("junk"), 0.0, 10.0).state(), "none");
     }
 }
