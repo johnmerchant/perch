@@ -56,6 +56,8 @@ mod servers;
 mod session;
 mod shortcuts;
 mod shortcuts_object;
+mod stream_info;
+mod stream_info_object;
 mod sync;
 mod talk;
 mod talk_object;

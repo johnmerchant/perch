@@ -503,8 +503,8 @@ fn stats_at(state: &State, t: f64) -> Value {
                    "skipped_fps": fps(skipped), "detection_enabled": true,
                    "pid": pid, "capture_pid": if down { Value::Null } else { json!(pid + 1) },
                    "ffmpeg_pid": pid + 2, "audio_rms": 0.0, "audio_dBFS": 0,
-                   "connection_quality": if down { "unusable" } else { "excellent" },
-                   "expected_fps": 5, "reconnects_last_hour": i64::from(down), "stalls_last_hour": 0}),
+                   "connection_quality": if down { "unusable" } else if i == 1 { "fair" } else { "excellent" },
+                   "expected_fps": 5, "reconnects_last_hour": i64::from(down) + if i == 1 { 2 } else { 0 }, "stalls_last_hour": if i == 1 { 5 } else { 0 }}),
         );
         cpu.insert(pid.to_string(), json!({"cpu": "3.5", "mem": "1.1"}));
         cpu.insert((pid + 1).to_string(), json!({"cpu": "1.2", "mem": "0.4"}));
@@ -1355,8 +1355,9 @@ fn refuses(state: &Mutex<State>, path: &str) -> Option<u16> {
 
 /// Frigate's event socket: every camera's state, then the new state of
 /// whatever Perch switches. Asked for its state again, a person is at the
-/// front door. With `alerts`, an alert starts at once, and another starts or
-/// ends each time Perch pings (every 15 seconds).
+/// front door. The stats come at once and each time Perch pings (every 15
+/// seconds). With `alerts`, an alert starts at once, and another starts or
+/// ends with each ping.
 ///
 /// With `alert_after`, a person comes to the front door that many seconds
 /// after Perch connects, and again each time it is due when Perch pings.
@@ -1418,6 +1419,8 @@ fn events_socket(
         }
     };
     alert(&mut ws);
+    let latest = || stats(&state.lock().unwrap()).to_string();
+    let _ = send(&mut ws, "stats", &latest());
     let mut alerted = now();
     loop {
         // Perch pings every 15 seconds: a fault closes the socket then.
@@ -1465,7 +1468,10 @@ fn events_socket(
                 if e.kind() == std::io::ErrorKind::WouldBlock
                     || e.kind() == std::io::ErrorKind::TimedOut => {}
             Err(_) => return,
-            Ok(tungstenite::Message::Ping(_)) => alert(&mut ws),
+            Ok(tungstenite::Message::Ping(_)) => {
+                alert(&mut ws);
+                let _ = send(&mut ws, "stats", &latest());
+            }
             Ok(_) => {}
         }
     }

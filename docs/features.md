@@ -3,8 +3,9 @@
 - **Live**: every camera in a grid (snapshots or live video), or one of
   Frigate's camera groups; each tile shows whether the camera is streaming
   and its latest activity ("Person · 2 min ago"), kept current from
-  Frigate's event socket. A red dot marks live video; a snapshot has a
-  badge saying how often it is taken, and motion an amber badge. Drag tiles to arrange
+  Frigate's event socket. An amber dot by its name marks a camera whose
+  connection to Frigate is unstable. A red dot marks live video; a
+  snapshot has a badge saying how often it is taken, and motion an amber badge. Drag tiles to arrange
   each group, give a camera more room (Wide), and pick the number of
   columns; tiles have their cameras' own shapes, and Automatic arranges
   them to show the pictures largest. While a camera connects, its last
@@ -13,7 +14,10 @@
   pan (Ctrl and the wheel or a pinch, up to 8×; +, − and 0 on the
   keyboard), brightness, contrast and saturation kept per camera, the
   camera's switches (detection, recording, snapshots, audio, alerts,
-  detections), PTZ controls where the camera has them (and, if you turn
+  detections), what its stream is (which one, resolution, codec, frame and
+  bit rate as they arrive, sound, and how Frigate's detection keeps up),
+  how steady its connection to Frigate is (with the last hour's
+  reconnects and stalls), PTZ controls where the camera has them (and, if you turn
   it on, a gamepad or joystick: see [Gamepad](#gamepad)), and its recent
   activity. Open any camera in a window of its own, as many as you like.
 - **Pre-roll** (Settings, off by default): Perch keeps the last seconds

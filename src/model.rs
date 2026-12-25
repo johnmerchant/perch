@@ -118,13 +118,15 @@ pub struct Live {
     pub streams: Map<String, Value>,
 }
 
-/// The size Frigate detects at: the picture's true shape.
+/// The size Frigate detects at (the picture's true shape), and how often.
 #[derive(Deserialize, Default, Debug)]
 pub struct Detect {
     #[serde(default, deserialize_with = "lenient")]
     pub width: u32,
     #[serde(default, deserialize_with = "lenient")]
     pub height: u32,
+    #[serde(default, deserialize_with = "lenient")]
+    pub fps: u32,
 }
 
 #[derive(Deserialize, Default, Debug)]

@@ -18,6 +18,7 @@ Settings {
     // defaulted to "main".)
     property string liveStream: "auto"
     property bool muted: true
+    property bool streamDetails: false // shown beside a camera
     // History
     property real historySpeed: 1
     property bool historySkipQuiet: false

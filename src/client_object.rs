@@ -184,6 +184,29 @@ pub mod qobject {
         #[cxx_name = "cameraAspect"]
         fn camera_aspect(&self, camera: &QString) -> f64;
 
+        /// The size Frigate detects at ("1280×720"), or "".
+        #[qinvokable]
+        #[cxx_name = "detectSize"]
+        fn detect_size(&self, camera: &QString) -> QString;
+
+        /// The frames a second Frigate is set to look at, or 0.
+        #[qinvokable]
+        #[cxx_name = "detectFps"]
+        fn detect_fps(&self, camera: &QString) -> i32;
+
+        /// One of a camera's rates in `stats` ("detection_fps"), to one
+        /// decimal, or -1 when Frigate doesn't say.
+        #[qinvokable]
+        #[cxx_name = "cameraRate"]
+        fn camera_rate(&self, stats: &QVariant, camera: &QString, rate: &QString) -> f64;
+
+        /// Frigate's word for a camera's connection in `stats` ("excellent",
+        /// "fair", "poor" or "unusable"), or "" when it gives none or the
+        /// camera is offline or off.
+        #[qinvokable]
+        #[cxx_name = "cameraConnection"]
+        fn camera_connection(&self, stats: &QVariant, camera: &QString) -> QString;
+
         /// Which video codecs this system's media player decodes; live
         /// streams are asked for only those.
         #[qinvokable]
@@ -635,7 +658,8 @@ pub mod qobject {
 
 use crate::variant::{from_variant, string_list, to_variant};
 use crate::{
-    events, frigate, instance, lock, model, movement, preroll, proxy, servers, session, tray,
+    events, frigate, health, instance, lock, model, movement, preroll, proxy, servers, session,
+    tray,
 };
 use core::pin::Pin;
 use cxx_qt::{CxxQtType, Threading};
@@ -1842,6 +1866,27 @@ impl qobject::FrigateClient {
 
     pub fn camera_aspect(&self, camera: &QString) -> f64 {
         self.rust().config.aspect(&camera.to_string())
+    }
+
+    pub fn detect_size(&self, camera: &QString) -> QString {
+        QString::from(&self.rust().config.detect_size(&camera.to_string()))
+    }
+
+    pub fn detect_fps(&self, camera: &QString) -> i32 {
+        i32::try_from(self.rust().config.detect_fps(&camera.to_string())).unwrap_or(0)
+    }
+
+    pub fn camera_rate(&self, stats: &QVariant, camera: &QString, rate: &QString) -> f64 {
+        from_variant(stats)["cameras"][camera.to_string()][rate.to_string()]
+            .as_f64()
+            .map_or(-1.0, |r| (r * 10.0).round() / 10.0)
+    }
+
+    pub fn camera_connection(&self, stats: &QVariant, camera: &QString) -> QString {
+        let live = Value::Object(self.rust().state.0.clone());
+        let cameras = health::Cameras::new(&Value::Null, &live);
+        let stats = from_variant(stats);
+        QString::from(health::connection(&cameras, &camera.to_string(), &stats))
     }
 
     pub fn camera_live_urls(
