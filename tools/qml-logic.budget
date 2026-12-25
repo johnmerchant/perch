@@ -3,7 +3,7 @@ qml/App.qml function 8
 qml/App.qml arrow 1
 qml/AskPage.qml function 3
 qml/AskPage.qml arrow 4
-qml/AskPage.qml var 6
+qml/AskPage.qml var 5
 qml/CameraPage.qml function 1
 qml/CameraPage.qml var 2
 qml/CameraTile.qml arrow 1

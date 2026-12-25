@@ -82,6 +82,16 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.4.0" date="2026-12-25">
+      <description>
+        <ul>
+          <li>A camera's page says what its live stream is and how steady its connection; an unstable camera has an amber dot in Live.</li>
+          <li>Review and Explore: choose the thumbnails' size, show captions under them, and see how many there are. Explore can sort by date or score.</li>
+          <li>System: CPU and memory over time, enrichments, processes, every camera's health in a table, Frigate's profile, which days are recorded, and a camera's day by the hour.</li>
+          <li>Ask starts with questions about your own cameras.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.3.4" date="2026-12-25">
       <description>
         <ul>

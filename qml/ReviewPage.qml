@@ -216,11 +216,21 @@ Kirigami.ScrollablePage {
         }
     }
 
+    footer: ThumbnailSizeBar {
+        id: sizeBar
+        from: 8; to: 32
+        count: items.count
+        all: page.exhausted
+        value: App.settings.reviewTileSize
+        onMoved: App.settings.reviewTileSize = sizeBar.value
+    }
+
     GridView {
         id: grid
-        readonly property int columns: Math.max(1, Math.floor(width / (Kirigami.Units.gridUnit * 14)))
+        readonly property int columns: Math.max(1, Math.floor(width / (Kirigami.Units.gridUnit * App.settings.reviewTileSize)))
         cellWidth: Math.floor(width / columns)
-        cellHeight: Math.round(cellWidth * 9 / 16)
+        readonly property real captionHeight: App.settings.tileCaptions ? Math.round(Kirigami.Units.gridUnit * 2.25) : 0
+        cellHeight: Math.round(cellWidth * 9 / 16) + captionHeight
         model: items
         reuseItems: true
         focus: true
@@ -244,6 +254,9 @@ Kirigami.ScrollablePage {
             picture: App.client.image(thumb)
             note: App.ago(start)
             detail: App.dateTime(start)
+            captionHeight: grid.captionHeight
+            caption: about.split("\n")[0] || qsTr("Motion")
+            captionDetail: App.client.cameraName(item.camera) + " · " + App.time(start) + " · " + (length < 0 ? qsTr("ongoing") : App.duration(length))
             mark: threat > 1 ? "security-low" : threat > 0 ? "security-medium" : ""
             markColor: threat > 1 ? Kirigami.Theme.negativeTextColor : Kirigami.Theme.neutralTextColor
             Controls.ToolTip.text: about + " · " + App.duration(length)

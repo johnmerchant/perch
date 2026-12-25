@@ -41,7 +41,7 @@ Kirigami.ScrollablePage {
             icon.name: "view-refresh"; text: qsTr("Refresh")
             // The figures update by themselves; the logs don't.
             displayHint: page.tab === "logs" ? Kirigami.DisplayHint.NoPreference : Kirigami.DisplayHint.AlwaysHide
-            onTriggered: { page.health.refresh(); if (page.tab === "logs") logRequest.send() }
+            onTriggered: { page.health.refresh(); if (page.tab === "logs") logRequest.send(); (recordedDays.item as RecordingDays)?.times.refresh() }
         },
         Kirigami.Action {
             icon.name: "system-reboot"; text: qsTr("Restart Frigate…")
@@ -131,14 +131,10 @@ Kirigami.ScrollablePage {
                 rowSpacing: Kirigami.Units.largeSpacing
                 uniformCellWidths: true
 
-                HealthCard {
-                    title: qsTr("CPU")
-                    iconName: "cpu"
-                    value: page.percent(page.o.cpu)
-                    detail: page.o.mem >= 0 ? qsTr("Memory %1 · %2").arg(page.percent(page.o.mem)).arg(page.chartSpan) : page.chartSpan
+                LoadCard {
+                    Layout.columnSpan: cards.columns
                     health: page.health
-                    series: "cpu"
-                    chartMax: 100
+                    span: page.chartSpan
                 }
                 HealthCard {
                     title: page.o.detectorCount > 1 ? qsTr("Detectors") : qsTr("Detector")
@@ -179,12 +175,16 @@ Kirigami.ScrollablePage {
                     value: qsTr("%1 of %2 online").arg(page.o.camerasOnline).arg(page.o.camerasTotal - page.o.camerasOff)
                     detail: page.o.camerasOffline > 0 ? qsTr("Offline: %1").arg(page.o.offlineNames)
                         : page.o.camerasOff > 0 ? qsTr("%n turned off", "", page.o.camerasOff)
-                        : qsTr("All receiving frames")
+                        : page.o.cameraFps >= 0 ? qsTr("%1 frames a second in all").arg(page.o.cameraFps) : qsTr("All receiving frames")
                     warning: page.o.camerasOffline > 0
+                    health: page.health
+                    series: "frames"
                     showClickFeedback: true
                     onClicked: page.tab = "cameras"
                 }
             }
+
+            EnrichmentCards { health: page.health; span: page.chartSpan }
 
             FormCard.FormHeader { title: qsTr("Frigate") }
             FormCard.FormCard {
@@ -198,10 +198,25 @@ Kirigami.ScrollablePage {
                 FormCard.FormTextDelegate { text: qsTr("Up for"); description: page.uptime(page.o.uptime) }
                 FormCard.FormDelegateSeparator {}
                 FormCard.FormTextDelegate { text: qsTr("Server"); description: App.client.serverUrl }
+                FormCard.FormDelegateSeparator { visible: page.o.user !== "" }
+                FormCard.FormTextDelegate {
+                    visible: page.o.user !== ""
+                    text: qsTr("Signed in as")
+                    description: page.o.role === "" ? page.o.user : qsTr("%1 (%2)").arg(page.o.user)
+                        .arg(page.o.role === "admin" ? qsTr("administrator") : page.o.role)
+                }
+                FormCard.FormDelegateSeparator { visible: page.o.detectionFps >= 0 }
+                FormCard.FormTextDelegate {
+                    visible: page.o.detectionFps >= 0
+                    text: qsTr("Detections"); description: qsTr("%1 a second").arg(page.o.detectionFps)
+                }
                 FormCard.FormDelegateSeparator {}
                 FormCard.FormTextDelegate {
                     text: qsTr("Live updates")
-                    description: App.client.online ? qsTr("Connected") : qsTr("Disconnected")
+                    description: page.o.updated > 0
+                        ? qsTr("%1 · figures from %2").arg(App.client.online ? qsTr("Connected") : qsTr("Disconnected"))
+                            .arg(App.time(page.o.updated))
+                        : App.client.online ? qsTr("Connected") : qsTr("Disconnected")
                     icon.name: App.client.online ? "network-connect" : "network-disconnect"
                 }
             }
@@ -212,11 +227,13 @@ Kirigami.ScrollablePage {
                     id: detectorRepeater
                     model: page.o.detectors.length
                     FormCard.FormTextDelegate {
+                        id: detectorRow
                         // By index, so each row updates in place with every reading.
                         required property int index
                         readonly property var modelData: page.o.detectors[index] || ({})
                         icon.name: "cpu"
-                        text: modelData.name
+                        text: modelData.name ?? ""
+                        trailing: Sparkline { health: page.health; series: "detector:" + (page.o.detectors[detectorRow.index]?.name ?? "") }
                         description: [qsTr("Inference %1 ms").arg(modelData.speed >= 0 ? modelData.speed.toFixed(1) : "—"),
                                       modelData.temperature >= 0 ? page.celsius(modelData.temperature) : "",
                                       modelData.cpu >= 0 ? qsTr("CPU %1").arg(page.percent(modelData.cpu)) : "",
@@ -232,11 +249,13 @@ Kirigami.ScrollablePage {
                     id: gpuRepeater
                     model: page.o.processors.length
                     FormCard.FormTextDelegate {
+                        id: gpuRow
                         // By index, so each row updates in place with every reading.
                         required property int index
                         readonly property var modelData: page.o.processors[index] || ({})
                         icon.name: "video-card"
-                        text: modelData.name
+                        text: modelData.name ?? ""
+                        trailing: Sparkline { health: page.health; most: 100; series: "gpu:" + (page.o.processors[gpuRow.index]?.name ?? "") }
                         description: [modelData.usage >= 0 ? (modelData.kind === "npu" ? qsTr("NPU %1") : qsTr("GPU %1")).arg(page.percent(modelData.usage)) : "",
                                       modelData.mem >= 0 ? qsTr("memory %1").arg(page.percent(modelData.mem)) : "",
                                       modelData.enc >= 0 ? qsTr("encoder %1").arg(page.percent(modelData.enc)) : "",
@@ -248,11 +267,17 @@ Kirigami.ScrollablePage {
             }
         }
 
+        ProcessTable {
+            visible: page.tab === "overview" && count > 0
+            health: page.health
+        }
+
         // ---- Cameras ----
         ColumnLayout {
             visible: page.tab === "cameras"
             Layout.fillWidth: true
             spacing: 0
+            CameraTable { health: page.health }
             Repeater {
                 model: page.health.cameras.length
                 ColumnLayout {
@@ -264,7 +289,7 @@ Kirigami.ScrollablePage {
                     readonly property bool offline: modelData.state === "offline"
                     Layout.fillWidth: true
                     spacing: 0
-                    FormCard.FormHeader { title: cam.modelData.name }
+                    FormCard.FormHeader { title: cam.modelData.name ?? "" }
                     FormCard.FormCard {
                         FormCard.FormTextDelegate {
                             icon.name: cam.online ? "network-connect" : cam.offline ? "network-disconnect" : "system-suspend"
@@ -273,7 +298,11 @@ Kirigami.ScrollablePage {
                             description: cam.offline
                                 ? (cam.modelData.offlineFor >= 60 ? qsTr("No frames from the camera for %1").arg(App.duration(cam.modelData.offlineFor))
                                                                   : qsTr("No frames from the camera"))
-                                : cam.online ? (cam.modelData.quality !== "" ? qsTr("Connection: %1").arg(cam.modelData.quality) : "")
+                                : cam.online ? (cam.modelData.quality === "" ? ""
+                                    : cam.modelData.reconnects >= 0 && cam.modelData.stalls >= 0
+                                        ? qsTr("Connection: %1 · in the last hour: reconnects %2, stalls %3").arg(cam.modelData.qualityName)
+                                            .arg(cam.modelData.reconnects).arg(cam.modelData.stalls)
+                                        : qsTr("Connection: %1").arg(cam.modelData.qualityName))
                                 : qsTr("Turned off in Frigate")
                         }
                         FormCard.FormDelegateSeparator {}
@@ -291,9 +320,9 @@ Kirigami.ScrollablePage {
                                 .arg(page.percent(cam.modelData.captureCpu)).arg(page.percent(cam.modelData.ffmpegCpu))
                                 .arg(page.percent(cam.modelData.detectCpu))
                         }
-                        FormCard.FormDelegateSeparator { visible: cam.modelData.hasAudio }
+                        FormCard.FormDelegateSeparator { visible: cam.modelData.hasAudio ?? false }
                         FormCard.FormTextDelegate {
-                            visible: cam.modelData.hasAudio
+                            visible: cam.modelData.hasAudio ?? false
                             text: qsTr("Audio level"); description: qsTr("%1 dBFS").arg(cam.modelData.audio)
                         }
                     }
@@ -306,6 +335,13 @@ Kirigami.ScrollablePage {
             visible: page.tab === "storage"
             Layout.fillWidth: true
             spacing: 0
+            // Asked for when first looked at.
+            Loader {
+                id: recordedDays
+                Layout.fillWidth: true
+                active: page.tab === "storage" || item !== null
+                sourceComponent: RecordingDays {}
+            }
             FormCard.FormHeader { title: qsTr("Recordings by Camera") }
             FormCard.FormCard {
                 FormCard.FormTextDelegate {
@@ -333,7 +369,7 @@ Kirigami.ScrollablePage {
                                     // By index, so each row updates in place with every reading.
                                     readonly property var modelData: page.storage.rows[index] || ({})
                                     required property int index
-                                    width: shares.width * modelData.share
+                                    width: shares.width * (modelData.share ?? 0)
                                     height: shares.height
                                     color: Qt.hsla((index * 0.17 + 0.55) % 1, 0.55, 0.55, 1)
                                 }
@@ -365,10 +401,10 @@ Kirigami.ScrollablePage {
                                     radius: implicitWidth / 2
                                     color: Qt.hsla((share.index * 0.17 + 0.55) % 1, 0.55, 0.55, 1)
                                 }
-                                Controls.Label { text: share.modelData.name; Layout.fillWidth: true }
+                                Controls.Label { text: share.modelData.name ?? ""; Layout.fillWidth: true }
                                 Controls.Label { text: App.bytes(share.modelData.usage) }
                             }
-                            Controls.ProgressBar { Layout.fillWidth: true; from: 0; to: 1; value: share.modelData.ofLargest }
+                            Controls.ProgressBar { Layout.fillWidth: true; from: 0; to: 1; value: share.modelData.ofLargest ?? 0 }
                             Controls.Label {
                                 text: share.modelData.ofDisk >= 0
                                     ? qsTr("%1% of recordings · %2 per hour · %3% of the disk")
@@ -393,8 +429,8 @@ Kirigami.ScrollablePage {
                         readonly property var modelData: page.o.disks[index] || ({})
                         background: null
                         contentItem: ColumnLayout {
-                            Controls.Label { text: disk.modelData.path; font.bold: true }
-                            Controls.ProgressBar { Layout.fillWidth: true; from: 0; to: 1; value: disk.modelData.fraction }
+                            Controls.Label { text: disk.modelData.path ?? ""; font.bold: true }
+                            Controls.ProgressBar { Layout.fillWidth: true; from: 0; to: 1; value: disk.modelData.fraction ?? 0 }
                             Controls.Label {
                                 text: qsTr("%1 used of %2 · %3 free").arg(App.bytes(disk.modelData.used)).arg(App.bytes(disk.modelData.total)).arg(App.bytes(disk.modelData.free))
                                 opacity: 0.7; font: Kirigami.Theme.smallFont

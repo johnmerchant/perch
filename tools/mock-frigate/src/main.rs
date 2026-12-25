@@ -130,6 +130,8 @@ struct State {
     /// When Frigate started, and when its stats got stuck.
     up_since: f64,
     stuck_at: f64,
+    /// The profile in use, or "".
+    profile: String,
     /// Pictures served: each is another frame.
     frames: usize,
 }
@@ -327,6 +329,7 @@ fn build(started: f64, media: PathBuf, viewer: bool) -> State {
         media,
         faults: BTreeMap::new(),
         up_since: started - 3.0 * 86_400.0,
+        profile: String::new(),
         stuck_at: 0.0,
         frames: 0,
     }
@@ -503,14 +506,26 @@ fn stats_at(state: &State, t: f64) -> Value {
                    "skipped_fps": fps(skipped), "detection_enabled": true,
                    "pid": pid, "capture_pid": if down { Value::Null } else { json!(pid + 1) },
                    "ffmpeg_pid": pid + 2, "audio_rms": 0.0, "audio_dBFS": 0,
-                   "connection_quality": if down { "unusable" } else { "excellent" },
-                   "expected_fps": 5, "reconnects_last_hour": i64::from(down), "stalls_last_hour": 0}),
+                   "connection_quality": if down { "unusable" } else if i == 1 { "fair" } else { "excellent" },
+                   "expected_fps": 5, "reconnects_last_hour": i64::from(down) + if i == 1 { 2 } else { 0 }, "stalls_last_hour": if i == 1 { 5 } else { 0 }}),
         );
         cpu.insert(pid.to_string(), json!({"cpu": "3.5", "mem": "1.1"}));
         cpu.insert((pid + 1).to_string(), json!({"cpu": "1.2", "mem": "0.4"}));
         cpu.insert((pid + 2).to_string(), json!({"cpu": "4.8", "mem": "0.9"}));
     }
     cpu.insert("200".into(), json!({"cpu": "6.1", "mem": "1.7"}));
+    for (pid, use_of_cpu) in [
+        ("300", "2.0"),
+        ("301", "0.9"),
+        ("302", "1.1"),
+        ("303", "0.3"),
+    ] {
+        cpu.insert(pid.into(), json!({"cpu": use_of_cpu, "mem": "0.5"}));
+    }
+    cpu.insert(
+        "100".into(),
+        json!({"cpu": "2.7", "mem": "2.1", "cmdline": "python3 -u -m frigate"}),
+    );
     let gpu = 22.0 + 10.0 * wave(240.0, 2.0);
     let recordings_used = 1_812_345.0 + (t - state.started) / 60.0;
     let total = 1_907_729.0;
@@ -524,7 +539,13 @@ fn stats_at(state: &State, t: f64) -> Value {
             "dec": format!("{:.2}%", gpu * 0.8), "temp": format!("{:.1}", 54.0 + 4.0 * wave(240.0, 2.4)),
         }},
         "cpu_usages": cpu,
-        "processes": {"go2rtc": {"pid": 300, "cpu": "2.0", "mem": "0.5"}},
+        "processes": {"go2rtc": {"pid": 300}, "recording": {"pid": 301}, "output": {"pid": 302}, "embeddings": {"pid": 303}},
+        "embeddings": {
+            "image_embedding_speed": 31.0 + 6.0 * wave(120.0, 1.0), "image_embedding": 0.2,
+            "text_embedding_speed": 0.0, "text_embedding": 0.0,
+            "face_recognition_speed": 18.0 + 3.0 * wave(150.0, 0.5), "face_recognition": 0.0,
+            "review_description_speed": 4900.0 + 800.0 * wave(400.0, 0.0), "review_description_events_per_second": 0.01,
+        },
         "camera_fps": 15.0, "process_fps": 15.0, "skipped_fps": 0.0, "detection_fps": 0.7,
         "service": {
             "uptime": (t - state.up_since).max(0.0) as i64,
@@ -558,6 +579,19 @@ fn stats_history(state: &State) -> Value {
         t += 15.0;
     }
     Value::Array(out)
+}
+
+/// A day since 1970 as "2026-12-25".
+fn date_of(day: i64) -> String {
+    let z = day + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z.rem_euclid(146_097);
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = yoe + era * 400 + i64::from(month <= 2);
+    format!("{year:04}-{month:02}-{:02}", doy - (153 * mp + 2) / 5 + 1)
 }
 
 // ---- Requests ---------------------------------------------------------------
@@ -759,8 +793,49 @@ fn handle(state: &Mutex<State>, method: &str, url: &str, body: &str, range: Opti
             r
         }
         ("GET" | "POST", ["api", "logout" | "restart"]) => ok(),
+        ("GET", ["api", "profiles"]) => json_reply(&json!({
+            "profiles": [{"name": "away", "friendly_name": "Away"}, {"name": "night", "friendly_name": "Night"}],
+            "active_profile": if s.profile.is_empty() { Value::Null } else { json!(s.profile) },
+            "last_activated": {},
+        })),
+        ("PUT", ["api", "camera", "*", "set", "profile"]) => {
+            let body: Value = serde_json::from_str(body).unwrap_or_default();
+            let to = body["value"].as_str().unwrap_or("none");
+            // As Frigate does: yes, whether there is one or not.
+            if matches!(to, "none" | "away" | "night") {
+                s.profile = to.replace("none", "");
+            }
+            ok()
+        }
         ("GET", ["api", "stats"]) => json_reply(&stats(&s)),
         ("GET", ["api", "stats", "history"]) => json_reply(&stats_history(&s)),
+        // The last two weeks but a day, whatever zone is asked for.
+        ("GET", ["api", "recordings", "summary"]) => {
+            let today = (now() / 86_400.0) as i64;
+            json_reply(&Value::Object(
+                (0..14).filter(|d| *d != 5).map(|d| (date_of(today - d), json!(true))).collect(),
+            ))
+        }
+        ("GET", ["api", _, "recordings", "summary"]) => {
+            let today = (now() / 86_400.0) as i64;
+            let hour_now = (now() / 3600.0) as i64 % 24;
+            let days: Vec<Value> = (0..14)
+                .filter(|d| *d != 5)
+                .map(|d| {
+                    let last = if d == 0 { hour_now } else { 23 };
+                    let hours: Vec<Value> = (0..=last)
+                        .rev()
+                        .map(|h| {
+                            let seen = if (7..21).contains(&h) { (h * 7 + d) % 5 } else { 0 };
+                            json!({"hour": format!("{h:02}"), "events": seen, "objects": seen * 14,
+                                   "motion": 900 + seen * 4000, "duration": if d == 0 && h == last { 1300 } else { 3600 }})
+                        })
+                        .collect();
+                    json!({"day": date_of(today - d), "events": 20, "hours": hours})
+                })
+                .collect();
+            json_reply(&json!(days))
+        }
         // Keyed by friendly name, as Frigate does; the share is of the
         // recordings disk's total, and absent where there are none.
         ("GET", ["api", "recordings", "storage"]) => json_reply(&Value::Object(
@@ -856,6 +931,13 @@ fn handle(state: &Mutex<State>, method: &str, url: &str, body: &str, range: Opti
             let mut items: Vec<Value> = s.events.iter().filter(|e| matches(e, &q)).cloned().collect();
             if q.get("has_snapshot").is_some_and(|v| v == "1") {
                 items.retain(|e| e["has_snapshot"] == true);
+            }
+            let score = |e: &Value| e["data"]["score"].as_f64().unwrap_or(0.0);
+            match q.get("sort").map(String::as_str) {
+                Some("date_asc") => items.reverse(),
+                Some("score_desc") => items.sort_by(|a, b| score(b).total_cmp(&score(a))),
+                Some("score_asc") => items.sort_by(|a, b| score(a).total_cmp(&score(b))),
+                _ => {}
             }
             json_reply(&page(items, &q))
         }
@@ -1348,8 +1430,9 @@ fn refuses(state: &Mutex<State>, path: &str) -> Option<u16> {
 
 /// Frigate's event socket: every camera's state, then the new state of
 /// whatever Perch switches. Asked for its state again, a person is at the
-/// front door. With `alerts`, an alert starts at once, and another starts or
-/// ends each time Perch pings (every 15 seconds).
+/// front door. The stats come at once and each time Perch pings (every 15
+/// seconds). With `alerts`, an alert starts at once, and another starts or
+/// ends with each ping.
 ///
 /// With `alert_after`, a person comes to the front door that many seconds
 /// after Perch connects, and again each time it is due when Perch pings.
@@ -1411,6 +1494,8 @@ fn events_socket(
         }
     };
     alert(&mut ws);
+    let latest = || stats(&state.lock().unwrap()).to_string();
+    let _ = send(&mut ws, "stats", &latest());
     let mut alerted = now();
     loop {
         // Perch pings every 15 seconds: a fault closes the socket then.
@@ -1458,7 +1543,10 @@ fn events_socket(
                 if e.kind() == std::io::ErrorKind::WouldBlock
                     || e.kind() == std::io::ErrorKind::TimedOut => {}
             Err(_) => return,
-            Ok(tungstenite::Message::Ping(_)) => alert(&mut ws),
+            Ok(tungstenite::Message::Ping(_)) => {
+                alert(&mut ws);
+                let _ = send(&mut ws, "stats", &latest());
+            }
             Ok(_) => {}
         }
     }

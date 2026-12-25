@@ -3,8 +3,9 @@
 - **Live**: every camera in a grid (snapshots or live video), or one of
   Frigate's camera groups; each tile shows whether the camera is streaming
   and its latest activity ("Person · 2 min ago"), kept current from
-  Frigate's event socket. A red dot marks live video; a snapshot has a
-  badge saying how often it is taken, and motion an amber badge. Drag tiles to arrange
+  Frigate's event socket. An amber dot by its name marks a camera whose
+  connection to Frigate is unstable. A red dot marks live video; a
+  snapshot has a badge saying how often it is taken, and motion an amber badge. Drag tiles to arrange
   each group, give a camera more room (Wide), and pick the number of
   columns; tiles have their cameras' own shapes, and Automatic arranges
   them to show the pictures largest. While a camera connects, its last
@@ -13,7 +14,10 @@
   pan (Ctrl and the wheel or a pinch, up to 8×; +, − and 0 on the
   keyboard), brightness, contrast and saturation kept per camera, the
   camera's switches (detection, recording, snapshots, audio, alerts,
-  detections), PTZ controls where the camera has them (and, if you turn
+  detections), what its stream is (which one, resolution, codec, frame and
+  bit rate as they arrive, sound, and how Frigate's detection keeps up),
+  how steady its connection to Frigate is (with the last hour's
+  reconnects and stalls), PTZ controls where the camera has them (and, if you turn
   it on, a gamepad or joystick: see [Gamepad](#gamepad)), and its recent
   activity. Open any camera in a window of its own, as many as you like.
 - **Pre-roll** (Settings, off by default): Perch keeps the last seconds
@@ -32,13 +36,15 @@
   why, and plays video for now when clicked. A camera opened on its own
   still plays live.
 - **Review**: a grid of alerts and detections, filtered by camera, day,
-  object and zone, with unreviewed counts; hover one for what happened; play an item, mark it reviewed (or not), save its clip,
+  object and zone, with unreviewed counts, at a thumbnail size you choose
+  below it, with captions if you like; hover one for what happened; play an item, mark it reviewed (or not), save its clip,
   export it, or delete it.
 - **Explore**: the latest tracked objects of each kind, then by camera, object, zone, recognised name,
   license plate and time, or only those kept forever; by description, or
   like another object ("Find Similar"), when Frigate has semantic search.
   Tiles show the time and any name or plate, and the score and how long it
-  was followed when hovered, at a thumbnail size you choose. Snapshot, clip, details and AI descriptions;
+  was followed when hovered, at a thumbnail size you choose, or with
+  captions under each. Newest, oldest, or highest or lowest score first. Snapshot, clip, details and AI descriptions;
   its path over the snapshot and its lifecycle (seen, entered a zone,
   stopped, left, with score and size), each step playing the clip from
   that moment; show it in History, copy its ID, keep it forever (or
@@ -88,8 +94,9 @@
 - **Ask**: when Frigate has a generative AI provider for chat, ask it about
   your cameras in plain language ("who came to the door this morning?"):
   answers stream in, with the tracked objects it found, and it can watch a
-  camera for something and notify you when it sees it. Ask about any
-  tracked object from its page.
+  camera for something and notify you when it sees it. It starts with
+  questions about your own cameras, and says which model answers. Ask about
+  any tracked object from its page.
 - **Generative AI**: Frigate's AI titles, summaries and threat assessments
   on review items, in notifications and in the tray; summarize a day;
   regenerate or edit a tracked object's description.
@@ -104,11 +111,17 @@
   start pulling: keep the button down until it is in, or let go and pull it
   again. Its name says the camera, object and time. Copies are cleared out
   after a day.
-- **System**: an overview of the server at a glance (CPU and memory,
-  detector inference speed, GPU use and temperature, free space, how many
+- **System**: an overview of the server at a glance (CPU and memory
+  together, each detector's inference speed, GPU use and temperature, free space, how many
   cameras are online) with charts of the last hours, which Perch records
-  while it runs; each camera's health (online or offline, camera,
-  detection and skipped frame rates, process CPU); recordings by camera;
+  while it runs; how long each enrichment takes (descriptions, semantic
+  search, faces, license plates, classification), now, on average and at
+  most; Frigate's processes, the busiest first; who is signed in; each camera's health (online or offline, camera,
+  detection and skipped frame rates, process CPU, and its connection, with
+  reconnects and stalls); Frigate's profile, which an admin can change here
+  (Frigate 0.18 or later); recordings by camera,
+  which days have any, and a camera's day by the hour (how much is recorded,
+  tracked objects, motion);
   disks; version and updates, service logs, and restarting Frigate.
   Every figure follows Frigate's stats as it takes them (every 15 s),
   updated in place.

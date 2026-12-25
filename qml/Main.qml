@@ -171,8 +171,12 @@ Kirigami.ApplicationWindow {
     // latest one; "people:first" opens the first person, and
     // "people:unknown" the unrecognised faces. "filter:<review or explore>"
     // opens that page's filters, and "label:<label>" Explore's list of one.
+    // "captions[:review]" turns captions on (saving that setting) in
+    // Explore, by score, or in Review.
     // "talk[:camera]" speaks through a camera (which saves that setting):
     // only a tone, with PERCH_TALK_TONE set.
+    // "stream[:camera]" opens a camera with its stream's details (which
+    // saves that setting), and
     // "preroll[:camera]" turns pre-roll on for a camera (saving that
     // setting) and plays what it has as soon as there is any.
     function _testPage(): void {
@@ -180,6 +184,7 @@ Kirigami.ApplicationWindow {
         if (page.length === 0) return
         const kind = page[0], arg = page[1]
         if (kind === "camera") openCamera(arg || App.cameras[0])
+        else if (kind === "stream") { App.settings.streamDetails = true; openCamera(arg || App.cameras[0]) }
         else if (kind === "zoom") { openCamera(App.cameras[0]); (pageStack.currentItem as CameraPage).view.zoomPan.zoomBy(Number(arg) || 6) }
         else if (kind === "talk") { App.settings.twoWayTalk = true; openCamera(arg || App.cameras[0]); (pageStack.currentItem as CameraPage).talkDemo = true }
         else if (kind === "popout") { go("live"); App.cameraWindow.createObject(App.client, { camera: arg || App.cameras[0] }) }
@@ -204,6 +209,7 @@ Kirigami.ApplicationWindow {
         else if (kind === "review") go("review", { severity: arg || "alert" })
         else if (kind === "filter") { go(arg || "review"); arg === "explore" ? (pageStack.currentItem as ExplorePage).filterButton.click() : (pageStack.currentItem as ReviewPage).filterButton.click() }
         else if (kind === "label") go("explore", { label: arg })
+        else if (kind === "captions") { App.settings.tileCaptions = true; arg === "review" ? go("review") : go("explore", { sort: 2 }) }
         else if (kind === "export") { go("live"); exportRange(App.cameras[0], Date.now() / 1000 - 600, Date.now() / 1000 - 300) }
         else if (kind === "fullscreen") fullscreen(App.client.cameraLiveUrls(App.cameras[0], App.settings.liveStream, true), true, 0, 0, "", App.cameras[0])
         else if (kind === "livevideo") { App.settings.gridVideo = true; go("live") }

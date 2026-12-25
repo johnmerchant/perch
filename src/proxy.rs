@@ -10,7 +10,7 @@
 //! - `/<secret>/preroll/<clip>`: a clip pre-roll keeps (see `preroll`),
 //!   which needs no Frigate.
 
-use crate::{matroska, pictures, preroll, session};
+use crate::{matroska, pictures, preroll, session, stream_info};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::io::Read;
@@ -45,14 +45,20 @@ fn failed(stream: &str, why: &str) {
     }
 }
 
+/// The stream a live URL plays.
+pub fn stream_of(url: &str) -> Option<String> {
+    url.split_once("/live/")
+        .map(|(_, stream)| percent_decode(stream))
+}
+
 /// Why the live stream at `url` (a `live_url`) last failed to open, in
 /// words for the tile; empty when it has not failed.
 pub fn problem(url: &str) -> String {
-    let Some((_, stream)) = url.split_once("/live/") else {
+    let Some(stream) = stream_of(url) else {
         return String::new();
     };
     crate::sync::lock(&PROBLEMS)
-        .get(&percent_decode(stream))
+        .get(&stream)
         .map(String::as_str)
         .map(explain)
         .unwrap_or_default()
@@ -86,8 +92,7 @@ fn mse_codecs(h264: bool, h265: bool) -> String {
 
 /// The stream a live URL plays needs a codec this system cannot decode.
 pub fn unplayable(url: &str) -> bool {
-    url.split_once("/live/")
-        .is_some_and(|(_, stream)| crate::sync::lock(&UNPLAYABLE).contains(&percent_decode(stream)))
+    stream_of(url).is_some_and(|stream| crate::sync::lock(&UNPLAYABLE).contains(&stream))
 }
 
 struct Proxy {
@@ -404,14 +409,15 @@ pub fn negotiate(ws: &mut session::Socket, stream: &str) -> Result<Option<Vec<u8
     }
 }
 
-/// Answer with live video, as it comes from `rx`.
+/// Answer with `stream`'s live video, as it comes from `rx`.
 fn stream_video(
     request: tiny_http::Request,
+    stream: &str,
     rx: mpsc::Receiver<Vec<u8>>,
 ) -> Result<(), session::BoxError> {
     let reader = ChannelReader {
         rx,
-        repack: matroska::Repack::default(),
+        repack: matroska::Repack::measured(stream_info::open(stream)),
         buf: Vec::new(),
         pos: 0,
     };
@@ -433,7 +439,7 @@ fn live(request: tiny_http::Request, stream: &str) -> Result<(), session::BoxErr
     };
     // Pre-roll may be downloading this stream already: one is enough.
     if let Some(rx) = preroll::join(stream) {
-        return stream_video(request, rx);
+        return stream_video(request, stream, rx);
     }
     // Tell the player of a refusal before any video.
     let opened = dial(&s, stream).and_then(|mut ws| {
@@ -487,7 +493,7 @@ fn live(request: tiny_http::Request, stream: &str) -> Result<(), session::BoxErr
         }
         let _ = ws.close(None);
     });
-    stream_video(request, rx)
+    stream_video(request, stream, rx)
 }
 
 /// How long a live bridge waits for a player that has stopped reading

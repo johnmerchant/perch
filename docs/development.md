@@ -61,6 +61,8 @@ isn't first on `PATH`.
   `src/fmp4.rs` splits go2rtc's fragmented MP4 and moves its times.
 - `src/matroska.rs` repacks live video for the player, whose MP4 reader
   would remember every frame for as long as a stream is open.
+- `src/stream_info.rs`, `src/stream_info_object.rs`: what the live video
+  playing is, and its frame and bit rate, measured as `matroska.rs` repacks it.
 - `src/power.rs`, `src/power_object.rs`: whether to spare the battery or a
   metered network: UPower, the desktop portal and Qt's network
   information, watched only while an option needs them.
@@ -74,6 +76,8 @@ isn't first on `PATH`.
 - `src/health.rs`, `src/health_object.rs`: the server's health (load,
   cameras online, storage), its history for the System page's charts, and
   the thread that reads it.
+- `src/recorded.rs`, `src/recorded_object.rs`: which days Frigate has
+  recordings of, and a camera's day by the hour, for the System page.
 - `src/watch.rs`: the health watch's rules: what is a fault, and when to
   tell of it. `src/view.rs` says what a camera's picture shows (frozen,
   black, covered, moved), with the thresholds and why; `cargo test scores --
@@ -196,9 +200,10 @@ For screenshots and headless checks (for example under
   `motionsearch:run`, which searches at once), `alertrule` (a new rule for
   acting on alerts), `fullscreen`,
   `preroll[:camera]` (turns pre-roll on for a camera and plays what it has),
+  `stream[:name]` (a camera with its stream's details open),
   `livevideo`, `signout`, `servers` (the server menu), `addserver`, or
   `notify` (sends the latest alert as a notification). `livevideo`,
-  `signout`, `detection`, `group`, `columns`, `timeline` and `preroll` change saved settings, so run
+  `signout`, `detection`, `group`, `columns`, `timeline`, `stream` and `preroll` change saved settings, so run
   them with a scratch `XDG_CONFIG_HOME`.
 - `PERCH_INSTANCE` names a separate copy, so a test can run beside the
   user's own Perch (one copy runs per user otherwise). The task manager

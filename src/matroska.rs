@@ -6,8 +6,11 @@
 //! same bytes. What this does not know is handed on as it came.
 
 use crate::fmp4::{boxes, child, u16_at, Fragment, Init, Part, Reader};
+use crate::stream_info::{About, Shared};
+use crate::sync::lock;
 use std::ops::Range;
 use std::sync::Arc;
+use std::time::Instant;
 
 /// The most to look at before the stream says what it is.
 const MAX_HEAD: usize = 1 << 20;
@@ -122,6 +125,38 @@ fn codec(data: &[u8], stsd: Range<usize>) -> Option<Codec> {
     }
 }
 
+/// What it is, for people.
+fn about(init: &Init) -> About {
+    let mut about = About::default();
+    for c in init
+        .descriptions()
+        .filter_map(|stsd| codec(&init.bytes, stsd?))
+    {
+        let name = match c.id {
+            "V_MPEG4/ISO/AVC" => "H.264",
+            "V_MPEGH/ISO/HEVC" => "H.265",
+            "A_AAC" => "AAC",
+            "A_OPUS" => "Opus",
+            _ => "FLAC",
+        };
+        match c.shape {
+            Shape::Video { width, height } => {
+                (about.codec, about.width, about.height) = (name, width, height);
+            }
+            Shape::Audio { rate, .. } => about.audio = Some((name, rate)),
+        }
+    }
+    about
+}
+
+/// Tell `meter` of a fragment's pictures.
+fn measure(init: &Init, f: &Fragment, meter: &Shared) {
+    let mut meter = lock(meter);
+    for s in f.samples(init).iter().filter(|s| init.is_video(s.track)) {
+        meter.frame(s.time, s.data.len(), Instant::now());
+    }
+}
+
 /// Everything before the first frame.
 fn header(init: &Init) -> Option<Vec<u8>> {
     let mut tracks = Vec::new();
@@ -208,6 +243,7 @@ enum State {
 pub struct Repack {
     reader: Reader,
     state: State,
+    meter: Option<Shared>,
 }
 
 impl Default for Repack {
@@ -215,11 +251,20 @@ impl Default for Repack {
         Self {
             reader: Reader::default(),
             state: State::Waiting(Vec::new()),
+            meter: None,
         }
     }
 }
 
 impl Repack {
+    /// One that tells `meter` what goes through it.
+    pub fn measured(meter: Shared) -> Self {
+        Self {
+            meter: Some(meter),
+            ..Self::default()
+        }
+    }
+
     /// The next piece for the player; maybe empty. None ends the stream: it
     /// is damaged, or has become another.
     pub fn feed(&mut self, data: Vec<u8>) -> Option<Vec<u8>> {
@@ -238,6 +283,9 @@ impl Repack {
             match init.and_then(|i| Some((header(&i)?, i))) {
                 Some((head, init)) => {
                     out = head;
+                    if let Some(meter) = &self.meter {
+                        lock(meter).describe(about(&init));
+                    }
                     self.state = State::Repacking(init);
                     // Only what follows the init segment is left to do.
                     let at = parts.iter().position(|p| matches!(p, Part::Init(_)));
@@ -257,7 +305,12 @@ impl Repack {
         };
         for p in &parts {
             match p {
-                Part::Fragment(f) => clusters(init, f, &mut out),
+                Part::Fragment(f) => {
+                    clusters(init, f, &mut out);
+                    if let Some(meter) = &self.meter {
+                        measure(init, f, meter);
+                    }
+                }
                 Part::Damaged => {}
                 Part::Init(_) => return None,
             }
@@ -343,6 +396,20 @@ mod tests {
         let mut r = Repack::default();
         assert!(r.feed(sample::init(0)).is_some());
         assert!(r.feed(vec![0; 16]).is_none());
+    }
+
+    #[test]
+    fn says_what_goes_through() {
+        let meter = crate::stream_info::open("repacked cam");
+        let mut r = Repack::measured(meter);
+        assert!(r.feed(sample::init(0)).is_some());
+        for n in 0..50 {
+            assert!(r.feed(video(n, 100)).is_some());
+        }
+        let (about, rates) = crate::stream_info::read("repacked cam").unwrap();
+        assert_eq!(about.codec, "H.264");
+        assert_eq!(about.audio.map(|(name, _)| name), Some("AAC"));
+        assert!(rates.is_some_and(|r| r.frames > 0.0 && r.bits > 0.0));
     }
 
     #[test]
