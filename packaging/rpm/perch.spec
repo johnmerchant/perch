@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           perch
-Version:        %{!?perch_version:0.4.0}%{?perch_version}
+Version:        %{!?perch_version:0.4.1}%{?perch_version}
 Release:        1%{?dist}
 Summary:        Desktop client for the Frigate NVR
 License:        GPL-3.0-or-later
@@ -94,6 +94,10 @@ appstreamcli validate --no-net %{buildroot}%{_datadir}/metainfo/dev.johnmerchant
 %{_datadir}/icons/hicolor/*/apps/dev.johnmerchant.Perch*
 
 %changelog
+* Sat Dec 26 2026 John Merchant <john@johnmerchant.dev> - 0.4.1-1
+- Local copies: never delete a file of your own put in a clip's place
+- Talk again straight after letting go without an error
+
 * Fri Dec 25 2026 John Merchant <john@johnmerchant.dev> - 0.4.0-1
 - What a camera's live stream is, and how steady its connection
 - Thumbnail sizes, captions and counts in Review and Explore, and sorting

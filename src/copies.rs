@@ -1,6 +1,7 @@
 use crate::frigate::{encode, label_name, secs_f64, title_words, whole_secs};
 use crate::model::{self, Review, Severity};
 use crate::session::Session;
+use openssl::sha::Sha256;
 use rustix::fs::{renameat_with, statvfs, RenameFlags, CWD};
 use rustix::io::Errno;
 use serde::{Deserialize, Serialize};
@@ -55,6 +56,14 @@ struct Saved {
     path: PathBuf,
     bytes: u64,
     start: f64,
+    #[serde(default)]
+    sha256: Option<String>,
+}
+
+#[derive(Debug, PartialEq)]
+struct Written {
+    bytes: u64,
+    sha256: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -91,8 +100,37 @@ pub fn index_file() -> Option<PathBuf> {
     Some(data.join("perch").join("copies.json"))
 }
 
-fn still_as_perch_wrote_it(file: &Saved) -> bool {
+fn looks_as_perch_wrote_it(file: &Saved) -> bool {
     std::fs::symlink_metadata(&file.path).is_ok_and(|m| m.is_file() && m.len() == file.bytes)
+}
+
+fn holds_what_perch_wrote(file: &Saved) -> std::io::Result<bool> {
+    match &file.sha256 {
+        Some(written) => Ok(sha256_of(&file.path)? == *written),
+        None => Ok(true),
+    }
+}
+
+fn sha256_of(path: &Path) -> std::io::Result<String> {
+    let mut file = std::fs::File::open(path)?;
+    let mut buffer = vec![0u8; 64 * 1024];
+    let mut sha = Sha256::new();
+    loop {
+        match file.read(&mut buffer) {
+            Ok(0) => return Ok(hex(sha)),
+            Ok(n) => sha.update(&buffer[..n]),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(e) => return Err(e),
+        }
+    }
+}
+
+fn hex(sha: Sha256) -> String {
+    use std::fmt::Write as _;
+    sha.finish().iter().fold(String::new(), |mut out, byte| {
+        let _ = write!(out, "{byte:02x}");
+        out
+    })
 }
 
 fn expired_or_over_the_limit(
@@ -344,6 +382,7 @@ impl Worker {
         }
         self.keep_index();
         self.make_room(0);
+        self.fingerprint_those_saved_without();
         self.catch_up();
         loop {
             self.tell();
@@ -381,6 +420,7 @@ impl Worker {
                 Err(RecvTimeoutError::Timeout) => {
                     if self.jobs.is_empty() {
                         self.make_room(0);
+                        self.fingerprint_those_saved_without();
                         self.catch_up();
                     } else {
                         self.next_job();
@@ -634,8 +674,8 @@ impl Worker {
         let reader = body.with_config().limit(u64::MAX).reader();
         let result = self
             .write(reader, length, &part, &folder)
-            .and_then(|bytes| match rename_unless_taken(&part, &dest) {
-                Ok(()) => Ok(Some(bytes)),
+            .and_then(|written| match rename_unless_taken(&part, &dest) {
+                Ok(()) => Ok(Some(written)),
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(None),
                 Err(e) => Err(disk("could not name the clip", &e)),
             });
@@ -643,11 +683,12 @@ impl Worker {
             let _ = std::fs::remove_file(&part);
         }
         self.index.partial = None;
-        if let Some(bytes) = result? {
+        if let Some(Written { bytes, sha256 }) = result? {
             self.index.files.push(Saved {
                 path: dest,
                 bytes,
                 start: job.item.start_time,
+                sha256: Some(sha256),
             });
             name.clone_into(&mut self.status.last_saved);
             log::info!("local copies: saved {name}");
@@ -662,7 +703,7 @@ impl Worker {
         length: Option<u64>,
         part: &Path,
         folder: &Path,
-    ) -> Result<u64, Fault> {
+    ) -> Result<Written, Fault> {
         let mut file = std::fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -671,6 +712,7 @@ impl Worker {
         let mut buffer = vec![0u8; 64 * 1024];
         let (mut written, mut checked) = (0u64, 0u64);
         let mut first_box = Vec::new();
+        let mut sha = Sha256::new();
         loop {
             if self.signals.interrupted() {
                 return Err(Fault::Interrupted);
@@ -686,6 +728,7 @@ impl Worker {
             }
             file.write_all(&buffer[..n])
                 .map_err(|e| disk("could not write the clip", &e))?;
+            sha.update(&buffer[..n]);
             written += n as u64;
             if written > self.options.max_bytes {
                 return Err(Fault::NeverComing(
@@ -706,7 +749,26 @@ impl Worker {
         }
         file.sync_all()
             .map_err(|e| disk("could not write the clip", &e))?;
-        Ok(written)
+        Ok(Written {
+            bytes: written,
+            sha256: hex(sha),
+        })
+    }
+
+    fn fingerprint_those_saved_without(&mut self) {
+        let mut changed = false;
+        for file in self.index.files.iter_mut().filter(|f| f.sha256.is_none()) {
+            if self.signals.stop.load(Ordering::Relaxed) {
+                break;
+            }
+            if looks_as_perch_wrote_it(file) {
+                file.sha256 = sha256_of(&file.path).ok();
+                changed |= file.sha256.is_some();
+            }
+        }
+        if changed {
+            self.keep_index();
+        }
     }
 
     fn make_room(&mut self, incoming: u64) {
@@ -714,7 +776,7 @@ impl Worker {
         let on_an_absent_disk = |f: &Saved| !f.path.parent().is_some_and(Path::is_dir);
         self.index
             .files
-            .retain(|f| still_as_perch_wrote_it(f) || on_an_absent_disk(f));
+            .retain(|f| looks_as_perch_wrote_it(f) || on_an_absent_disk(f));
         let sizes: Vec<(f64, u64)> = self
             .index
             .files
@@ -731,12 +793,19 @@ impl Worker {
         gone.sort_unstable();
         for i in gone.into_iter().rev() {
             let file = &self.index.files[i];
-            if !still_as_perch_wrote_it(file) {
+            if !looks_as_perch_wrote_it(file) {
                 continue;
             }
-            match std::fs::remove_file(&file.path) {
-                Ok(()) => {
-                    log::info!("local copies: deleted {}", file.path.display());
+            let deleted_if_perchs = holds_what_perch_wrote(file).and_then(|perchs| {
+                if perchs {
+                    std::fs::remove_file(&file.path)?;
+                }
+                Ok(perchs)
+            });
+            match deleted_if_perchs {
+                Ok(perchs) => {
+                    let what = if perchs { "deleted" } else { "no longer ours:" };
+                    log::info!("local copies: {what} {}", file.path.display());
                     self.index.files.remove(i);
                 }
                 Err(e) => log::warn!("local copies: {}: {e}", file.path.display()),
@@ -924,6 +993,7 @@ mod tests {
             let _ = std::fs::remove_file(&part);
             w.options.max_bytes = max;
             w.write(video(1000).as_slice(), length, &part, &scratch.0)
+                .map(|written| written.bytes)
         };
         assert_eq!(write(Some(1000), 5000), Ok(1000));
         assert_eq!(write(None, 5000), Ok(1000));
@@ -1119,6 +1189,7 @@ mod tests {
                 path: path.clone(),
                 bytes,
                 start: old,
+                sha256: None,
             });
             path
         };
@@ -1133,6 +1204,7 @@ mod tests {
             path: unplugged,
             bytes: 4,
             start: old,
+            sha256: None,
         });
         std::fs::write(scratch.clips().join("theirs.mp4"), "theirs").unwrap();
         w.make_room(0);
@@ -1148,12 +1220,69 @@ mod tests {
             path,
             bytes: 4,
             start,
+            sha256: None,
         });
     }
 
     fn offline_worker(scratch: &Scratch) -> Worker {
         let closed = "http://127.0.0.1:9";
         worker(scratch, &Session::new(closed, "", closed, Vec::new()))
+    }
+
+    #[test]
+    fn a_file_of_the_same_size_put_in_a_clips_place_is_kept() {
+        let scratch = Scratch::new("replaced");
+        let t = now() - 100.0;
+        let (session, server) = frigate(json!([]), t + 100.0, |_| (200, video(1000)));
+        let mut w = worker(&scratch, &session);
+        for (id, start) in [("1.5-replaced", t), ("1.5-untouched", t - 1.0)] {
+            w.add(item(id, "front", "alert", &[], start), Duration::ZERO);
+            w.next_job();
+        }
+        let theirs = w.index.files[0].path.clone();
+        let mut same_size = video(1000);
+        same_size[999] = 8;
+        std::fs::write(&theirs, &same_size).unwrap();
+        w.index = Index::load(&w.index_file);
+        w.options.max_bytes = 0;
+        w.make_room(0);
+        assert_eq!(scratch.names().len(), 1);
+        assert_eq!(std::fs::read(&theirs).unwrap(), same_size);
+        assert_eq!(Index::load(&w.index_file).files, []);
+        server.unblock();
+    }
+
+    #[test]
+    fn a_clip_listed_by_an_older_perch_is_told_apart_from_then_on() {
+        let scratch = Scratch::new("older");
+        let mut w = offline_worker(&scratch);
+        let (kept, replaced) = (scratch.clips().join("a.mp4"), scratch.clips().join("b.mp4"));
+        for path in [&kept, &replaced] {
+            std::fs::write(path, "ours").unwrap();
+        }
+        let listed = |path: &Path| json!({"path": path, "bytes": 4, "start": now()});
+        let list = json!({"since": 1.0, "files": [listed(&kept), listed(&replaced)]});
+        std::fs::write(&w.index_file, list.to_string()).unwrap();
+        w.index = Index::load(&w.index_file);
+        assert_eq!(w.index.files.len(), 2);
+        w.fingerprint_those_saved_without();
+        w.index = Index::load(&w.index_file);
+        std::fs::write(&replaced, "mine").unwrap();
+        w.options.max_bytes = 0;
+        w.make_room(0);
+        assert_eq!(scratch.names(), ["b.mp4"]);
+        assert_eq!(w.index.files, []);
+    }
+
+    #[test]
+    fn a_fingerprint_is_the_files_sha256() {
+        let scratch = Scratch::new("sha256");
+        let path = scratch.0.join("abc");
+        std::fs::write(&path, "abc").unwrap();
+        assert_eq!(
+            sha256_of(&path).unwrap(),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
     }
 
     #[test]
