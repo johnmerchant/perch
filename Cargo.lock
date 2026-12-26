@@ -1455,6 +1455,7 @@ dependencies = [
  "log",
  "native-tls",
  "nix 0.32.0",
+ "openssl",
  "rustix",
  "serde",
  "serde_json",

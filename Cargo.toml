@@ -16,6 +16,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }
 ureq = { version = "3", default-features = false, features = ["json", "gzip", "native-tls-no-default"] }
 native-tls = "0.2"
+openssl = "0.10"
 keyring = { version = "3", features = ["sync-secret-service", "crypto-openssl"] }
 tiny_http = "0.12"
 tungstenite = { version = "0.30", features = ["native-tls"] }
