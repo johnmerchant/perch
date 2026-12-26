@@ -45,6 +45,9 @@ mkdir -p "$XDG_CONFIG_HOME/perch"
 printf '[General]\nserverUrl=http://127.0.0.1:%s\ngridVideo=true\nshowTray=false\n' "$port" \
     > "$XDG_CONFIG_HOME/perch/perch.conf"
 export PERCH_INSTANCE=-taskbar-check QT_FORCE_STDERR_LOGGING=1
+utc_hour=$(date -u +%-H)
+zone_where_it_is_midday=$(printf 'Etc/GMT%+d' $((utc_hour - 12)))
+export TZ=$zone_where_it_is_midday
 
 heard=$work/heard.log
 dbus-monitor "type='signal',interface='com.canonical.Unity.LauncherEntry'" \
