@@ -59,6 +59,10 @@ impl Album {
         let file = client_object::cache_dir()
             .join("watch")
             .join(format!("{:016x}.json", hasher.finish()));
+        Self::kept_in(file)
+    }
+
+    fn kept_in(file: PathBuf) -> Album {
         Album {
             views: Views::parse(&std::fs::read_to_string(&file).unwrap_or_default()),
             saved: None,
@@ -69,9 +73,24 @@ impl Album {
         }
     }
 
-    pub fn accept(&mut self, camera: &str) {
-        self.views.accept(camera);
-        self.saved = None;
+    pub fn accept(&mut self, cameras: &[String]) {
+        if cameras.is_empty() {
+            return;
+        }
+        for camera in cameras {
+            self.views.accept(camera);
+        }
+        self.save_or_try_again_after_the_next_look();
+    }
+
+    fn save_or_try_again_after_the_next_look(&mut self) {
+        self.saved = match self.save() {
+            Ok(()) => Some(Instant::now()),
+            Err(e) => {
+                log::warn!("the cameras' usual views were not saved: {e}");
+                None
+            }
+        };
     }
 
     pub fn look(&mut self, plan: &Plan, session: &Session) -> Vec<(String, Seen)> {
@@ -98,10 +117,7 @@ impl Album {
                 .saved
                 .is_none_or(|t| t.elapsed() >= SAVE_USUAL_VIEWS_EVERY)
         {
-            self.saved = Some(Instant::now());
-            if let Err(e) = self.save() {
-                log::warn!("the cameras' usual views were not saved: {e}");
-            }
+            self.save_or_try_again_after_the_next_look();
         }
         out
     }
@@ -142,6 +158,13 @@ impl Drop for Album {
         if has_views_worth_keeping {
             let _ = self.save();
         }
+    }
+}
+
+pub fn accept_what_was_asked(plan: &Mutex<Plan>, album: Option<&mut Album>) {
+    if let Some(album) = album {
+        let accepted = std::mem::take(&mut crate::sync::lock(plan).accepted);
+        album.accept(&accepted);
     }
 }
 
@@ -203,5 +226,49 @@ mod tests {
         offer("front", b"picture");
         assert_eq!(wanted("/api/front/latest.webp"), None);
         crate::sync::lock(&OFFERS).clear();
+    }
+
+    #[test]
+    fn a_new_view_is_kept_even_if_perch_ends_at_once() {
+        let folder = std::env::temp_dir().join(format!("perch-views-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        let file = folder.join("watch").join("views.json");
+        let mut album = Album::kept_in(file.clone());
+        let picture = |shade: u8| Picture {
+            grey: vec![shade; crate::view::W * crate::view::H],
+            colour: 50.0,
+            source: "own 108".into(),
+            hash: u64::from(shade),
+        };
+        let judged = Look {
+            covered: false,
+            moved: true,
+        };
+        for (shade, time) in [(90, 1000.0), (200, 1180.0)] {
+            let when = When {
+                time,
+                day: 1,
+                hour: 12,
+            };
+            album.views.look("front", picture(shade), when, judged);
+        }
+        let new_view = "c8".repeat(crate::view::W * crate::view::H);
+        let plan = Mutex::new(Plan {
+            accepted: vec!["front".into()],
+            ..Plan::default()
+        });
+
+        accept_what_was_asked(&plan, None);
+        assert_eq!(crate::sync::lock(&plan).accepted, ["front"]);
+        assert!(!file.exists());
+
+        accept_what_was_asked(&plan, Some(&mut album));
+        assert!(crate::sync::lock(&plan).accepted.is_empty());
+        let on_disk_with_the_album_still_open: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        let views = &on_disk_with_the_album_still_open["front"]["colour"];
+        assert_eq!(views.as_array().map(Vec::len), Some(1));
+        assert_eq!(views[0]["grey"], new_view);
+        let _ = std::fs::remove_dir_all(&folder);
     }
 }

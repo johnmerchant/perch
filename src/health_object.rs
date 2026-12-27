@@ -101,7 +101,7 @@ pub mod qobject {
 }
 
 use crate::health::{self, Cameras, History, Monitor};
-use crate::pictures::{Album, Plan};
+use crate::pictures::{accept_what_was_asked, Album, Plan};
 use crate::variant::{from_variant, to_variant};
 use crate::view::{Look, Seen};
 use crate::watch::{self, Checks, Watch};
@@ -290,6 +290,7 @@ impl cxx_qt::Initialize for qobject::FrigateHealth {
                     }
                     let mut waited = Duration::ZERO;
                     while waited < every && !shared.read_now.swap(false, Ordering::Relaxed) {
+                        accept_what_was_asked(&shared.plan, album.as_mut().map(|(_, a)| a));
                         std::thread::sleep(Duration::from_millis(250));
                         waited += Duration::from_millis(250);
                     }
@@ -330,6 +331,9 @@ fn look_at_cameras(
         now
     };
     if !plan.wanted {
+        if let Some((_, album)) = album {
+            album.accept(&plan.accepted);
+        }
         *album = None;
         return Vec::new();
     }
@@ -340,9 +344,7 @@ fn look_at_cameras(
     let Some((_, album)) = album else {
         return Vec::new();
     };
-    for camera in &plan.accepted {
-        album.accept(camera);
-    }
+    album.accept(&plan.accepted);
     album.look(&plan, s)
 }
 
@@ -572,7 +574,12 @@ impl qobject::FrigateHealth {
             .then(|| r.monitor.storage(free_mib, threshold_mib))
             .flatten();
         let checks = self.checks();
-        *crate::sync::lock(&self.rust().shared.plan) = self.plan(&checks);
+        let next = self.plan(&checks);
+        {
+            let mut plan = crate::sync::lock(&self.rust().shared.plan);
+            let accepted = std::mem::take(&mut plan.accepted);
+            *plan = Plan { accepted, ..next };
+        }
         if let Some(free_mib) = low_unless_it_waits_for_resume {
             self.as_mut().set_notice_kind(QString::from("storage"));
             self.as_mut().set_notice_free(free_mib);
@@ -584,12 +591,10 @@ impl qobject::FrigateHealth {
     fn plan(&self, checks: &Checks) -> Plan {
         let r = self.rust();
         let fetch = checks.covered || checks.moved;
-        let accepted = crate::sync::lock(&r.shared.plan).accepted.clone();
         let wanted = fetch || checks.frames;
         if !wanted || Watch::starting(&r.latest) {
             return Plan {
                 wanted,
-                accepted,
                 ..Plan::default()
             };
         }
@@ -612,7 +617,7 @@ impl qobject::FrigateHealth {
                 })
                 .collect(),
             fetch,
-            accepted,
+            ..Plan::default()
         }
     }
 
