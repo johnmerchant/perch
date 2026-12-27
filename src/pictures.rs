@@ -263,7 +263,7 @@ mod tests {
         assert!(!file.exists());
 
         accept_what_was_asked(&plan, Some(&mut album));
-        assert!(crate::sync::lock(&plan).accepted.is_empty());
+        assert_eq!(crate::sync::lock(&plan).accepted, Vec::<String>::new());
         let on_disk_with_the_album_still_open: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
         let views = &on_disk_with_the_album_still_open["front"]["colour"];
