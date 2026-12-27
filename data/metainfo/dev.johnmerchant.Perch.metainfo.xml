@@ -81,6 +81,14 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.4.2" date="2026-12-27">
+      <description>
+        <ul>
+          <li>When a camera has moved and you choose Keep New View, Perch remembers it even if you quit straight after.</li>
+          <li>Newer libraries, among them the one for secure connections.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.4.1" date="2026-12-26">
       <description>
         <ul>
