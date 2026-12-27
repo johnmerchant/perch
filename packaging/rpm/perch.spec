@@ -96,6 +96,7 @@ appstreamcli validate --no-net %{buildroot}%{_datadir}/metainfo/dev.johnmerchant
 %changelog
 * Sun Dec 27 2026 John Merchant <john@johnmerchant.dev> - 0.4.2-1
 - Keep New View is kept, even if Perch quits straight after
+- Newer openssl and rustix libraries
 
 * Sat Dec 26 2026 John Merchant <john@johnmerchant.dev> - 0.4.1-1
 - Local copies: never delete a file of your own put in a clip's place

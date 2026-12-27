@@ -85,6 +85,7 @@
       <description>
         <ul>
           <li>When a camera has moved and you choose Keep New View, Perch remembers it even if you quit straight after.</li>
+          <li>Newer libraries, among them the one for secure connections.</li>
         </ul>
       </description>
     </release>
