@@ -1848,14 +1848,14 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/openssl/openssl-0.10.82.crate",
-        "sha256": "4de8111e94a56adca7ebfe6c365b6d42f99deb69b74b6becacd4204e2f193aa2",
-        "dest": "cargo/vendor/openssl-0.10.82"
+        "url": "https://static.crates.io/crates/openssl/openssl-0.10.83.crate",
+        "sha256": "5afbb421262f92493420c49d81f59a59357241666f42859ed77403785685df51",
+        "dest": "cargo/vendor/openssl-0.10.83"
     },
     {
         "type": "inline",
-        "contents": "{\"package\": \"4de8111e94a56adca7ebfe6c365b6d42f99deb69b74b6becacd4204e2f193aa2\", \"files\": {}}",
-        "dest": "cargo/vendor/openssl-0.10.82",
+        "contents": "{\"package\": \"5afbb421262f92493420c49d81f59a59357241666f42859ed77403785685df51\", \"files\": {}}",
+        "dest": "cargo/vendor/openssl-0.10.83",
         "dest-filename": ".cargo-checksum.json"
     },
     {
@@ -1887,14 +1887,14 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/openssl-sys/openssl-sys-0.9.118.crate",
-        "sha256": "19c413d6ec9ebaf5e1c829d355cb3e9f783778d700f135be0921d52fce3c60ae",
-        "dest": "cargo/vendor/openssl-sys-0.9.118"
+        "url": "https://static.crates.io/crates/openssl-sys/openssl-sys-0.9.119.crate",
+        "sha256": "22848cd05d6e4ca75458b03a9723dfec6c9d8827032e53a0d1dc32f2a6e06608",
+        "dest": "cargo/vendor/openssl-sys-0.9.119"
     },
     {
         "type": "inline",
-        "contents": "{\"package\": \"19c413d6ec9ebaf5e1c829d355cb3e9f783778d700f135be0921d52fce3c60ae\", \"files\": {}}",
-        "dest": "cargo/vendor/openssl-sys-0.9.118",
+        "contents": "{\"package\": \"22848cd05d6e4ca75458b03a9723dfec6c9d8827032e53a0d1dc32f2a6e06608\", \"files\": {}}",
+        "dest": "cargo/vendor/openssl-sys-0.9.119",
         "dest-filename": ".cargo-checksum.json"
     },
     {
@@ -2238,14 +2238,14 @@
     {
         "type": "archive",
         "archive-type": "tar-gzip",
-        "url": "https://static.crates.io/crates/rustix/rustix-1.1.6.crate",
-        "sha256": "e5e76742e5294153d4dde1207dbec5bdd81eef6fabdc0d2118babadabfd858aa",
-        "dest": "cargo/vendor/rustix-1.1.6"
+        "url": "https://static.crates.io/crates/rustix/rustix-1.1.7.crate",
+        "sha256": "78fc28619c8989d5a51b5e9d2aa50debdfbb0ede0659b117f31a1bf800072f51",
+        "dest": "cargo/vendor/rustix-1.1.7"
     },
     {
         "type": "inline",
-        "contents": "{\"package\": \"e5e76742e5294153d4dde1207dbec5bdd81eef6fabdc0d2118babadabfd858aa\", \"files\": {}}",
-        "dest": "cargo/vendor/rustix-1.1.6",
+        "contents": "{\"package\": \"78fc28619c8989d5a51b5e9d2aa50debdfbb0ede0659b117f31a1bf800072f51\", \"files\": {}}",
+        "dest": "cargo/vendor/rustix-1.1.7",
         "dest-filename": ".cargo-checksum.json"
     },
     {
