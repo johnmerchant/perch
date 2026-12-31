@@ -28,7 +28,12 @@
           pname = "perch";
           version = (builtins.fromTOML (builtins.readFile ./Cargo.toml)).package.version;
           src = pkgs.lib.cleanSource ./.;
-          cargoLock.lockFile = ./Cargo.lock;
+          cargoLock = {
+            lockFile = ./Cargo.lock;
+            outputHashes = {
+              "iana-time-zone-0.1.65" = "sha256-d4l99JSSg+At++BeAIDfO2xf+Wcd8eUS19Xop8xcSgk=";
+            };
+          };
           nativeBuildInputs = [ pkgs.kdePackages.wrapQtAppsHook (qtEnv pkgs) pkgs.pkg-config ];
           buildInputs = qtDeps pkgs ++ [ pkgs.openssl pkgs.dbus ];
           preBuild = ''
