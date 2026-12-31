@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           perch
-Version:        %{!?perch_version:0.4.3}%{?perch_version}
+Version:        %{!?perch_version:0.4.4}%{?perch_version}
 Release:        1%{?dist}
 Summary:        Desktop client for the Frigate NVR
 License:        GPL-3.0-or-later
@@ -94,6 +94,10 @@ appstreamcli validate --no-net %{buildroot}%{_datadir}/metainfo/dev.johnmerchant
 %{_datadir}/icons/hicolor/*/apps/dev.johnmerchant.Perch*
 
 %changelog
+* Fri Jan 01 2027 John Merchant <john@johnmerchant.dev> - 0.4.4-1
+- Use established libraries for URLs, headers, cookies, dates, version checks, hex, folders and time zones
+- Ignore malformed saved camera view data
+
 * Thu Dec 31 2026 John Merchant <john@johnmerchant.dev> - 0.4.3-1
 - Newer libraries, including security fixes for the local web server and password store
 
