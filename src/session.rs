@@ -343,32 +343,36 @@ impl std::fmt::Display for Unauthorized {
 }
 impl std::error::Error for Unauthorized {}
 
-fn keyring_entry(base: &str, user: &str) -> Option<keyring::Entry> {
-    keyring::Entry::new(KEYRING_SERVICE, &format!("{user}@{}", origin(base))).ok()
+fn keyring_entry(account: &str) -> Option<keyring_core::Entry> {
+    let store: Arc<keyring_core::CredentialStore> =
+        dbus_secret_service_keyring_store::Store::new().ok()?;
+    keyring_core::Entry::new_in_store(&store, KEYRING_SERVICE, account).ok()
 }
 
 pub fn saved_password(base: &str, user: &str) -> Option<String> {
     if user.is_empty() {
         return None;
     }
-    keyring_entry(base, user)?.get_password().ok()
+    keyring_entry(&format!("{user}@{}", origin(base)))?
+        .get_password()
+        .ok()
 }
 
 pub fn save_password(base: &str, user: &str, password: &str) -> Result<(), BoxError> {
-    keyring_entry(base, user)
+    keyring_entry(&format!("{user}@{}", origin(base)))
         .ok_or("no secret store")?
         .set_password(password)
         .map_err(Into::into)
 }
 
 pub fn forget_password(base: &str, user: &str) {
-    if let Some(e) = keyring_entry(base, user) {
+    if let Some(e) = keyring_entry(&format!("{user}@{}", origin(base))) {
         let _ = e.delete_credential();
     }
 }
 
-fn headers_entry(id: &str) -> Option<keyring::Entry> {
-    keyring::Entry::new(KEYRING_SERVICE, &format!("headers@{id}")).ok()
+fn headers_entry(id: &str) -> Option<keyring_core::Entry> {
+    keyring_entry(&format!("headers@{id}"))
 }
 
 pub fn saved_headers(id: &str) -> String {
@@ -381,7 +385,7 @@ pub fn save_headers(id: &str, text: &str) -> Result<(), BoxError> {
     let entry = headers_entry(id).ok_or("no secret store")?;
     if text.is_empty() {
         match entry.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Ok(()) | Err(keyring_core::Error::NoEntry) => Ok(()),
             Err(e) => Err(e.into()),
         }
     } else {
