@@ -27,12 +27,12 @@ pub fn time_zone_name_or_utc() -> String {
         let tz = tz.trim_start_matches(':');
         zone_in(tz).or_else(|| (tz.contains('/') && is_zone(tz)).then(|| tz.to_owned()))
     });
-    set.or_else(|| zone_in(std::fs::read_link("/etc/localtime").ok()?.to_str()?))
-        .or_else(|| {
-            let name = std::fs::read_to_string("/etc/timezone").ok()?;
-            is_zone(name.trim()).then(|| name.trim().to_owned())
-        })
-        .unwrap_or_else(|| "utc".to_owned())
+    set.or_else(|| {
+        iana_time_zone::get_timezone()
+            .ok()
+            .filter(|name| is_zone(name))
+    })
+    .unwrap_or_else(|| "utc".to_owned())
 }
 
 pub fn days(answer: &Value) -> (Vec<Value>, usize, usize) {
@@ -52,7 +52,10 @@ pub fn days(answer: &Value) -> (Vec<Value>, usize, usize) {
     let mut day = *first;
     while day <= *last && all.len() < MOST_DAYS_COUNTED {
         all.push(day);
-        day = period::next_day(day);
+        let Some(next) = period::next_day(day) else {
+            break;
+        };
+        day = next;
     }
     let rows = all
         .iter()

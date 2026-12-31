@@ -396,10 +396,11 @@ pub fn save_headers(id: &str, text: &str) -> Result<(), BoxError> {
 fn token_from_cookies<'a>(cookies: impl Iterator<Item = &'a str>) -> Option<String> {
     let pairs: Vec<(String, String)> = cookies
         .filter_map(|c| {
-            let (name, value) = c.split(';').next()?.split_once('=')?;
-            Some((name.trim().to_owned(), value.trim().to_owned()))
+            let cookie = cookie::Cookie::parse(c.trim()).ok()?;
+            let name = cookie.name().trim().to_owned();
+            let value = cookie.value().trim().to_owned();
+            (!value.is_empty()).then_some((name, value))
         })
-        .filter(|(_, v)| !v.is_empty())
         .collect();
     pairs
         .iter()
@@ -410,6 +411,12 @@ fn token_from_cookies<'a>(cookies: impl Iterator<Item = &'a str>) -> Option<Stri
 
 pub fn origin(base: &str) -> String {
     let base = normalize_base(base);
+    if let Ok(url) = url::Url::parse(&base) {
+        let origin = url.origin().ascii_serialization();
+        if origin != "null" {
+            return origin;
+        }
+    }
     match base.split_once("://") {
         Some((scheme, rest)) => format!("{scheme}://{}", rest.split('/').next().unwrap_or(rest)),
         None => base,
@@ -418,11 +425,14 @@ pub fn origin(base: &str) -> String {
 
 pub fn normalize_base(base: &str) -> String {
     let base = base.trim().trim_end_matches('/');
-    if base.contains("://") {
+    let candidate = if base.contains("://") {
         base.to_owned()
     } else {
         format!("http://{base}")
-    }
+    };
+    url::Url::parse(&candidate).map_or(candidate, |url| {
+        url.as_str().trim_end_matches('/').to_owned()
+    })
 }
 
 #[cfg(test)]

@@ -85,11 +85,11 @@ use crate::client_object::{http, http_json, success};
 use crate::frigate::{self, encode};
 use crate::session;
 use crate::variant::{string_list, to_variant};
-use core::fmt::Write as _;
 use core::pin::Pin;
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{QString, QStringList, QVariant};
 use serde_json::{json, Map, Value};
+use ureq::unversioned::multipart::{Form, Part};
 
 const UNNAMED_FACES_FOLDER: &str = "train";
 const MAX_UNKNOWN_SHOWN: usize = 200;
@@ -221,15 +221,7 @@ pub fn person(faces: &Map<String, Value>, name: &str, seen: &(f64, String)) -> V
 }
 
 pub fn at_least(version: &str, major: u64, minor: u64) -> bool {
-    let mut parts = version
-        .trim()
-        .trim_start_matches('v')
-        .split(['.', '-'])
-        .map(|p| p.parse::<u64>().ok());
-    match (parts.next().flatten(), parts.next().flatten()) {
-        (Some(a), Some(b)) => (a, b) >= (major, minor),
-        _ => false,
-    }
+    crate::version::at_least(version, major, minor)
 }
 
 pub fn clean_name(name: &str) -> Option<String> {
@@ -249,44 +241,37 @@ pub fn failure(status: i32, text: &str) -> String {
     }
 }
 
-pub fn multipart(file_name: &str, data: &[u8], boundary: &str) -> (Vec<u8>, String) {
+pub fn multipart(file_name: &str, data: &[u8]) -> (Vec<u8>, String) {
     let safe: String = file_name
         .chars()
         .filter(|c| !matches!(c, '"' | '\r' | '\n' | '\\'))
         .collect();
-    let kind = match safe.rsplit_once('.').map(|(_, e)| e.to_lowercase()) {
-        Some(e) if e == "png" => "image/png",
-        Some(e) if e == "webp" => "image/webp",
-        _ => "image/jpeg",
-    };
-    let mut body = format!(
-        "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{safe}\"\r\n\
-         Content-Type: {kind}\r\n\r\n"
-    )
-    .into_bytes();
-    body.extend_from_slice(data);
-    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    let kind = mime_guess::from_path(&safe)
+        .first_raw()
+        .filter(|kind| kind.starts_with("image/"))
+        .unwrap_or("image/jpeg");
+    let make_part = || Part::bytes(data).file_name(&safe);
+    let part = make_part().mime_str(kind).unwrap_or_else(|_| make_part());
+    let mut form = Form::new().part("file", part);
+    let boundary = form.boundary().to_owned();
+    let mut body = Vec::new();
+    if std::io::Read::read_to_end(&mut form, &mut body).is_err() {
+        body.clear();
+    }
     (body, format!("multipart/form-data; boundary={boundary}"))
 }
 
 fn upload_image(name: &str, local: &str) -> (i32, String) {
-    let local = local.strip_prefix("file://").unwrap_or(local);
-    let local = crate::proxy::percent_decode(local);
+    let local = crate::urls::local_path(local);
     let data = match std::fs::read(&local) {
         Ok(d) => d,
-        Err(e) => return (0, format!("Could not read {local}: {e}")),
+        Err(e) => return (0, format!("Could not read {}: {e}", local.display())),
     };
-    let file_name = std::path::Path::new(&local).file_name().map_or_else(
+    let file_name = local.file_name().map_or_else(
         || "face.jpg".to_owned(),
         |n| n.to_string_lossy().into_owned(),
     );
-    let mut nonce = [0u8; 12];
-    let _ = getrandom::fill(&mut nonce);
-    let boundary = nonce.iter().fold(String::new(), |mut s, b| {
-        let _ = write!(s, "{b:02x}");
-        s
-    });
-    let (body, kind) = multipart(&file_name, &data, &format!("perch{boundary}"));
+    let (body, kind) = multipart(&file_name, &data);
     let Some(s) = session::current() else {
         return (0, "Not connected.".to_owned());
     };
@@ -621,12 +606,15 @@ mod tests {
 
     #[test]
     fn uploads_are_multipart() {
-        let (body, kind) = multipart("me\".PNG", b"\x89PNG", "b0");
-        assert_eq!(kind, "multipart/form-data; boundary=b0");
+        let (body, kind) = multipart("me\".PNG", b"\x89PNG");
+        let boundary = kind.strip_prefix("multipart/form-data; boundary=").unwrap();
+        assert_ne!(boundary, "");
         let text = String::from_utf8_lossy(&body);
-        assert!(text.starts_with(
-            "--b0\r\nContent-Disposition: form-data; name=\"file\"; filename=\"me.PNG\"\r\n"
-        ));
-        assert!(text.contains("Content-Type: image/png\r\n\r\n\u{FFFD}PNG\r\n--b0--\r\n"));
+        assert!(text.starts_with(&format!(
+            "--{boundary}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"me.PNG\"\r\n"
+        )));
+        assert!(text.contains(&format!(
+            "Content-Type: image/png\r\n\r\n\u{FFFD}PNG\r\n--{boundary}--\r\n"
+        )));
     }
 }

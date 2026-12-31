@@ -126,7 +126,6 @@ use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{QString, QVariant};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
-use std::path::PathBuf;
 use std::time::Duration;
 
 const TYPING_PAUSE: Duration = Duration::from_millis(400);
@@ -426,7 +425,7 @@ impl qobject::ExportLibrary {
             return;
         }
         let folder = folder.to_string();
-        let dir = PathBuf::from(folder.strip_prefix("file://").unwrap_or(&folder));
+        let dir = crate::urls::local_path(&folder);
         let taken: BTreeSet<String> = std::fs::read_dir(&dir)
             .map(|d| {
                 d.flatten()
@@ -441,7 +440,7 @@ impl qobject::ExportLibrary {
         self.as_mut().set_download_total(i32_of(files.len()));
         self.as_mut().set_download_done(0);
         self.as_mut().set_downloading(true);
-        let url = QString::from(format!("file://{}", dir.display()).as_str());
+        let url = QString::from(crate::urls::file_url(&dir).as_str());
         let qt_thread = self.qt_thread();
         std::thread::spawn(move || {
             let mut failed = Vec::new();

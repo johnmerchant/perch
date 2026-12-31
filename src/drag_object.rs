@@ -136,14 +136,11 @@ fn review_source(item: &Value, camera: &str, what: &str) -> Option<Source> {
     })
 }
 
-fn file_url(file: &Path) -> String {
-    let path = file.to_string_lossy();
-    let parts: Vec<String> = path.split('/').map(frigate::encode).collect();
-    format!("file://{}", parts.join("/"))
-}
-
 fn mime(file: &Path, portal_key: Option<&str>) -> Vec<(&'static str, String)> {
-    let mut data = vec![("text/uri-list", format!("{}\r\n", file_url(file)))];
+    let mut data = vec![(
+        "text/uri-list",
+        format!("{}\r\n", crate::urls::file_url(file)),
+    )];
     if let Some(key) = portal_key {
         data.push(("application/vnd.portal.filetransfer", key.to_owned()));
     }

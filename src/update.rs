@@ -27,16 +27,13 @@ pub fn source() -> Option<String> {
     (!test_copy && !packaged()).then(|| LATEST_ON_GITHUB.to_owned())
 }
 
-fn release_numbers(version: &str) -> Option<[u32; 3]> {
-    let mut parts = version.strip_prefix('v').unwrap_or(version).split('.');
-    let mut next = || parts.next()?.parse().ok();
-    let parsed = [next()?, next()?, next()?];
-    parts.next().is_none().then_some(parsed)
+fn release_numbers(version: &str) -> Option<semver::Version> {
+    crate::version::stable(version)
 }
 
 fn version_if_newer(tag: &str, current: &str) -> Option<String> {
     let (latest, current) = (release_numbers(tag)?, release_numbers(current)?);
-    (latest > current).then(|| latest.map(|n| n.to_string()).join("."))
+    (latest > current).then(|| format!("{}.{}.{}", latest.major, latest.minor, latest.patch))
 }
 
 pub fn newer_release(url: &str) -> Result<Option<String>, BoxError> {

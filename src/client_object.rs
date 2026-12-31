@@ -691,10 +691,13 @@ fn carry_password_over(old: &servers::Server, new: &servers::Server) {
 }
 
 fn autostart_dir() -> Option<PathBuf> {
-    let config = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
-    Some(config.join("autostart"))
+    use etcetera::BaseStrategy as _;
+    Some(
+        etcetera::choose_base_strategy()
+            .ok()?
+            .config_dir()
+            .join("autostart"),
+    )
 }
 
 fn autostart_file() -> Option<PathBuf> {
@@ -718,10 +721,9 @@ pub fn migrate_autostart() {
 }
 
 pub fn cache_dir() -> PathBuf {
-    std::env::var_os("XDG_CACHE_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
-        .unwrap_or_else(std::env::temp_dir)
+    use etcetera::BaseStrategy as _;
+    etcetera::choose_base_strategy()
+        .map_or_else(|_| std::env::temp_dir(), |strategy| strategy.cache_dir())
         .join("perch")
 }
 
@@ -1302,7 +1304,7 @@ impl qobject::FrigateClient {
         let _ = std::fs::create_dir_all(&dir);
         prune_shared();
         let file = dir.join(safe_file_name(&name.to_string()));
-        QString::from(format!("file://{}", file.display()).as_str())
+        QString::from(crate::urls::file_url(&file).as_str())
     }
 
     pub fn cancel_request(&self, id: i32) {
@@ -2083,7 +2085,7 @@ fn cached_thumbnail_url(review: &Value) -> Option<String> {
     if !dest.exists() {
         session::current()?.download(&path, &dest).ok()?;
     }
-    Some(format!("file://{}", dest.display()))
+    Some(crate::urls::file_url(&dest))
 }
 
 #[cfg(test)]
