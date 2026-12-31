@@ -77,7 +77,13 @@ jobs:
         with:
           persist-credentials: false
       - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - run: nix flake check --no-build --all-systems
       - run: nix build --print-build-logs
+      - name: Smoke test the Nix package
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends dbus
+          PERCH=result/bin/perch packaging/smoke-test.sh
 
   cargo-sources:
     name: Flatpak cargo sources match Cargo.lock

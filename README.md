@@ -1,5 +1,10 @@
 # Perch
 
+[![CI](https://github.com/johnmerchant/perch/actions/workflows/ci.yml/badge.svg)](https://github.com/johnmerchant/perch/actions/workflows/ci.yml)
+[![Security](https://github.com/johnmerchant/perch/actions/workflows/security.yml/badge.svg)](https://github.com/johnmerchant/perch/actions/workflows/security.yml)
+[![Release](https://img.shields.io/github/v/release/johnmerchant/perch)](https://github.com/johnmerchant/perch/releases/latest)
+[![License](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](https://github.com/johnmerchant/perch/blob/main/LICENSE)
+
 A native desktop client for the [Frigate](https://frigate.video) NVR, built
 with Qt 6, Kirigami and Rust ([cxx-qt](https://github.com/KDAB/cxx-qt)), so it
 looks and behaves like any other KDE Plasma app:
