@@ -17,7 +17,8 @@ serde_json = { version = "1", features = ["preserve_order"] }
 ureq = { version = "3", default-features = false, features = ["json", "gzip", "native-tls-no-default"] }
 native-tls = "0.2"
 openssl = "0.10"
-keyring = { version = "3", features = ["sync-secret-service", "crypto-openssl"] }
+keyring-core = "1"
+dbus-secret-service-keyring-store = { version = "1", features = ["crypto-openssl"] }
 tiny_http = "0.12"
 tungstenite = { version = "0.30", features = ["native-tls"] }
 getrandom = "0.4"
