@@ -706,7 +706,7 @@ dependencies = [
 [[package]]
 name = "iana-time-zone"
 version = "0.1.65"
-source = "git+https://github.com/johnmerchant/iana-time-zone?branch=main#3339459fcb11290109798449371c7825a0e513b0"
+source = "git+https://github.com/johnmerchant/iana-time-zone?branch=main#d808ca5017e0bd1a6c5c944084ceff53185afa1a"
 dependencies = [
  "android_system_properties",
  "core-foundation-sys",
@@ -718,7 +718,7 @@ dependencies = [
 [[package]]
 name = "iana-time-zone-haiku"
 version = "0.1.2"
-source = "git+https://github.com/johnmerchant/iana-time-zone?branch=main#3339459fcb11290109798449371c7825a0e513b0"
+source = "git+https://github.com/johnmerchant/iana-time-zone?branch=main#d808ca5017e0bd1a6c5c944084ceff53185afa1a"
 dependencies = [
  "cc",
 ]
