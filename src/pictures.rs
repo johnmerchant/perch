@@ -2,6 +2,7 @@ use crate::session::Session;
 use crate::view::{Look, Picture, Seen, Views, When};
 use crate::{client_object, frigate, tray};
 use std::collections::{BTreeMap, HashMap};
+use std::io::Write as _;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
@@ -53,12 +54,10 @@ pub struct Album {
 
 impl Album {
     pub fn open(key: &str) -> Album {
-        use std::hash::{Hash, Hasher};
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        key.hash(&mut hasher);
+        let digest = openssl::sha::sha256(key.as_bytes());
         let file = client_object::cache_dir()
             .join("watch")
-            .join(format!("{:016x}.json", hasher.finish()));
+            .join(format!("{}.json", hex::encode(&digest[..8])));
         Self::kept_in(file)
     }
 
@@ -142,12 +141,16 @@ impl Album {
     }
 
     fn save(&self) -> std::io::Result<()> {
-        if let Some(dir) = self.file.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        let part = self.file.with_extension("part");
-        std::fs::write(&part, self.views.to_json())?;
-        std::fs::rename(part, &self.file)
+        let dir = self
+            .file
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| std::path::Path::new("."));
+        std::fs::create_dir_all(dir)?;
+        let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+        tmp.write_all(self.views.to_json().as_bytes())?;
+        tmp.persist(&self.file).map_err(|e| e.error)?;
+        Ok(())
     }
 }
 

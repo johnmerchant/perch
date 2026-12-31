@@ -245,11 +245,12 @@ impl Session {
         if !resp.status().is_success() {
             return Err(format!("HTTP {}", resp.status().as_u16()).into());
         }
-        if let Some(dir) = dest.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        let tmp = dest.with_extension("part");
-        let mut file = std::fs::File::create(&tmp)?;
+        let dir = dest
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| std::path::Path::new("."));
+        std::fs::create_dir_all(dir)?;
+        let mut file = tempfile::NamedTempFile::new_in(dir)?;
         let mut body = resp.into_body();
         let total = body.content_length();
         let mut reader = body.with_config().limit(u64::MAX).reader();
@@ -262,7 +263,7 @@ impl Session {
             done += n;
             progress(done, total);
         }
-        std::fs::rename(tmp, dest)?;
+        file.persist(dest).map_err(|e| e.error)?;
         Ok(())
     }
 

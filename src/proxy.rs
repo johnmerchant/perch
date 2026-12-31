@@ -263,17 +263,34 @@ impl Read for ChannelReader {
 fn byte_range(header: Option<&str>, len: u64) -> Option<(u64, u64)> {
     let last = len.checked_sub(1)?;
     let all = Some((0, last));
-    let Some((from, to)) = header
-        .and_then(|h| h.trim().strip_prefix("bytes="))
-        .and_then(|r| r.split_once('-'))
-    else {
+    let Some(header) = header else {
         return all;
     };
-    match (from.trim().parse::<u64>(), to.trim().parse::<u64>()) {
-        (Ok(from), Ok(to)) => (from <= to && from <= last).then(|| (from, to.min(last))),
-        (Ok(from), Err(_)) if to.trim().is_empty() => (from <= last).then_some((from, last)),
-        (Err(_), Ok(n)) if from.trim().is_empty() => (n > 0).then(|| (len.saturating_sub(n), last)),
-        _ => all,
+    match http_range::HttpRange::parse(header, len) {
+        Ok(ranges) if ranges.len() == 1 => {
+            let range = ranges[0];
+            Some((range.start, range.start + range.length - 1))
+        }
+        Ok(_) => all,
+        Err(http_range::HttpRangeParseError::NoOverlap) => None,
+        Err(http_range::HttpRangeParseError::InvalidRange) => {
+            let reversed = header
+                .trim()
+                .strip_prefix("bytes=")
+                .and_then(|r| r.split_once('-'))
+                .and_then(|(from, to)| {
+                    Some((
+                        from.trim().parse::<u64>().ok()?,
+                        to.trim().parse::<u64>().ok()?,
+                    ))
+                })
+                .is_some_and(|(from, to)| from > to);
+            if reversed {
+                None
+            } else {
+                all
+            }
+        }
     }
 }
 

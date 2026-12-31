@@ -84,12 +84,15 @@ impl Index {
     }
 
     fn save(&self, file: &Path) -> std::io::Result<()> {
-        if let Some(dir) = file.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        let tmp = file.with_extension("json.part");
-        std::fs::write(&tmp, serde_json::to_string(self)?)?;
-        std::fs::rename(tmp, file)
+        let dir = file
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        std::fs::create_dir_all(dir)?;
+        let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+        tmp.write_all(serde_json::to_string(self)?.as_bytes())?;
+        tmp.persist(file).map_err(|e| e.error)?;
+        Ok(())
     }
 }
 
@@ -154,13 +157,16 @@ fn expired_or_over_the_limit(
 }
 
 fn safe_in_a_file_name(text: &str) -> String {
+    let cleaned = sanitize_filename::sanitize_with_options(
+        text,
+        sanitize_filename::Options {
+            windows: false,
+            truncate: false,
+            replacement: "_",
+        },
+    );
     let mut out = String::new();
-    for c in text.chars() {
-        let c = if c.is_alphanumeric() || matches!(c, ' ' | '-' | ',') {
-            c
-        } else {
-            '_'
-        };
+    for c in cleaned.chars() {
         if out.len() + c.len_utf8() > 60 {
             break;
         }

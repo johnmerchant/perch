@@ -765,16 +765,18 @@ pub fn prune_shared() {
 }
 
 pub fn safe_file_name(name: &str) -> String {
-    let name: String = name
-        .chars()
-        .map(|c| {
-            if c.is_alphanumeric() || matches!(c, '.' | '-' | '_' | ' ') {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
+    let name = if name.chars().all(|c| c == '.') {
+        String::new()
+    } else {
+        sanitize_filename::sanitize_with_options(
+            name,
+            sanitize_filename::Options {
+                windows: false,
+                truncate: true,
+                replacement: "_",
+            },
+        )
+    };
     let name = name.trim_start_matches('.');
     if name.is_empty() { "perch" } else { name }.to_owned()
 }
