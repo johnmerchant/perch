@@ -31,7 +31,7 @@
           cargoLock = {
             lockFile = ./Cargo.lock;
             outputHashes = {
-              "iana-time-zone-0.1.65" = "sha256-t5E+s+SLZ1XuRj4KdZ22LdsSZmf4IO+sbFV+GeaVclE=";
+              "iana-time-zone-0.1.65" = "sha256-5tthjsbI36WCnoaxMa406Edx/ZLOf/r+w3Nl9csFSRQ=";
             };
           };
           nativeBuildInputs = [ pkgs.kdePackages.wrapQtAppsHook (qtEnv pkgs) pkgs.pkg-config ];

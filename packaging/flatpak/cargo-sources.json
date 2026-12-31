@@ -2,8 +2,8 @@
     {
         "type": "git",
         "url": "https://github.com/johnmerchant/iana-time-zone",
-        "commit": "d808ca5017e0bd1a6c5c944084ceff53185afa1a",
-        "dest": "flatpak-cargo/git/iana-time-zone-d808ca5"
+        "commit": "c867db57bf2cf4211a4c8a5eeaebb3c467a1bb4e",
+        "dest": "flatpak-cargo/git/iana-time-zone-c867db5"
     },
     {
         "type": "archive",
@@ -996,7 +996,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/iana-time-zone-d808ca5/.\" \"cargo/vendor/iana-time-zone\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/iana-time-zone-c867db5/.\" \"cargo/vendor/iana-time-zone\""
         ]
     },
     {
@@ -1014,7 +1014,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/iana-time-zone-d808ca5/haiku\" \"cargo/vendor/iana-time-zone-haiku\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/iana-time-zone-c867db5/haiku\" \"cargo/vendor/iana-time-zone-haiku\""
         ]
     },
     {
