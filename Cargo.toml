@@ -38,7 +38,7 @@ hex = "0.4"
 mime_guess = "2"
 which = "8"
 etcetera = "0.11"
-iana-time-zone = { version = "0.1.65", git = "https://github.com/johnmerchant/iana-time-zone", rev = "363c099e99f69b0b777ee1e1d0221414f08caf11", default-features = false }
+iana-time-zone = { version = "0.1.65", git = "https://github.com/johnmerchant/iana-time-zone", branch = "main", default-features = false }
 
 [build-dependencies]
 cxx-qt-build = "0.10"

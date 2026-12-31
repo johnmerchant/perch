@@ -2,8 +2,8 @@
     {
         "type": "git",
         "url": "https://github.com/johnmerchant/iana-time-zone",
-        "commit": "363c099e99f69b0b777ee1e1d0221414f08caf11",
-        "dest": "flatpak-cargo/git/iana-time-zone-363c099"
+        "commit": "9f757826d883d51e716eba2c8da9475693c87bd1",
+        "dest": "flatpak-cargo/git/iana-time-zone-9f75782"
     },
     {
         "type": "archive",
@@ -996,7 +996,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/iana-time-zone-363c099/.\" \"cargo/vendor/iana-time-zone\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/iana-time-zone-9f75782/.\" \"cargo/vendor/iana-time-zone\""
         ]
     },
     {
@@ -1014,7 +1014,7 @@
     {
         "type": "shell",
         "commands": [
-            "cp -r --reflink=auto \"flatpak-cargo/git/iana-time-zone-363c099/haiku\" \"cargo/vendor/iana-time-zone-haiku\""
+            "cp -r --reflink=auto \"flatpak-cargo/git/iana-time-zone-9f75782/haiku\" \"cargo/vendor/iana-time-zone-haiku\""
         ]
     },
     {
@@ -2929,7 +2929,7 @@
     },
     {
         "type": "inline",
-        "contents": "[source.vendored-sources]\ndirectory = \"cargo/vendor\"\n\n[source.crates-io]\nreplace-with = \"vendored-sources\"\n\n[source.\"https://github.com/johnmerchant/iana-time-zone\"]\ngit = \"https://github.com/johnmerchant/iana-time-zone\"\nreplace-with = \"vendored-sources\"\nrev = \"363c099e99f69b0b777ee1e1d0221414f08caf11\"\n",
+        "contents": "[source.vendored-sources]\ndirectory = \"cargo/vendor\"\n\n[source.crates-io]\nreplace-with = \"vendored-sources\"\n\n[source.\"https://github.com/johnmerchant/iana-time-zone\"]\ngit = \"https://github.com/johnmerchant/iana-time-zone\"\nreplace-with = \"vendored-sources\"\nbranch = \"main\"\n",
         "dest": "cargo",
         "dest-filename": "config"
     }
