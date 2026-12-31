@@ -2,8 +2,13 @@
 
 A native desktop client for the [Frigate](https://frigate.video) NVR, built
 with Qt 6, Kirigami and Rust ([cxx-qt](https://github.com/KDAB/cxx-qt)), so it
-looks and behaves like any other KDE Plasma app: Breeze styling, a sidebar,
-KWallet for the password, KNotifications for alerts, and a system tray icon.
+looks and behaves like any other KDE Plasma app:
+[Breeze](https://invent.kde.org/plasma/breeze) styling, a
+[Kirigami](https://invent.kde.org/frameworks/kirigami) sidebar,
+[KWallet](https://invent.kde.org/frameworks/kwallet) for the password,
+[KNotifications](https://invent.kde.org/frameworks/knotifications) for alerts,
+and a [Plasma system tray](https://invent.kde.org/plasma/plasma-workspace)
+icon.
 
 ![The live grid: three cameras showing test patterns](docs/screenshots/live.png)
 
