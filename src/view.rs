@@ -503,7 +503,7 @@ impl Camera {
         let views = |i: usize| -> Vec<Value> {
             self.views[i]
                 .iter()
-                .map(|u| json!({"grey": hex(&u.grey), "matched": u.matched_at}))
+                .map(|u| json!({"grey": hex::encode(&u.grey), "matched": u.matched_at}))
                 .collect()
         };
         let detail = |i: usize| self.detail[i].map(|d| json!([d.all, d.best_part]));
@@ -522,7 +522,9 @@ impl Camera {
                 .into_iter()
                 .flatten()
                 .filter_map(|u| {
-                    let grey = unhex(u["grey"].as_str()?).filter(|g| g.len() == W * H)?;
+                    let grey = hex::decode(u["grey"].as_str()?)
+                        .ok()
+                        .filter(|g| g.len() == W * H)?;
                     Some(Usual {
                         structure: structure(&grey),
                         grey,
@@ -556,21 +558,6 @@ impl Camera {
             ..Camera::default()
         }
     }
-}
-
-fn hex(bytes: &[u8]) -> String {
-    use std::fmt::Write as _;
-    bytes.iter().fold(String::new(), |mut s, b| {
-        let _ = write!(s, "{b:02x}");
-        s
-    })
-}
-
-fn unhex(s: &str) -> Option<Vec<u8>> {
-    s.as_bytes()
-        .chunks(2)
-        .map(|c| u8::from_str_radix(std::str::from_utf8(c).ok()?, 16).ok())
-        .collect()
 }
 
 #[derive(Default)]

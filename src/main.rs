@@ -71,7 +71,9 @@ mod timeline;
 mod tray;
 mod update;
 mod update_object;
+mod urls;
 mod variant;
+mod version;
 mod view;
 mod watch;
 

@@ -1,4 +1,5 @@
 use cxx_qt_lib::{DateFormat, QDateTime, QString};
+use time::{Date, Month, Time};
 
 type YearMonthDay = (i32, u32, u32);
 type HourMinuteSecond = (u32, u32, u32);
@@ -16,7 +17,23 @@ pub fn time_of_day(text: &str) -> Option<HourMinuteSecond> {
         }
     };
     let time = (next(23, true)?, next(59, true)?, next(59, false)?);
-    parts.next().is_none().then_some(time)
+    if parts.next().is_some() {
+        return None;
+    }
+    Time::from_hms(
+        u8::try_from(time.0).ok()?,
+        u8::try_from(time.1).ok()?,
+        u8::try_from(time.2).ok()?,
+    )
+    .ok()?;
+    Some(time)
+}
+
+fn date_from((year, month, day): YearMonthDay) -> Option<Date> {
+    let month = u8::try_from(month)
+        .ok()
+        .and_then(|m| Month::try_from(m).ok())?;
+    Date::from_calendar_date(year, month, u8::try_from(day).ok()?).ok()
 }
 
 pub fn date(text: &str) -> Option<YearMonthDay> {
@@ -27,27 +44,17 @@ pub fn date(text: &str) -> Option<YearMonthDay> {
     if parts.next().is_some() || !(1970..=9999).contains(&year) {
         return None;
     }
-    ((1..=12).contains(&month) && (1..=days_in(year, month)).contains(&day))
-        .then_some((year, month, day))
+    date_from((year, month, day))?;
+    Some((year, month, day))
 }
 
-fn days_in(year: i32, month: u32) -> u32 {
-    match month {
-        2 if (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 => 29,
-        2 => 28,
-        4 | 6 | 9 | 11 => 30,
-        _ => 31,
-    }
-}
-
-pub fn next_day((y, m, d): YearMonthDay) -> YearMonthDay {
-    if d < days_in(y, m) {
-        (y, m, d + 1)
-    } else if m < 12 {
-        (y, m + 1, 1)
-    } else {
-        (y + 1, 1, 1)
-    }
+pub fn next_day(day: YearMonthDay) -> Option<YearMonthDay> {
+    let next = date_from(day)?.next_day()?;
+    Some((
+        next.year(),
+        u32::from(u8::from(next.month())),
+        u32::from(next.day()),
+    ))
 }
 
 fn local_iso((year, month, day): YearMonthDay, (hour, min, sec): HourMinuteSecond) -> String {
@@ -57,7 +64,7 @@ fn local_iso((year, month, day): YearMonthDay, (hour, min, sec): HourMinuteSecon
 pub fn period(day: &str, from: &str, to: &str) -> Option<(String, String)> {
     let day = date(day)?;
     let (from, to) = (time_of_day(from)?, time_of_day(to)?);
-    let end_day = if to <= from { next_day(day) } else { day };
+    let end_day = if to <= from { next_day(day)? } else { day };
     Some((local_iso(day, from), local_iso(end_day, to)))
 }
 

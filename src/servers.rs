@@ -1,6 +1,6 @@
 use crate::session;
+use http::header::{HeaderName, HeaderValue};
 use serde::{Deserialize, Serialize};
-use std::fmt::Write as _;
 use std::path::PathBuf;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -118,10 +118,14 @@ impl Servers {
 }
 
 fn file() -> Option<PathBuf> {
-    let config = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))?;
-    Some(config.join("perch").join("servers.json"))
+    use etcetera::BaseStrategy as _;
+    Some(
+        etcetera::choose_base_strategy()
+            .ok()?
+            .config_dir()
+            .join("perch")
+            .join("servers.json"),
+    )
 }
 
 pub fn load() -> (Servers, bool) {
@@ -153,10 +157,7 @@ pub fn new_id() -> String {
             .unwrap_or_default()
             .to_le_bytes();
     }
-    bytes.iter().fold(String::new(), |mut s, b| {
-        let _ = write!(s, "{b:02x}");
-        s
-    })
+    hex::encode(bytes)
 }
 
 pub fn host(base: &str) -> String {
@@ -188,11 +189,13 @@ pub fn parse_headers(text: &str) -> Result<Vec<(String, String)>, String> {
             return Err(format!("Header line {} needs a colon: Name: value", n + 1));
         };
         let (name, value) = (name.trim(), value.trim());
-        let token = |c: char| c.is_ascii_alphanumeric() || "!#$%&'*+-.^_`|~".contains(c);
-        if name.is_empty() || !name.chars().all(token) {
+        if name.is_empty() || HeaderName::from_bytes(name.as_bytes()).is_err() {
             return Err(format!("Header line {} has no valid name.", n + 1));
         }
-        if value.is_empty() || value.chars().any(char::is_control) {
+        if value.is_empty()
+            || value.chars().any(char::is_control)
+            || HeaderValue::from_str(value).is_err()
+        {
             return Err(format!("The header {name} has no valid value."));
         }
         let lower = name.to_ascii_lowercase();

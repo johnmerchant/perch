@@ -346,8 +346,7 @@ pub fn download(
     let dest = if dest_or_empty_for_cache.is_empty() {
         cache_file(path)
     } else {
-        let dest = dest_or_empty_for_cache;
-        PathBuf::from(dest.strip_prefix("file://").unwrap_or(dest))
+        crate::urls::local_path(dest_or_empty_for_cache)
     };
     let result = match session::current() {
         None => Err("Not connected.".into()),
@@ -355,7 +354,7 @@ pub fn download(
         Some(s) => fetch(&s, &dest),
     };
     match result {
-        Ok(()) => (true, format!("file://{}", dest.display())),
+        Ok(()) => (true, crate::urls::file_url(&dest)),
         Err(e) => (false, e.to_string()),
     }
 }

@@ -115,9 +115,9 @@ pub fn picture(review: &Value) -> Option<String> {
         .collect();
     let dir = cache_dir();
     std::fs::create_dir_all(&dir).ok()?;
-    let file = dir.join(format!("notification-{name}.jpg"));
-    let file = file.to_str()?;
-    native::save_image(&image, file, 80).then(|| format!("file://{file}"))
+    let path = dir.join(format!("notification-{name}.jpg"));
+    let file = path.to_str()?;
+    native::save_image(&image, file, 80).then(|| crate::urls::file_url(&path))
 }
 
 #[cfg(test)]

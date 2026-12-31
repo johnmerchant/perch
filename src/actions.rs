@@ -201,10 +201,10 @@ fn find_program(program: &str) -> Option<PathBuf> {
     if program.contains('/') {
         return Some(PathBuf::from(program)).filter(|p| p.is_absolute() && runs(p));
     }
-    std::env::split_paths(&std::env::var_os("PATH")?)
-        .filter(|dir| dir.is_absolute())
-        .map(|dir| dir.join(program))
-        .find(runs)
+    which::which_all(program)
+        .ok()?
+        .filter(|p| p.is_absolute())
+        .find(|p| runs(p))
 }
 
 fn one_bounded_line(text: &str) -> String {

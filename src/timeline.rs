@@ -380,10 +380,9 @@ pub fn query_range(path: &str) -> Option<(f64, f64, f64)> {
     let mut after = None;
     let mut before = None;
     let mut scale = 30.0;
-    for pair in query.split('&') {
-        let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+    for (k, v) in form_urlencoded::parse(query.as_bytes()) {
         let v: Option<f64> = v.parse().ok().filter(|v: &f64| v.is_finite());
-        match (k, v) {
+        match (k.as_ref(), v) {
             ("after", Some(v)) => after = Some(v),
             ("before", Some(v)) => before = Some(v),
             ("scale", Some(v)) if v > 0.0 => scale = v,
@@ -533,14 +532,7 @@ pub fn frame_path(camera: &str, time: f64, height: i32) -> String {
 }
 
 pub fn previews_supported(version: &str) -> bool {
-    let mut parts = version
-        .split(|c: char| !c.is_ascii_digit())
-        .filter(|p| !p.is_empty())
-        .map(|p| p.parse::<u32>().unwrap_or(0));
-    match (parts.next(), parts.next()) {
-        (Some(major), Some(minor)) => major > 0 || minor >= 15,
-        _ => true,
-    }
+    crate::version::parse(version).is_none_or(|v| v.major > 0 || v.minor >= 15)
 }
 
 #[cxx_qt::bridge]

@@ -94,10 +94,14 @@ impl Index {
 }
 
 pub fn index_file() -> Option<PathBuf> {
-    let data = std::env::var_os("XDG_DATA_HOME")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local/share")))?;
-    Some(data.join("perch").join("copies.json"))
+    use etcetera::BaseStrategy as _;
+    Some(
+        etcetera::choose_base_strategy()
+            .ok()?
+            .data_dir()
+            .join("perch")
+            .join("copies.json"),
+    )
 }
 
 fn looks_as_perch_wrote_it(file: &Saved) -> bool {
@@ -117,20 +121,12 @@ fn sha256_of(path: &Path) -> std::io::Result<String> {
     let mut sha = Sha256::new();
     loop {
         match file.read(&mut buffer) {
-            Ok(0) => return Ok(hex(sha)),
+            Ok(0) => return Ok(hex::encode(sha.finish())),
             Ok(n) => sha.update(&buffer[..n]),
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
             Err(e) => return Err(e),
         }
     }
-}
-
-fn hex(sha: Sha256) -> String {
-    use std::fmt::Write as _;
-    sha.finish().iter().fold(String::new(), |mut out, byte| {
-        let _ = write!(out, "{byte:02x}");
-        out
-    })
 }
 
 fn expired_or_over_the_limit(
@@ -751,7 +747,7 @@ impl Worker {
             .map_err(|e| disk("could not write the clip", &e))?;
         Ok(Written {
             bytes: written,
-            sha256: hex(sha),
+            sha256: hex::encode(sha.finish()),
         })
     }
 

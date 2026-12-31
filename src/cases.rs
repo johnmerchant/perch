@@ -6,14 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub const UNFILED: &str = "unassigned";
 
 pub fn version_at_least(version: &str, major: u64, minor: u64) -> bool {
-    let mut parts = version
-        .trim()
-        .split(|c: char| !c.is_ascii_digit())
-        .map(str::parse::<u64>);
-    match (parts.next(), parts.next()) {
-        (Some(Ok(a)), Some(Ok(b))) => (a, b) >= (major, minor),
-        _ => false,
-    }
+    crate::version::at_least(version, major, minor)
 }
 
 #[allow(

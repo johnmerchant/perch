@@ -48,7 +48,7 @@ pub fn status(expanded: bool) -> String {
                 let secs = modified
                     .duration_since(SystemTime::UNIX_EPOCH)
                     .unwrap_or_default();
-                cam["snapshot"] = json!(format!("file://{}", path.display()));
+                cam["snapshot"] = json!(crate::urls::file_url(&path));
                 cam["snapshotTime"] = json!(u64::try_from(secs.as_millis()).unwrap_or(u64::MAX));
             }
             refresh_if_older_than(&name, every);
@@ -127,7 +127,7 @@ pub fn last_picture(camera: &str) -> Option<(String, u64)> {
     let path = snapshot_path(camera);
     let taken = std::fs::metadata(&path).and_then(|m| m.modified()).ok()?;
     let secs = taken.duration_since(SystemTime::UNIX_EPOCH).ok()?.as_secs();
-    let url_new_with_each_picture = format!("file://{}#{secs}", path.display());
+    let url_new_with_each_picture = format!("{}#{secs}", crate::urls::file_url(&path));
     Some((url_new_with_each_picture, secs))
 }
 

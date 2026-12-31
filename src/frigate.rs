@@ -1,7 +1,18 @@
 use crate::model::{self, Review, ReviewUpdate, Severity, UpdateKind};
+use percent_encoding::{utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
-use std::fmt::Write as _;
+
+const ENCODE_URI_COMPONENT: &AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'_')
+    .remove(b'.')
+    .remove(b'!')
+    .remove(b'~')
+    .remove(b'*')
+    .remove(b'\'')
+    .remove(b'(')
+    .remove(b')');
 
 #[derive(Default)]
 pub struct Config(model::Config);
@@ -355,25 +366,23 @@ pub fn file_path(disk: &str) -> String {
 }
 
 pub fn query(params: &Value) -> String {
-    let parts: Vec<String> = params
-        .as_object()
-        .into_iter()
-        .flatten()
-        .filter_map(|(k, v)| {
-            let v = match v {
-                Value::String(s) => s.clone(),
-                Value::Number(n) => n.to_string(),
-                Value::Bool(b) => b.to_string(),
-                _ => return None,
-            };
-            let filters = !v.is_empty() && v != "all";
-            filters.then(|| format!("{}={}", encode(k), encode(&v)))
-        })
-        .collect();
-    if parts.is_empty() {
+    let mut serializer = form_urlencoded::Serializer::new(String::new());
+    for (k, v) in params.as_object().into_iter().flatten() {
+        let v = match v {
+            Value::String(s) => s.clone(),
+            Value::Number(n) => n.to_string(),
+            Value::Bool(b) => b.to_string(),
+            _ => continue,
+        };
+        if !v.is_empty() && v != "all" {
+            serializer.append_pair(k, &v);
+        }
+    }
+    let query = serializer.finish().replace('+', "%20");
+    if query.is_empty() {
         String::new()
     } else {
-        format!("?{}", parts.join("&"))
+        format!("?{query}")
     }
 }
 
@@ -394,16 +403,7 @@ pub fn secs_f64(secs: i64) -> f64 {
 }
 
 pub fn encode(s: &str) -> String {
-    const KEPT_BY_ENCODE_URI_COMPONENT: &[u8] = b"-_.!~*'()";
-    let mut out = String::with_capacity(s.len());
-    for b in s.bytes() {
-        if b.is_ascii_alphanumeric() || KEPT_BY_ENCODE_URI_COMPONENT.contains(&b) {
-            out.push(b as char);
-        } else {
-            let _ = write!(out, "%{b:02X}");
-        }
-    }
-    out
+    utf8_percent_encode(s, ENCODE_URI_COMPONENT).to_string()
 }
 
 pub fn recording_paths(camera: &str, start: f64, end: f64) -> [String; 2] {
