@@ -150,6 +150,28 @@ pre{background:#f3f3f3;padding:.8em;overflow-x:auto}code{font-size:.92em}</style
 a KDE client for the Frigate NVR, signed with
 <a href="perch-release-key.asc">Perch's release key</a> (<code>$fpr</code>).</p>
 
+<h2>Nix and NixOS</h2>
+<p>Perch has a Nix flake for x86_64 and aarch64 Linux. Try it without installing:</p>
+<pre><code>nix run github:johnmerchant/perch</code></pre>
+<p>Install it into your profile:</p>
+<pre><code>nix profile install github:johnmerchant/perch</code></pre>
+<p>On NixOS or with home-manager, add the flake input and install the package:</p>
+<pre><code>{
+  inputs.perch.url = "github:johnmerchant/perch";
+
+  outputs = { self, nixpkgs, perch, ... }: {
+    nixosConfigurations.myhost = nixpkgs.lib.nixosSystem {
+      system = "x86_64-linux";
+      modules = [{
+        services.desktopManager.plasma6.enable = true;
+        environment.systemPackages = [ perch.packages.x86_64-linux.perch ];
+      }];
+    };
+  };
+}</code></pre>
+<p>With home-manager, put <code>perch.packages.x86_64-linux.perch</code> in <code>home.packages</code> instead.
+Use <code>aarch64-linux</code> on ARM, and append a release tag such as <code>/v0.4.4</code> to pin one.</p>
+
 <h2>Flatpak</h2>
 <pre><code>flatpak install $url/flatpak/dev.johnmerchant.Perch.flatpakref</code></pre>
 <p>Or add the repository: <code>flatpak remote-add perch $url/flatpak/perch.flatpakrepo</code>.
