@@ -137,12 +137,7 @@ pub fn load() -> (Servers, bool) {
 
 pub fn save(servers: &Servers) -> Result<(), session::BoxError> {
     let f = file().ok_or("no configuration folder")?;
-    if let Some(dir) = f.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let tmp = f.with_extension("json.part");
-    std::fs::write(&tmp, servers.to_json())?;
-    std::fs::rename(tmp, f)?;
+    crate::files::replace_private(&f, &servers.to_json())?;
     Ok(())
 }
 

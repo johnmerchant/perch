@@ -263,17 +263,16 @@ impl Read for ChannelReader {
 fn byte_range(header: Option<&str>, len: u64) -> Option<(u64, u64)> {
     let last = len.checked_sub(1)?;
     let all = Some((0, last));
-    let Some((from, to)) = header
-        .and_then(|h| h.trim().strip_prefix("bytes="))
-        .and_then(|r| r.split_once('-'))
-    else {
+    let Some(header) = header else {
         return all;
     };
-    match (from.trim().parse::<u64>(), to.trim().parse::<u64>()) {
-        (Ok(from), Ok(to)) => (from <= to && from <= last).then(|| (from, to.min(last))),
-        (Ok(from), Err(_)) if to.trim().is_empty() => (from <= last).then_some((from, last)),
-        (Err(_), Ok(n)) if from.trim().is_empty() => (n > 0).then(|| (len.saturating_sub(n), last)),
-        _ => all,
+    match http_range::ParseOptions::strict().parse(header.trim(), len) {
+        Ok(ranges) => match ranges.as_slice() {
+            [one] => Some((one.start, one.end_inclusive()?)),
+            _ => all,
+        },
+        Err(http_range::HttpRangeParseError::NoOverlap) => None,
+        Err(http_range::HttpRangeParseError::InvalidRange) => all,
     }
 }
 
@@ -534,16 +533,17 @@ mod tests {
         assert_eq!(r("bytes=0-"), Some((0, 99)));
         assert_eq!(r("bytes=10-19"), Some((10, 19)));
         assert_eq!(r("bytes=90-900"), Some((90, 99)));
+        assert_eq!(r("bytes=90-99999999999999999999"), Some((90, 99)));
         assert_eq!(r("bytes=-10"), Some((90, 99)));
         assert_eq!(r("bytes=-900"), Some((0, 99)));
         assert_eq!(r("bytes=100-"), None);
-        assert_eq!(r("bytes=20-10"), None);
         assert_eq!(r("bytes=-0"), None);
         for odd in [
             "",
             "bytes=",
             "bytes=-",
             "bytes=a-b",
+            "bytes=20-10",
             "bytes=0-1,5-6",
             "lines=1-2",
         ] {

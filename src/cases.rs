@@ -119,16 +119,7 @@ pub fn choices(cases: &[Case], unfiled: &str) -> Vec<Value> {
 }
 
 pub fn safe_name(name: &str, fallback: &str) -> String {
-    let cleaned: String = name
-        .chars()
-        .map(|c| {
-            if c.is_control() || "/\\:*?\"<>|".contains(c) {
-                '_'
-            } else {
-                c
-            }
-        })
-        .collect();
+    let cleaned = crate::files::sanitized_name(name);
     let cleaned = cleaned.trim().trim_matches('.').trim();
     if cleaned.is_empty() {
         fallback.to_owned()

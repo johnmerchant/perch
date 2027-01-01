@@ -5,6 +5,7 @@ use crate::period::time_of_day;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
+use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
@@ -188,23 +189,28 @@ pub fn sandbox() -> Sandbox {
     }
 }
 
-fn find_program(program: &str) -> Option<PathBuf> {
+fn runs(file: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
-    let runs = |p: &PathBuf| {
-        p.metadata()
-            .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-    };
+    file.metadata()
+        .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+}
+
+fn find_in_absolute_folders(program: &str, folders: &OsStr) -> Option<PathBuf> {
+    which::which_in_global(program, Some(folders))
+        .ok()?
+        .filter(|p| p.is_absolute())
+        .find(|p| runs(p))
+}
+
+fn find_program(program: &str) -> Option<PathBuf> {
     if let Some(rest) = program.strip_prefix("~/") {
         let home = std::env::var_os("HOME")?;
-        return Some(PathBuf::from(home).join(rest)).filter(runs);
+        return Some(PathBuf::from(home).join(rest)).filter(|p| runs(p));
     }
     if program.contains('/') {
         return Some(PathBuf::from(program)).filter(|p| p.is_absolute() && runs(p));
     }
-    which::which_all(program)
-        .ok()?
-        .filter(|p| p.is_absolute())
-        .find(|p| runs(p))
+    find_in_absolute_folders(program, &std::env::var_os("PATH")?)
 }
 
 fn one_bounded_line(text: &str) -> String {
@@ -644,6 +650,17 @@ mod tests {
         assert_eq!(find_program("sh; true"), None);
         let not_executable = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
         assert_eq!(find_program(not_executable), None);
+    }
+
+    #[test]
+    fn a_program_is_never_taken_from_a_relative_folder_in_path() {
+        let tools = concat!(env!("CARGO_MANIFEST_DIR"), "/tools");
+        let found = |folders: &str| find_in_absolute_folders("check.sh", OsStr::new(folders));
+        for relative in ["tools", "./tools", ":tools"] {
+            assert_eq!(found(relative), None, "{relative}");
+        }
+        let check = PathBuf::from(tools).join("check.sh");
+        assert_eq!(found(&format!("tools:{tools}")), Some(check));
     }
 
     #[test]
