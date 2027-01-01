@@ -45,6 +45,9 @@ sanitize-filename = "0.6"
 version-compare = "0.2"
 audio-codec-algorithms = "0.8"
 
+[target.'cfg(target_os = "freebsd")'.dependencies]
+nix = { version = "0.32", default-features = false, features = ["fs"] }
+
 [dev-dependencies]
 fastrand = "2"
 

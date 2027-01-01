@@ -1,7 +1,7 @@
 use crate::fmp4::{Fragment, Init, Part, Reader, Rebase};
 use crate::sync::lock;
 use crate::{events, frigate, model, proxy, session};
-use rustix::fs::{fallocate, memfd_create, FallocateFlags, MemfdFlags};
+use rustix::fs::{memfd_create, MemfdFlags};
 use serde_json::Value;
 use std::collections::VecDeque;
 use std::fs::File;
@@ -10,6 +10,12 @@ use std::os::unix::fs::FileExt;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
+
+#[cfg_attr(target_os = "freebsd", path = "preroll/release_freebsd.rs")]
+#[cfg_attr(not(target_os = "freebsd"), path = "preroll/release_linux.rs")]
+mod release;
+#[cfg(any(test, target_os = "freebsd"))]
+mod whole_pages;
 
 pub const MAX_RING_BYTES_PER_CAMERA: u64 = 32 << 20;
 pub const MAX_RING_BYTES_ALL_CAMERAS: u64 = 128 << 20;
@@ -150,12 +156,7 @@ impl Ring {
             .front()
             .map_or(first_page_past_the_end, |g| g.at / PAGE_BYTES * PAGE_BYTES);
         if to > self.freed_up_to {
-            fallocate(
-                &self.file,
-                FallocateFlags::PUNCH_HOLE | FallocateFlags::KEEP_SIZE,
-                self.freed_up_to,
-                to - self.freed_up_to,
-            )?;
+            release::pages(&self.file, self.freed_up_to, to)?;
             self.freed_up_to = to;
             self.end = self.end.max(to);
         }
@@ -888,7 +889,13 @@ mod tests {
 
     fn allocated(f: &File) -> u64 {
         use std::os::unix::fs::MetadataExt;
-        f.metadata().unwrap().blocks() * 512
+        let memory = f.metadata().unwrap();
+        let bytes_a_block_counts = if cfg!(target_os = "freebsd") {
+            memory.blksize()
+        } else {
+            512
+        };
+        memory.blocks() * bytes_a_block_counts
     }
 
     fn video_times(clip: &Arc<Clip>) -> Vec<(f64, bool)> {

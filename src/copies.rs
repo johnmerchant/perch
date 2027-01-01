@@ -2,7 +2,10 @@ use crate::frigate::{encode, label_name, secs_f64, title_words, whole_secs};
 use crate::model::{self, Review, Severity};
 use crate::session::Session;
 use openssl::sha::Sha256;
-use rustix::fs::{renameat_with, statvfs, RenameFlags, CWD};
+use rustix::fs::statvfs;
+#[cfg(not(target_os = "freebsd"))]
+use rustix::fs::{renameat_with, RenameFlags, CWD};
+#[cfg(not(target_os = "freebsd"))]
 use rustix::io::Errno;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -203,6 +206,7 @@ fn free_space_if_told(path: &Path) -> Option<u64> {
     (fs.f_blocks > 0).then(|| fs.f_bavail.saturating_mul(fs.f_frsize))
 }
 
+#[cfg(not(target_os = "freebsd"))]
 fn rename_unless_taken(from: &Path, to: &Path) -> std::io::Result<()> {
     match renameat_with(CWD, from, CWD, to, RenameFlags::NOREPLACE) {
         Err(e) if filesystem_cannot_promise_that(e) => look_then_rename(from, to),
@@ -210,6 +214,24 @@ fn rename_unless_taken(from: &Path, to: &Path) -> std::io::Result<()> {
     }
 }
 
+#[cfg(target_os = "freebsd")]
+fn rename_unless_taken(from: &Path, to: &Path) -> std::io::Result<()> {
+    link_then_unlink(from, to)
+}
+
+#[cfg(any(test, target_os = "freebsd"))]
+fn link_then_unlink(from: &Path, to: &Path) -> std::io::Result<()> {
+    match std::fs::hard_link(from, to) {
+        Ok(()) => {
+            let _ = std::fs::remove_file(from);
+            Ok(())
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(e),
+        Err(_no_hard_links_here) => look_then_rename(from, to),
+    }
+}
+
+#[cfg(not(target_os = "freebsd"))]
 fn filesystem_cannot_promise_that(e: Errno) -> bool {
     matches!(e, Errno::INVAL | Errno::NOSYS | Errno::OPNOTSUPP)
 }
@@ -1141,11 +1163,27 @@ mod tests {
         let (from, to) = (scratch.clips().join("from"), scratch.clips().join("to"));
         std::fs::write(&from, "new").unwrap();
         std::fs::write(&to, "mine").unwrap();
-        for rename in [rename_unless_taken, look_then_rename] {
+        for rename in [rename_unless_taken, look_then_rename, link_then_unlink] {
             let e = rename(&from, &to).unwrap_err();
             assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists);
             assert_eq!(std::fs::read_to_string(&to).unwrap(), "mine");
             assert_eq!(std::fs::read_to_string(&from).unwrap(), "new");
+        }
+    }
+
+    #[test]
+    fn a_free_name_is_taken_and_the_old_one_given_up() {
+        let scratch = tempfile::tempdir().unwrap();
+        for (n, rename) in [rename_unless_taken, look_then_rename, link_then_unlink]
+            .into_iter()
+            .enumerate()
+        {
+            let from = scratch.path().join("from");
+            let to = scratch.path().join(format!("to-{n}"));
+            std::fs::write(&from, "new").unwrap();
+            rename(&from, &to).unwrap();
+            assert_eq!(std::fs::read_to_string(&to).unwrap(), "new");
+            assert!(!from.exists());
         }
     }
 
