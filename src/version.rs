@@ -1,4 +1,5 @@
 use semver::Version;
+use version_compare::Part;
 
 fn without_v(text: &str) -> &str {
     let text = text.trim();
@@ -6,9 +7,13 @@ fn without_v(text: &str) -> &str {
 }
 
 pub fn major_minor(text: &str) -> Option<(u64, u64)> {
-    let (major, rest) = without_v(text).split_once('.')?;
-    let minor = rest.split(|c: char| !c.is_ascii_digit()).next()?;
-    Some((major.parse().ok()?, minor.parse().ok()?))
+    let version = version_compare::Version::from(without_v(text))?;
+    match version.parts() {
+        [Part::Number(major), Part::Number(minor), ..] => {
+            Some((u64::try_from(*major).ok()?, u64::try_from(*minor).ok()?))
+        }
+        _ => None,
+    }
 }
 
 pub fn at_least(version: &str, major: u64, minor: u64) -> bool {

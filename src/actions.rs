@@ -189,7 +189,7 @@ pub fn sandbox() -> Sandbox {
     }
 }
 
-fn runs(file: &PathBuf) -> bool {
+fn runs(file: &Path) -> bool {
     use std::os::unix::fs::PermissionsExt;
     file.metadata()
         .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
@@ -199,13 +199,13 @@ fn find_in_absolute_folders(program: &str, folders: &OsStr) -> Option<PathBuf> {
     which::which_in_global(program, Some(folders))
         .ok()?
         .filter(|p| p.is_absolute())
-        .find(runs)
+        .find(|p| runs(p))
 }
 
 fn find_program(program: &str) -> Option<PathBuf> {
     if let Some(rest) = program.strip_prefix("~/") {
         let home = std::env::var_os("HOME")?;
-        return Some(PathBuf::from(home).join(rest)).filter(runs);
+        return Some(PathBuf::from(home).join(rest)).filter(|p| runs(p));
     }
     if program.contains('/') {
         return Some(PathBuf::from(program)).filter(|p| p.is_absolute() && runs(p));

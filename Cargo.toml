@@ -42,6 +42,11 @@ iana-time-zone = { version = "0.1.65", git = "https://github.com/johnmerchant/ia
 http-range = "0.1.8"
 tempfile = "3"
 sanitize-filename = "0.6"
+version-compare = "0.2"
+audio-codec-algorithms = "0.8"
+
+[dev-dependencies]
+fastrand = "2"
 
 [build-dependencies]
 cxx-qt-build = "0.10"

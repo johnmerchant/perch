@@ -252,9 +252,8 @@ mod tests {
 
     #[test]
     fn a_new_view_is_kept_even_if_perch_ends_at_once() {
-        let folder = std::env::temp_dir().join(format!("perch-views-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&folder);
-        let file = folder.join("watch").join("views.json");
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("watch").join("views.json");
         let mut album = Album::kept_in(file.clone());
         let picture = |shade: u8| Picture {
             grey: vec![shade; crate::view::W * crate::view::H],
@@ -291,6 +290,5 @@ mod tests {
         let views = &on_disk_with_the_album_still_open["front"]["colour"];
         assert_eq!(views.as_array().map(Vec::len), Some(1));
         assert_eq!(views[0]["grey"], new_view);
-        let _ = std::fs::remove_dir_all(&folder);
     }
 }
