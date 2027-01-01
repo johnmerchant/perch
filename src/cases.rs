@@ -119,18 +119,7 @@ pub fn choices(cases: &[Case], unfiled: &str) -> Vec<Value> {
 }
 
 pub fn safe_name(name: &str, fallback: &str) -> String {
-    let cleaned = if name.trim().chars().all(|c| c == '.') {
-        String::new()
-    } else {
-        sanitize_filename::sanitize_with_options(
-            name,
-            sanitize_filename::Options {
-                windows: false,
-                truncate: false,
-                replacement: "_",
-            },
-        )
-    };
+    let cleaned = crate::files::sanitized_name(name);
     let cleaned = cleaned.trim().trim_matches('.').trim();
     if cleaned.is_empty() {
         fallback.to_owned()

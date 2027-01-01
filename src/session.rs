@@ -245,12 +245,7 @@ impl Session {
         if !resp.status().is_success() {
             return Err(format!("HTTP {}", resp.status().as_u16()).into());
         }
-        let dir = dest
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or_else(|| std::path::Path::new("."));
-        std::fs::create_dir_all(dir)?;
-        let mut file = tempfile::NamedTempFile::new_in(dir)?;
+        let mut file = crate::files::part_of_download(dest)?;
         let mut body = resp.into_body();
         let total = body.content_length();
         let mut reader = body.with_config().limit(u64::MAX).reader();
@@ -364,6 +359,27 @@ pub fn save_password(base: &str, user: &str, password: &str) -> Result<(), BoxEr
         .ok_or("no secret store")?
         .set_password(password)
         .map_err(Into::into)
+}
+
+fn origin_up_to_0_4_3(address: &str) -> String {
+    let address = address.trim().trim_end_matches('/');
+    let (scheme, rest) = address.split_once("://").unwrap_or(("http", address));
+    format!("{scheme}://{}", rest.split('/').next().unwrap_or(rest))
+}
+
+pub fn carry_over_password_of_an_older_perch(address: &str, user: &str) {
+    let old = origin_up_to_0_4_3(address);
+    if user.is_empty() || old == origin(address) || saved_password(address, user).is_some() {
+        return;
+    }
+    let Some(entry) = keyring_entry(&format!("{user}@{old}")) else {
+        return;
+    };
+    if let Ok(password) = entry.get_password() {
+        if save_password(address, user, &password).is_ok() {
+            let _ = entry.delete_credential();
+        }
+    }
 }
 
 pub fn forget_password(base: &str, user: &str) {
@@ -582,6 +598,22 @@ mod tests {
         let base = format!("http://{}", closed.local_addr().unwrap());
         drop(closed);
         assert!(!answers(&base, &[], Duration::from_secs(2)));
+    }
+
+    #[test]
+    fn an_older_perch_filed_passwords_by_the_address_as_typed() {
+        for (typed, then, now) in [
+            (
+                "https://NVR.lan:443/x/",
+                "https://NVR.lan:443",
+                "https://nvr.lan",
+            ),
+            ("frigate:80", "http://frigate:80", "http://frigate"),
+            ("frigate:5000", "http://frigate:5000", "http://frigate:5000"),
+        ] {
+            assert_eq!(origin_up_to_0_4_3(typed), then);
+            assert_eq!(origin(typed), now);
+        }
     }
 
     #[test]

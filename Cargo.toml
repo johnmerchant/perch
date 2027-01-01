@@ -39,7 +39,7 @@ mime_guess = "2"
 which = "8"
 etcetera = "0.11"
 iana-time-zone = { version = "0.1.65", git = "https://github.com/johnmerchant/iana-time-zone", branch = "main", default-features = false }
-http-range = "0.1"
+http-range = "0.1.8"
 tempfile = "3"
 sanitize-filename = "0.6"
 

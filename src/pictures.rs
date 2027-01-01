@@ -2,8 +2,7 @@ use crate::session::Session;
 use crate::view::{Look, Picture, Seen, Views, When};
 use crate::{client_object, frigate, tray};
 use std::collections::{BTreeMap, HashMap};
-use std::io::Write as _;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -52,12 +51,27 @@ pub struct Album {
     tray_pictures_used: HashMap<String, SystemTime>,
 }
 
+fn name_up_to_0_4_4(key: &str) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    key.hash(&mut hasher);
+    format!("{:016x}.json", hasher.finish())
+}
+
 impl Album {
     pub fn open(key: &str) -> Album {
+        Self::open_in(&client_object::cache_dir().join("watch"), key)
+    }
+
+    fn open_in(folder: &Path, key: &str) -> Album {
         let digest = openssl::sha::sha256(key.as_bytes());
-        let file = client_object::cache_dir()
-            .join("watch")
-            .join(format!("{}.json", hex::encode(&digest[..8])));
+        let file = folder.join(format!("{}.json", hex::encode(&digest[..8])));
+        let named_by_an_older_perch = folder.join(name_up_to_0_4_4(key));
+        if !file.exists() && named_by_an_older_perch.exists() {
+            if let Err(e) = std::fs::rename(&named_by_an_older_perch, &file) {
+                log::warn!("the cameras' usual views were not carried over: {e}");
+            }
+        }
         Self::kept_in(file)
     }
 
@@ -141,16 +155,7 @@ impl Album {
     }
 
     fn save(&self) -> std::io::Result<()> {
-        let dir = self
-            .file
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or_else(|| std::path::Path::new("."));
-        std::fs::create_dir_all(dir)?;
-        let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
-        tmp.write_all(self.views.to_json().as_bytes())?;
-        tmp.persist(&self.file).map_err(|e| e.error)?;
-        Ok(())
+        crate::files::replace_private(&self.file, &self.views.to_json())
     }
 }
 
@@ -229,6 +234,20 @@ mod tests {
         offer("front", b"picture");
         assert_eq!(wanted("/api/front/latest.webp"), None);
         crate::sync::lock(&OFFERS).clear();
+    }
+
+    #[test]
+    fn views_learnt_by_an_older_perch_are_carried_over_once() {
+        let folder = tempfile::tempdir().unwrap();
+        let old = folder.path().join(name_up_to_0_4_4("server"));
+        std::fs::write(&old, "{}").unwrap();
+        let album = Album::open_in(folder.path(), "server");
+        assert!(!old.exists() && album.file.exists());
+        assert_ne!(album.file, old);
+
+        std::fs::write(&old, "older").unwrap();
+        let again = Album::open_in(folder.path(), "server");
+        assert_eq!(std::fs::read_to_string(&again.file).unwrap(), "{}");
     }
 
     #[test]

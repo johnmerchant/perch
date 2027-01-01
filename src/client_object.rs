@@ -765,18 +765,7 @@ pub fn prune_shared() {
 }
 
 pub fn safe_file_name(name: &str) -> String {
-    let name = if name.chars().all(|c| c == '.') {
-        String::new()
-    } else {
-        sanitize_filename::sanitize_with_options(
-            name,
-            sanitize_filename::Options {
-                windows: false,
-                truncate: true,
-                replacement: "_",
-            },
-        )
-    };
+    let name = crate::files::sanitized_name(name);
     let name = name.trim_start_matches('.');
     if name.is_empty() { "perch" } else { name }.to_owned()
 }
@@ -865,6 +854,7 @@ impl qobject::FrigateClient {
             let base = addresses.get(chosen).cloned().unwrap_or_default();
             let key = server.password_key();
             let user = server.user.clone();
+            session::carry_over_password_of_an_older_perch(&server.home_address, &user);
             let outcome = connect(&base, &user, &key, headers, password.as_deref());
             let mut keyring_error = None;
             if let (Outcome::Connected { .. }, Some(pw), true) = (&outcome, &password, remember) {

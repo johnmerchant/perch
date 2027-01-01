@@ -532,7 +532,7 @@ pub fn frame_path(camera: &str, time: f64, height: i32) -> String {
 }
 
 pub fn previews_supported(version: &str) -> bool {
-    crate::version::parse(version).is_none_or(|v| v.major > 0 || v.minor >= 15)
+    crate::version::major_minor(version).is_none_or(|v| v >= (0, 15))
 }
 
 #[cxx_qt::bridge]

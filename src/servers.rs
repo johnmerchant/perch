@@ -1,7 +1,6 @@
 use crate::session;
 use http::header::{HeaderName, HeaderValue};
 use serde::{Deserialize, Serialize};
-use std::io::Write as _;
 use std::path::PathBuf;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -138,11 +137,7 @@ pub fn load() -> (Servers, bool) {
 
 pub fn save(servers: &Servers) -> Result<(), session::BoxError> {
     let f = file().ok_or("no configuration folder")?;
-    let dir = f.parent().ok_or("no configuration folder")?;
-    std::fs::create_dir_all(dir)?;
-    let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
-    tmp.write_all(servers.to_json().as_bytes())?;
-    tmp.persist(&f).map_err(|e| e.error)?;
+    crate::files::replace_private(&f, &servers.to_json())?;
     Ok(())
 }
 

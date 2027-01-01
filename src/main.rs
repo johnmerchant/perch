@@ -13,6 +13,7 @@ mod explore_object;
 mod exports_object;
 mod faces_object;
 mod feed;
+mod files;
 mod fmp4;
 mod frigate;
 #[cfg(test)]

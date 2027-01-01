@@ -266,31 +266,13 @@ fn byte_range(header: Option<&str>, len: u64) -> Option<(u64, u64)> {
     let Some(header) = header else {
         return all;
     };
-    match http_range::HttpRange::parse(header, len) {
-        Ok(ranges) if ranges.len() == 1 => {
-            let range = ranges[0];
-            Some((range.start, range.start + range.length - 1))
-        }
-        Ok(_) => all,
+    match http_range::ParseOptions::strict().parse(header.trim(), len) {
+        Ok(ranges) => match ranges.as_slice() {
+            [one] => Some((one.start, one.end_inclusive()?)),
+            _ => all,
+        },
         Err(http_range::HttpRangeParseError::NoOverlap) => None,
-        Err(http_range::HttpRangeParseError::InvalidRange) => {
-            let reversed = header
-                .trim()
-                .strip_prefix("bytes=")
-                .and_then(|r| r.split_once('-'))
-                .and_then(|(from, to)| {
-                    Some((
-                        from.trim().parse::<u64>().ok()?,
-                        to.trim().parse::<u64>().ok()?,
-                    ))
-                })
-                .is_some_and(|(from, to)| from > to);
-            if reversed {
-                None
-            } else {
-                all
-            }
-        }
+        Err(http_range::HttpRangeParseError::InvalidRange) => all,
     }
 }
 
@@ -551,16 +533,17 @@ mod tests {
         assert_eq!(r("bytes=0-"), Some((0, 99)));
         assert_eq!(r("bytes=10-19"), Some((10, 19)));
         assert_eq!(r("bytes=90-900"), Some((90, 99)));
+        assert_eq!(r("bytes=90-99999999999999999999"), Some((90, 99)));
         assert_eq!(r("bytes=-10"), Some((90, 99)));
         assert_eq!(r("bytes=-900"), Some((0, 99)));
         assert_eq!(r("bytes=100-"), None);
-        assert_eq!(r("bytes=20-10"), None);
         assert_eq!(r("bytes=-0"), None);
         for odd in [
             "",
             "bytes=",
             "bytes=-",
             "bytes=a-b",
+            "bytes=20-10",
             "bytes=0-1,5-6",
             "lines=1-2",
         ] {
