@@ -86,6 +86,9 @@
         <ul>
           <li>Live video uses less memory and video memory, and far fewer threads.</li>
           <li>In the tray, Perch uses less memory and wakes the computer about once a second instead of ten times.</li>
+          <li>Passwords saved before 0.4.4 under an address with capitals or a default port are found again.</li>
+          <li>Features of some Frigate development builds are no longer hidden.</li>
+          <li>A program for an alert action is no longer looked for in the current folder.</li>
         </ul>
       </description>
     </release>

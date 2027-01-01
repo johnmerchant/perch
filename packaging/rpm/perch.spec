@@ -97,6 +97,9 @@ appstreamcli validate --no-net %{buildroot}%{_datadir}/metainfo/dev.johnmerchant
 * Sat Jan 02 2027 John Merchant <john@johnmerchant.dev> - 0.4.5-1
 - Use less memory and video memory, and fewer threads, while live video plays
 - Use less memory and wake the computer far less often while in the tray
+- Find passwords saved before 0.4.4 under an address with capitals or a default port
+- Show the features of Frigate development builds again
+- Do not look for an alert action's program in the current folder
 
 * Fri Jan 01 2027 John Merchant <john@johnmerchant.dev> - 0.4.4-1
 - Use established libraries for URLs, headers, cookies, dates, version checks, hex, folders and time zones
