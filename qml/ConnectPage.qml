@@ -8,6 +8,7 @@ import dev.johnmerchant.perch
 FormCard.FormCardPage {
     id: page
     property string serverId: App.client.activeServer
+    readonly property bool canRemember: App.client.passwordStoreAvailable()
     readonly property bool adding: serverId === ""
     title: adding && App.client.serverCount > 0 ? qsTr("Add Server") : qsTr("Connect")
 
@@ -72,8 +73,11 @@ FormCard.FormCardPage {
         FormCard.FormDelegateSeparator {}
         FormCard.FormCheckDelegate {
             id: remember
-            text: qsTr("Remember the password in KWallet")
-            checked: true
+            text: qsTr("Remember the password")
+            description: page.canRemember ? qsTr("In KWallet, GNOME Keyring or another password store")
+                : qsTr("Needs a password store, such as KWallet or GNOME Keyring. None is running.")
+            enabled: page.canRemember
+            checked: page.canRemember
         }
         FormCard.FormDelegateSeparator {}
         FormCard.FormButtonDelegate {
@@ -120,7 +124,7 @@ FormCard.FormCardPage {
             text: App.client.serverField(page.serverId, "headers")
         }
         FormCard.FormSectionText {
-            text: qsTr("Sent with every request, one \"Name: value\" a line, for a proxy in front of Frigate. Kept in KWallet.")
+            text: qsTr("Sent with every request, one \"Name: value\" a line, for a proxy in front of Frigate. Kept in your password store, such as KWallet or GNOME Keyring.")
         }
     }
 

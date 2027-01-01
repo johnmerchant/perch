@@ -87,7 +87,7 @@ Architecture: $arch
 Maintainer: John Merchant <john@johnmerchant.dev>
 Installed-Size: $size
 Depends: $shlibs, $loaded_at_run_time
-Recommends: qml6-module-org-kde-purpose, qml6-module-org-kde-layershell
+Recommends: kwallet6 | gnome-keyring, qml6-module-org-kde-purpose, qml6-module-org-kde-layershell
 Section: video
 Priority: optional
 Homepage: https://github.com/johnmerchant/perch

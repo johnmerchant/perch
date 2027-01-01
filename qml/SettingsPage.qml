@@ -49,7 +49,7 @@ FormCard.FormCardPage {
         FormCard.FormButtonDelegate {
             icon.name: "system-log-out"
             text: qsTr("Sign Out")
-            description: qsTr("Also forgets the password saved in KWallet")
+            description: qsTr("Also forgets the saved password")
             onClicked: { App.client.logout(true); App.window.showConnect() }
         }
     }
@@ -83,8 +83,9 @@ FormCard.FormCardPage {
             value: App.settings.lowStorageGb
             onValueChanged: App.settings.lowStorageGb = value
         }
-        FormCard.FormDelegateSeparator {}
+        FormCard.FormDelegateSeparator { visible: App.systemSettingsAvailable }
         FormCard.FormButtonDelegate {
+            visible: App.systemSettingsAvailable
             icon.name: "preferences-desktop-notification"
             text: qsTr("Sounds and Popups…")
             description: qsTr("In System Settings")
