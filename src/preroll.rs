@@ -889,13 +889,14 @@ mod tests {
 
     fn allocated(f: &File) -> u64 {
         use std::os::unix::fs::MetadataExt;
-        let memory = f.metadata().unwrap();
         let bytes_a_block_counts = if cfg!(target_os = "freebsd") {
-            memory.blksize()
+            let one_page = memory_file().unwrap();
+            one_page.write_all_at(&[1; 4096], 0).unwrap();
+            PAGE_BYTES / one_page.metadata().unwrap().blocks()
         } else {
             512
         };
-        memory.blocks() * bytes_a_block_counts
+        f.metadata().unwrap().blocks() * bytes_a_block_counts
     }
 
     fn video_times(clip: &Arc<Clip>) -> Vec<(f64, bool)> {
