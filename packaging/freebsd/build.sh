@@ -14,14 +14,16 @@ qt6-imageformats \
 kf6-kirigami \
 kirigami-addons-qt6 \
 kf6-qqc2-desktop-style \
-kf6-knotifications \
-kf6-purpose \
-plasma6-layer-shell-qt"
+kf6-knotifications"
+adds_sharing_and_corner_popups="kf6-purpose plasma6-layer-shell-qt"
 
 export ASSUME_ALWAYS_YES=yes
 pkg update
 # shellcheck disable=SC2086
-pkg install -y rust pkgconf desktop-file-utils appstream $needed_to_run
+pkg install -y rust pkgconf desktop-file-utils AppStream $needed_to_run
+for name in $adds_sharing_and_corner_popups; do
+    pkg install -y "$name" || echo "FreeBSD has no $name package at the moment; going on without it"
+done
 
 export LANG=C.UTF-8
 export QMAKE="${QMAKE:-/usr/local/bin/qmake6}"
