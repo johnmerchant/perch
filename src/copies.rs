@@ -84,12 +84,7 @@ impl Index {
     }
 
     fn save(&self, file: &Path) -> std::io::Result<()> {
-        if let Some(dir) = file.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        let tmp = file.with_extension("json.part");
-        std::fs::write(&tmp, serde_json::to_string(self)?)?;
-        std::fs::rename(tmp, file)
+        crate::files::replace_private(file, &serde_json::to_string(self)?)
     }
 }
 
@@ -155,12 +150,7 @@ fn expired_or_over_the_limit(
 
 fn safe_in_a_file_name(text: &str) -> String {
     let mut out = String::new();
-    for c in text.chars() {
-        let c = if c.is_alphanumeric() || matches!(c, ' ' | '-' | ',') {
-            c
-        } else {
-            '_'
-        };
+    for c in crate::files::sanitized_name(text).chars() {
         if out.len() + c.len_utf8() > 60 {
             break;
         }

@@ -39,6 +39,14 @@ mime_guess = "2"
 which = "8"
 etcetera = "0.11"
 iana-time-zone = { version = "0.1.65", git = "https://github.com/johnmerchant/iana-time-zone", branch = "main", default-features = false }
+http-range = "0.1.8"
+tempfile = "3"
+sanitize-filename = "0.6"
+version-compare = "0.2"
+audio-codec-algorithms = "0.8"
+
+[dev-dependencies]
+fastrand = "2"
 
 [profile.release]
 lto = "thin"

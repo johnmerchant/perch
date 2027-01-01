@@ -8,20 +8,20 @@ use serde_json::{json, Map, Value};
 
 const ROUNDS: usize = 3000;
 
-struct Xorshift64Star(u64);
+struct Random(fastrand::Rng);
 
-impl Xorshift64Star {
+impl Random {
+    fn seeded(seed: u64) -> Self {
+        Self(fastrand::Rng::with_seed(seed))
+    }
     fn next(&mut self) -> u64 {
-        self.0 ^= self.0 >> 12;
-        self.0 ^= self.0 << 25;
-        self.0 ^= self.0 >> 27;
-        self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
+        self.0.u64(..)
     }
     fn below(&mut self, n: usize) -> usize {
-        usize::try_from(self.next() % (n as u64)).unwrap()
+        self.0.usize(..n)
     }
     fn unit(&mut self) -> f64 {
-        f64::from(u32::try_from(self.next() % 1_000_000).unwrap()) / 1e6
+        self.0.f64()
     }
     fn chance(&mut self, one_in: usize) -> bool {
         self.below(one_in) == 0
@@ -243,13 +243,13 @@ impl Xorshift64Star {
     }
 }
 
-fn fixed_seed() -> Xorshift64Star {
-    Xorshift64Star(0x5EED_CAFE_F00D_0001)
+fn fixed_seed() -> Random {
+    Random::seeded(0x5EED_CAFE_F00D_0001)
 }
 
 #[test]
 fn damaged_usual_views_never_panic() {
-    let mut r = Xorshift64Star(0x5EE5);
+    let mut r = Random::seeded(0x5EE5);
     let look = view::Look {
         covered: true,
         moved: true,
@@ -402,7 +402,7 @@ fn muted_cameras_toggle() {
     }
 }
 
-fn time_near_now_or_odd(r: &mut Xorshift64Star) -> f64 {
+fn time_near_now_or_odd(r: &mut Random) -> f64 {
     match r.below(12) {
         0 => f64::NAN,
         1 => f64::INFINITY,
@@ -640,7 +640,7 @@ fn live_grid_never_panics() {
     }
 }
 
-fn random_frigate_list(r: &mut Xorshift64Star) -> Value {
+fn random_frigate_list(r: &mut Random) -> Value {
     const KEYS: &[&str] = &[
         "id",
         "name",
@@ -922,7 +922,7 @@ fn damaged_live_video_keeps_the_ring_in_limits_and_cuts_whole() {
     use fmp4::{sample, Part, Reader};
     use std::io::Read;
     use std::time::Duration;
-    let mut r = Xorshift64Star(0x4d50_3420_4d50_3420);
+    let mut r = Random::seeded(0x4d50_3420_4d50_3420);
     for _ in 0..ROUNDS / 3 {
         let mut stream = sample::init(0);
         for n in 0..30_u64 {
