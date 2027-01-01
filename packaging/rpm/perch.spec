@@ -70,6 +70,12 @@ notifications for alerts.
 
 %build
 export QMAKE=${QMAKE:-$(command -v qmake6 || echo %{_qt6_bindir}/qmake)}
+%if 0%{?suse_version}
+%ifarch aarch64
+gcc_asks_lld_for_a_workaround_it_lacks_unless="-mno-fix-cortex-a53-835769"
+export RUSTFLAGS="${RUSTFLAGS:-} -Clink-arg=$gcc_asks_lld_for_a_workaround_it_lacks_unless"
+%endif
+%endif
 cargo build --release --locked
 
 %install
