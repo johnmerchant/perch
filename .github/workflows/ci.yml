@@ -319,10 +319,33 @@ jobs:
           artifact-name: dev.johnmerchant.Perch-${{ matrix.arch }}.flatpak
           cache-key: flatpak-builder-${{ hashFiles('Cargo.lock', 'packaging/flatpak/dev.johnmerchant.Perch.yml') }}
 
+  freebsd:
+    name: FreeBSD ${{ matrix.release }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        release: ['14.5', '15.2']
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: vmactions/freebsd-vm@6039daf7922cbb2e6f15e364505b13e777a06c45 # v1.6.2
+        with:
+          release: ${{ matrix.release }}
+          mem: 12288
+          run: sh packaging/freebsd/build.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: freebsd-${{ matrix.release }}
+          path: dist/*.pkg
+          if-no-files-found: error
+
   passed:
     name: CI passed
     if: always()
-    needs: [check, pages, nix, cargo-sources, deb, rpm, mock, password-store, snap, arch, flatpak]
+    needs: [check, pages, nix, cargo-sources, deb, rpm, mock, password-store, snap, arch, flatpak, freebsd]
     runs-on: ubuntu-latest
     permissions: {}
     steps:
