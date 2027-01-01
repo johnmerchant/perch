@@ -13,6 +13,10 @@ ColumnLayout {
     readonly property list<string> corners: ["top-left", "top-right", "bottom-left", "bottom-right"]
     readonly property list<string> sizes: ["small", "medium", "large"]
 
+    readonly property bool layerShellWouldHelp: Qt.platform.pluginName === "wayland" && App.client.desktopKeepsPopupsOnTop()
+    readonly property Component layerPopup: layerShellWouldHelp ? Qt.createComponent("LivePopupLayer.qml") : null
+    readonly property bool layerShellMissing: layerPopup !== null && layerPopup.status === Component.Error
+
     FormCard.FormHeader { title: qsTr("Live Pop-up") }
     FormCard.FormCard {
         FormCard.FormSwitchDelegate {
@@ -20,6 +24,13 @@ ColumnLayout {
             description: qsTr("A small live view in a corner of the screen, without sound, while it is there. Pausing notifications pauses this too.")
             checked: App.settings.livePopup
             onToggled: App.settings.livePopup = checked
+        }
+        FormCard.FormDelegateSeparator { visible: section.layerShellMissing }
+        FormCard.FormTextDelegate {
+            visible: section.layerShellMissing
+            icon.name: "data-warning"
+            text: qsTr("May not stay in its corner, or on top")
+            description: qsTr("Install layer-shell-qt (qml6-module-org-kde-layershell on Debian and Ubuntu, layer-shell-qt6-imports on openSUSE), then restart Perch.")
         }
         FormCard.FormDelegateSeparator {}
         FormCard.FormComboBoxDelegate {

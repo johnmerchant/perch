@@ -65,7 +65,7 @@ pub mod qobject {
     impl cxx_qt::Threading for LivePopup {}
 }
 
-use crate::{frigate, live_popup};
+use crate::{desktop, frigate, live_popup};
 use core::pin::Pin;
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{QString, QVariant};
@@ -266,6 +266,6 @@ impl qobject::LivePopup {
     }
 
     pub fn keeps_on_top(&self) -> bool {
-        std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| live_popup::keeps_on_top(&d))
+        desktop::keeps_popups_on_top()
     }
 }

@@ -103,6 +103,12 @@ impl Bus {
             .read1()?)
     }
 
+    pub fn names_it_can_start(&self) -> Result<Vec<String>, Error> {
+        Ok(self
+            .call(DAEMON.method("ListActivatableNames")?, BUS_DAEMON_TIMEOUT)?
+            .read1()?)
+    }
+
     pub fn user_of(&self, name: &str) -> Option<u32> {
         let ask = DAEMON.method("GetConnectionUnixUser").ok()?.append1(name);
         self.call(ask, Duration::from_secs(1)).ok()?.get1()

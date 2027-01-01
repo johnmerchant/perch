@@ -52,8 +52,10 @@ Requires:       qt6-qtsvg
 %endif
 Recommends:     kf6-purpose
 %if 0%{?suse_version}
+Recommends:     (kwalletd6 or gnome-keyring)
 Recommends:     layer-shell-qt6-imports
 %else
+Recommends:     (kf6-kwallet or gnome-keyring)
 Recommends:     layer-shell-qt
 %endif
 

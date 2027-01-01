@@ -5,7 +5,7 @@ import dev.johnmerchant.perch
 
 ColumnLayout {
     readonly property bool snapCannotAddResults: App.client.env("SNAP") !== ""
-    visible: !snapCannotAddResults
+    visible: !snapCannotAddResults && App.client.krunnerAvailable()
     spacing: 0
 
     FormCard.FormHeader { title: qsTr("Search") }

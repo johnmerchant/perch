@@ -17,9 +17,9 @@ ColumnLayout {
             checked: App.settings.globalShortcuts
             onToggled: App.settings.globalShortcuts = checked
         }
-        FormCard.FormDelegateSeparator { visible: section.service !== "" }
+        FormCard.FormDelegateSeparator { visible: section.service !== "" && (section.service !== "plasma" || App.systemSettingsAvailable) }
         FormCard.FormButtonDelegate {
-            visible: section.service === "plasma"
+            visible: section.service === "plasma" && App.systemSettingsAvailable
             icon.name: "preferences-desktop-keyboard-shortcut"
             text: qsTr("Choose Keys…")
             description: qsTr("In System Settings, under Perch")

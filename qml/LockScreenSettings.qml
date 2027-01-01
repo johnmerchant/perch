@@ -27,9 +27,9 @@ ColumnLayout {
                 onToggled: App.settings.lockScreenCameras = App.client.withOnLockScreen(App.settings.lockScreenCameras, modelData, checked)
             }
         }
-        FormCard.FormDelegateSeparator { visible: App.settings.lockScreen }
+        FormCard.FormDelegateSeparator { visible: App.settings.lockScreen && App.systemSettingsAvailable }
         FormCard.FormButtonDelegate {
-            visible: App.settings.lockScreen
+            visible: App.settings.lockScreen && App.systemSettingsAvailable
             icon.name: "preferences-desktop-user-password"
             text: qsTr("Screen Locking…")
             description: qsTr("In System Settings: under Configure Appearance, choose the wallpaper type Perch Cameras")
