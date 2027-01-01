@@ -1724,6 +1724,7 @@ impl qobject::FrigateClient {
 
     pub fn set_video_codecs(&self, h264: bool, h265: bool) {
         proxy::set_video_codecs(h264, h265);
+        crate::decoding::use_few_threads_per_video();
     }
 
     pub fn live_unplayable(&self, url: &QUrl) -> bool {

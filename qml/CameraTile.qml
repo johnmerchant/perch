@@ -31,7 +31,8 @@ Controls.ItemDelegate {
         id: asksAsWaylandNeverSaysMinimized
         interval: 5000
         repeat: true
-        running: true
+        running: tile.Window.visibility !== Window.Hidden
+        onRunningChanged: if (!running) tile.exposed = true
         onTriggered: tile.exposed = App.live.windowExposed(tile.Window.window)
     }
     property bool dormant: false
@@ -228,31 +229,38 @@ Controls.ItemDelegate {
 
     TapHandler {
         acceptedButtons: Qt.RightButton
-        onTapped: menu.popup()
+        onTapped: {
+            menu.active = true
+            const opened = menu.item as Controls.Menu
+            opened.popup(tile)
+        }
     }
-    Controls.Menu {
+    Loader {
         id: menu
-        Controls.MenuItem { icon.name: "camera-web"; text: qsTr("Open"); onTriggered: tile.openRequested() }
-        Controls.MenuItem { icon.name: "window-new"; text: qsTr("Open in New Window"); onTriggered: App.cameraWindow.createObject(App.client, { camera: tile.camera }) }
-        Controls.MenuItem { icon.name: "view-history"; text: qsTr("History"); onTriggered: tile.historyRequested() }
-        Controls.MenuSeparator {}
-        Controls.MenuItem {
-            icon.name: "view-split-left-right"
-            text: qsTr("Wide"); checkable: true; checked: App.live.isWide(tile.camera, App.live.revision)
-            onTriggered: App.live.setWide(tile.camera, checked)
-        }
-        Controls.MenuSeparator {}
-        Controls.MenuItem {
-            text: qsTr("Detect"); checkable: true; checked: App.client.cameraFeature(App.client.cameraState, tile.camera, "detect")
-            onTriggered: App.client.setFeature(tile.camera, "detect", checked)
-        }
-        Controls.MenuItem {
-            text: qsTr("Record"); checkable: true; checked: App.client.cameraFeature(App.client.cameraState, tile.camera, "record")
-            onTriggered: App.client.setFeature(tile.camera, "recordings", checked)
-        }
-        Controls.MenuItem {
-            text: qsTr("Notify on this desktop"); checkable: true; checked: !App.client.isCameraMuted(App.settings.mutedCameras, tile.camera)
-            onTriggered: App.settings.mutedCameras = App.client.withCameraMuted(App.settings.mutedCameras, tile.camera, !checked)
+        active: false
+        sourceComponent: Controls.Menu {
+            Controls.MenuItem { icon.name: "camera-web"; text: qsTr("Open"); onTriggered: tile.openRequested() }
+            Controls.MenuItem { icon.name: "window-new"; text: qsTr("Open in New Window"); onTriggered: App.cameraWindow.createObject(App.client, { camera: tile.camera }) }
+            Controls.MenuItem { icon.name: "view-history"; text: qsTr("History"); onTriggered: tile.historyRequested() }
+            Controls.MenuSeparator {}
+            Controls.MenuItem {
+                icon.name: "view-split-left-right"
+                text: qsTr("Wide"); checkable: true; checked: App.live.isWide(tile.camera, App.live.revision)
+                onTriggered: App.live.setWide(tile.camera, checked)
+            }
+            Controls.MenuSeparator {}
+            Controls.MenuItem {
+                text: qsTr("Detect"); checkable: true; checked: App.client.cameraFeature(App.client.cameraState, tile.camera, "detect")
+                onTriggered: App.client.setFeature(tile.camera, "detect", checked)
+            }
+            Controls.MenuItem {
+                text: qsTr("Record"); checkable: true; checked: App.client.cameraFeature(App.client.cameraState, tile.camera, "record")
+                onTriggered: App.client.setFeature(tile.camera, "recordings", checked)
+            }
+            Controls.MenuItem {
+                text: qsTr("Notify on this desktop"); checkable: true; checked: !App.client.isCameraMuted(App.settings.mutedCameras, tile.camera)
+                onTriggered: App.settings.mutedCameras = App.client.withCameraMuted(App.settings.mutedCameras, tile.camera, !checked)
+            }
         }
     }
 }

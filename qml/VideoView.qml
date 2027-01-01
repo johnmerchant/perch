@@ -73,7 +73,8 @@ Rectangle {
         id: exposurePollAsWaylandHidesMinimizing
         interval: 5000
         repeat: true
-        running: view.live
+        running: view.live && !view.windowHidden
+        onRunningChanged: if (!running) view.exposed = true
         onTriggered: view.exposed = App.live.windowExposed(view.Window.window)
     }
     readonly property bool seen: visible && exposed && Window.visibility !== Window.Minimized && Window.visibility !== Window.Hidden
@@ -328,102 +329,105 @@ Rectangle {
         onTapped: if (!view.live) (view.playing ? media.pause() : media.play())
     }
 
-    Rectangle {
+    Loader {
         id: bar
+        active: view.controlsVisible
         anchors { horizontalCenter: parent.horizontalCenter; bottom: frame.bottom }
         readonly property real roomForControls: Kirigami.Units.gridUnit * 24
         width: Math.min(parent.width, Math.max(frame.width, roomForControls))
-        height: controls.implicitHeight + Kirigami.Units.smallSpacing * 2
-        visible: view.controlsVisible && view.sources.length > 0
-        opacity: hover.hovered || !view.playing ? 1 : 0
-        Behavior on opacity { NumberAnimation { duration: Kirigami.Units.shortDuration } }
-        gradient: Gradient {
-            GradientStop { position: 0; color: "transparent" }
-            GradientStop { position: 1; color: Qt.rgba(0, 0, 0, 0.7) }
-        }
-        Kirigami.Theme.colorSet: Kirigami.Theme.Complementary
-        Kirigami.Theme.inherit: false
+        sourceComponent: Rectangle {
+            implicitHeight: controls.implicitHeight + Kirigami.Units.smallSpacing * 2
+            visible: view.sources.length > 0
+            opacity: hover.hovered || !view.playing ? 1 : 0
+            Behavior on opacity { NumberAnimation { duration: Kirigami.Units.shortDuration } }
+            gradient: Gradient {
+                GradientStop { position: 0; color: "transparent" }
+                GradientStop { position: 1; color: Qt.rgba(0, 0, 0, 0.7) }
+            }
+            Kirigami.Theme.colorSet: Kirigami.Theme.Complementary
+            Kirigami.Theme.inherit: false
 
-        RowLayout {
-            id: controls
-            anchors { fill: parent; margins: Kirigami.Units.smallSpacing }
+            RowLayout {
+                id: controls
+                anchors { fill: parent; margins: Kirigami.Units.smallSpacing }
 
-            Controls.ToolButton {
-                visible: !view.live
-                icon.name: view.playing ? "media-playback-pause" : "media-playback-start"
-                text: view.playing ? qsTr("Pause") : qsTr("Play")
-                display: Controls.AbstractButton.IconOnly
-                onClicked: view.playing ? media.pause() : media.play()
-                Controls.ToolTip.text: text; Controls.ToolTip.visible: hovered
-            }
-            Controls.ToolButton {
-                visible: !view.live
-                icon.name: "media-seek-backward"
-                text: qsTr("Back 10 seconds")
-                display: Controls.AbstractButton.IconOnly
-                onClicked: view.seekBy(-10)
-                Controls.ToolTip.text: text; Controls.ToolTip.visible: hovered
-            }
-            Controls.ToolButton {
-                visible: !view.live
-                icon.name: "media-seek-forward"
-                text: qsTr("Forward 10 seconds")
-                display: Controls.AbstractButton.IconOnly
-                onClicked: view.seekBy(10)
-                Controls.ToolTip.text: text; Controls.ToolTip.visible: hovered
-            }
-            Controls.Label {
-                visible: view.live && !lastPicture.active
-                text: "● " + qsTr("Live")
-                color: Kirigami.Theme.negativeTextColor
-                font.bold: true
-                leftPadding: Kirigami.Units.smallSpacing
-            }
-            Controls.Slider {
-                id: seek
-                Layout.fillWidth: true
-                visible: !view.live
-                from: 0
-                to: Math.max(1, media.duration)
-                enabled: media.seekable
-                value: pressed ? value : media.position
-                onMoved: media.position = value
-            }
-            Item { Layout.fillWidth: true; visible: view.live }
-            Controls.ToolButton {
-                visible: view.live && view.liveCamera !== ""
-                icon.name: view.held ? "media-playback-start" : "media-playback-pause"
-                text: view.held ? qsTr("Play") : qsTr("Pause")
-                display: Controls.AbstractButton.IconOnly
-                onClicked: view.held = !view.held
-                Controls.ToolTip.text: text; Controls.ToolTip.visible: hovered
-            }
-            Controls.Label {
-                visible: !view.live
-                text: view.startTime > 0 ? App.time(view.wallClock)
-                    : Qt.formatTime(new Date(media.position), "m:ss") + " / " + Qt.formatTime(new Date(media.duration), "m:ss")
-                font.features: { "tnum": 1 }
-            }
-            Controls.ToolButton {
-                visible: !view.live
-                text: view.playbackRate + "×"
-                onClicked: view.playbackRate = view.playbackRate >= 8 ? 1 : view.playbackRate * 2
-                Controls.ToolTip.text: qsTr("Playback speed"); Controls.ToolTip.visible: hovered
-            }
-            Controls.ToolButton {
-                visible: media.hasAudio
-                icon.name: audio.muted ? "audio-volume-muted" : "audio-volume-high"
-                text: audio.muted ? qsTr("Unmute") : qsTr("Mute")
-                display: Controls.AbstractButton.IconOnly
-                onClicked: { audio.muted = !audio.muted; App.settings.muted = audio.muted }
-                Controls.ToolTip.text: text; Controls.ToolTip.visible: hovered
-            }
-            Controls.ToolButton {
-                icon.name: "view-fullscreen"
-                text: qsTr("Full Screen")
-                display: Controls.AbstractButton.IconOnly
-                onClicked: view.fullscreenRequested()
-                Controls.ToolTip.text: text; Controls.ToolTip.visible: hovered
+                Controls.ToolButton {
+                    visible: !view.live
+                    icon.name: view.playing ? "media-playback-pause" : "media-playback-start"
+                    text: view.playing ? qsTr("Pause") : qsTr("Play")
+                    display: Controls.AbstractButton.IconOnly
+                    onClicked: view.playing ? media.pause() : media.play()
+                    Controls.ToolTip.text: text; Controls.ToolTip.visible: hovered
+                }
+                Controls.ToolButton {
+                    visible: !view.live
+                    icon.name: "media-seek-backward"
+                    text: qsTr("Back 10 seconds")
+                    display: Controls.AbstractButton.IconOnly
+                    onClicked: view.seekBy(-10)
+                    Controls.ToolTip.text: text; Controls.ToolTip.visible: hovered
+                }
+                Controls.ToolButton {
+                    visible: !view.live
+                    icon.name: "media-seek-forward"
+                    text: qsTr("Forward 10 seconds")
+                    display: Controls.AbstractButton.IconOnly
+                    onClicked: view.seekBy(10)
+                    Controls.ToolTip.text: text; Controls.ToolTip.visible: hovered
+                }
+                Controls.Label {
+                    visible: view.live && !lastPicture.active
+                    text: "● " + qsTr("Live")
+                    color: Kirigami.Theme.negativeTextColor
+                    font.bold: true
+                    leftPadding: Kirigami.Units.smallSpacing
+                }
+                Controls.Slider {
+                    id: seek
+                    Layout.fillWidth: true
+                    visible: !view.live
+                    from: 0
+                    to: Math.max(1, media.duration)
+                    enabled: media.seekable
+                    value: pressed ? value : media.position
+                    onMoved: media.position = value
+                }
+                Item { Layout.fillWidth: true; visible: view.live }
+                Controls.ToolButton {
+                    visible: view.live && view.liveCamera !== ""
+                    icon.name: view.held ? "media-playback-start" : "media-playback-pause"
+                    text: view.held ? qsTr("Play") : qsTr("Pause")
+                    display: Controls.AbstractButton.IconOnly
+                    onClicked: view.held = !view.held
+                    Controls.ToolTip.text: text; Controls.ToolTip.visible: hovered
+                }
+                Controls.Label {
+                    visible: !view.live
+                    text: view.startTime > 0 ? App.time(view.wallClock)
+                        : Qt.formatTime(new Date(media.position), "m:ss") + " / " + Qt.formatTime(new Date(media.duration), "m:ss")
+                    font.features: { "tnum": 1 }
+                }
+                Controls.ToolButton {
+                    visible: !view.live
+                    text: view.playbackRate + "×"
+                    onClicked: view.playbackRate = view.playbackRate >= 8 ? 1 : view.playbackRate * 2
+                    Controls.ToolTip.text: qsTr("Playback speed"); Controls.ToolTip.visible: hovered
+                }
+                Controls.ToolButton {
+                    visible: media.hasAudio
+                    icon.name: audio.muted ? "audio-volume-muted" : "audio-volume-high"
+                    text: audio.muted ? qsTr("Unmute") : qsTr("Mute")
+                    display: Controls.AbstractButton.IconOnly
+                    onClicked: { audio.muted = !audio.muted; App.settings.muted = audio.muted }
+                    Controls.ToolTip.text: text; Controls.ToolTip.visible: hovered
+                }
+                Controls.ToolButton {
+                    icon.name: "view-fullscreen"
+                    text: qsTr("Full Screen")
+                    display: Controls.AbstractButton.IconOnly
+                    onClicked: view.fullscreenRequested()
+                    Controls.ToolTip.text: text; Controls.ToolTip.visible: hovered
+                }
             }
         }
     }

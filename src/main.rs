@@ -7,6 +7,7 @@ mod chat_object;
 mod client_object;
 mod copies;
 mod copies_object;
+mod decoding;
 mod drag_object;
 mod events;
 mod explore_object;

@@ -142,7 +142,7 @@ struct Timing {
 }
 
 const TIMING: Timing = Timing {
-    look_at_session_every: Duration::from_millis(500),
+    look_at_session_every: Duration::from_secs(15),
     keep_alive_ping_every: Duration::from_secs(15),
     dead_after_silence_of: Duration::from_secs(45),
 };
@@ -161,7 +161,14 @@ fn read_at_once_but_let_writes_wait(tcp: &std::net::TcpStream) {
     let _ = tcp.set_read_timeout(Some(Duration::from_millis(1)));
 }
 
+const LOOK_WHEN_NOTHING_WAKES_US_EVERY: Duration = Duration::from_millis(500);
+
 fn wait(tcp: &std::net::TcpStream, inbox: &Inbox, most: Duration) {
+    let most = if inbox.shared.wake.is_some() {
+        most
+    } else {
+        most.min(LOOK_WHEN_NOTHING_WAKES_US_EVERY)
+    };
     let most = PollTimeout::try_from(most).unwrap_or(PollTimeout::ZERO);
     let server = PollFd::new(tcp.as_fd(), PollFlags::POLLIN);
     let polled = if let Some(wake) = &inbox.shared.wake {
@@ -282,7 +289,11 @@ fn pump<S: std::io::Read + std::io::Write>(
                         timing.dead_after_silence_of.as_secs()
                     ));
                 }
-                wait(tcp, inbox, timing.look_at_session_every);
+                let until_ping = timing
+                    .keep_alive_ping_every
+                    .saturating_sub(pinged.elapsed())
+                    .max(Duration::from_millis(1));
+                wait(tcp, inbox, timing.look_at_session_every.min(until_ping));
             }
             Err(e) => return Ended::Dropped(e.to_string()),
         }
