@@ -9,6 +9,7 @@ FormCard.FormCardPage {
     id: page
     property string serverId: App.client.activeServer
     readonly property bool canRemember: App.client.passwordStoreAvailable()
+    readonly property string testPassword: App.client.env("PERCH_SIGN_IN")
     readonly property bool adding: serverId === ""
     title: adding && App.client.serverCount > 0 ? qsTr("Add Server") : qsTr("Connect")
 
@@ -146,7 +147,12 @@ FormCard.FormCardPage {
     Connections {
         target: App.client
         function onNeedsLoginChanged(): void {
-            if (App.client.needsLogin)
+            if (!App.client.needsLogin)
+                return
+            if (page.testPassword !== "") {
+                password.text = page.testPassword
+                page.submit()
+            } else
                 (user.text === "" ? user : password).forceActiveFocus()
         }
     }
