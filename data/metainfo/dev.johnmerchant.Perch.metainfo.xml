@@ -81,6 +81,15 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.5.0" date="2027-01-02">
+      <description>
+        <ul>
+          <li>Packages for ARM64: APT, RPM and Flatpak, from the same repositories.</li>
+          <li>Perch builds and runs on FreeBSD 14 and 15, without gamepads for now.</li>
+          <li>Perch offers only the features this desktop has, and says when there is nowhere to keep the password.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.4.5" date="2027-01-02">
       <description>
         <ul>

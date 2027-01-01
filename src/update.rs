@@ -5,18 +5,27 @@ use std::time::Duration;
 const LATEST_ON_GITHUB: &str = "https://api.github.com/repos/johnmerchant/perch/releases/latest";
 const RELEASES: &str = "https://github.com/johnmerchant/perch/releases/tag/v";
 
-const USERS_OWN_PROGRAMS: &str = "/usr/local";
+const USERS_OWN_PROGRAMS: Option<&str> = users_own_programs(cfg!(target_os = "freebsd"));
 const PACKAGED_PROGRAMS: [&str; 5] = ["/usr", "/app", "/snap", "/nix/store", "/gnu/store"];
 
-fn packaged_at(exe: &Path) -> bool {
-    !exe.starts_with(USERS_OWN_PROGRAMS) && PACKAGED_PROGRAMS.iter().any(|dir| exe.starts_with(dir))
+const fn users_own_programs(packages_go_in_usr_local: bool) -> Option<&'static str> {
+    if packages_go_in_usr_local {
+        None
+    } else {
+        Some("/usr/local")
+    }
+}
+
+fn packaged_at(exe: &Path, users_own: Option<&str>) -> bool {
+    !users_own.is_some_and(|dir| exe.starts_with(dir))
+        && PACKAGED_PROGRAMS.iter().any(|dir| exe.starts_with(dir))
 }
 
 pub fn packaged() -> bool {
     ["FLATPAK_ID", "SNAP"]
         .iter()
         .any(|name| std::env::var_os(name).is_some())
-        || std::env::current_exe().is_ok_and(|exe| packaged_at(&exe))
+        || std::env::current_exe().is_ok_and(|exe| packaged_at(&exe, USERS_OWN_PROGRAMS))
 }
 
 pub fn source() -> Option<String> {
@@ -86,7 +95,10 @@ mod tests {
             "/snap/perch/12/usr/bin/perch",
             "/nix/store/abc-perch-0.3.2/bin/.perch-wrapped",
         ] {
-            assert!(packaged_at(Path::new(exe)), "{exe}");
+            assert!(
+                packaged_at(Path::new(exe), users_own_programs(false)),
+                "{exe}"
+            );
         }
         for exe in [
             "/usr/local/bin/perch",
@@ -94,7 +106,23 @@ mod tests {
             "/opt/perch/perch",
             "/home/me/perch/target/debug/perch",
         ] {
-            assert!(!packaged_at(Path::new(exe)), "{exe}");
+            assert!(
+                !packaged_at(Path::new(exe), users_own_programs(false)),
+                "{exe}"
+            );
         }
+    }
+
+    #[test]
+    fn what_pkg_installs_on_freebsd_is_left_to_pkg() {
+        let pkg_installs_here = users_own_programs(true);
+        assert!(packaged_at(
+            Path::new("/usr/local/bin/perch"),
+            pkg_installs_here
+        ));
+        assert!(!packaged_at(
+            Path::new("/home/me/.local/bin/perch"),
+            pkg_installs_here
+        ));
     }
 }

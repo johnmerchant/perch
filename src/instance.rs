@@ -1,8 +1,17 @@
 use std::io::{BufRead, BufReader, Read, Write};
-use std::os::linux::net::SocketAddrExt;
-use std::os::unix::net::{SocketAddr, UnixListener, UnixStream};
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::sync::Mutex;
 use std::time::Duration;
+
+#[cfg(not(target_os = "freebsd"))]
+mod abstract_name;
+#[cfg(any(test, target_os = "freebsd"))]
+mod socket_file;
+
+#[cfg(not(target_os = "freebsd"))]
+use abstract_name as rendezvous;
+#[cfg(target_os = "freebsd")]
+use socket_file as rendezvous;
 
 static LISTENER: Mutex<Option<UnixListener>> = Mutex::new(None);
 
@@ -55,21 +64,20 @@ pub fn started_for() -> Option<(String, String)> {
     crate::sync::lock(&STARTED_FOR).clone()
 }
 
-fn address() -> std::io::Result<SocketAddr> {
-    let test_copy = std::env::var("PERCH_INSTANCE").unwrap_or_default();
-    let prefix_a_snap_may_use = match std::env::var("SNAP_INSTANCE_NAME") {
-        Ok(snap) if !snap.is_empty() => format!("snap.{snap}.perch"),
-        _ => "dev.johnmerchant.Perch".to_owned(),
-    };
-    SocketAddr::from_abstract_name(format!("{prefix_a_snap_may_use}-{}{test_copy}", uid()))
-}
-
 pub fn uid() -> u32 {
     rustix::process::getuid().as_raw()
 }
 
+#[cfg(not(target_os = "freebsd"))]
 fn peer_uid_even_outside_our_pid_namespace(conn: &UnixStream) -> Option<u32> {
     nix::sys::socket::getsockopt(conn, nix::sys::socket::sockopt::PeerCredentials)
+        .ok()
+        .map(|cred| cred.uid())
+}
+
+#[cfg(target_os = "freebsd")]
+fn peer_uid_even_outside_our_pid_namespace(conn: &UnixStream) -> Option<u32> {
+    nix::sys::socket::getsockopt(conn, nix::sys::socket::sockopt::LocalPeerCred)
         .ok()
         .map(|cred| cred.uid())
 }
@@ -105,15 +113,18 @@ pub fn parse(line: &str) -> Option<Request> {
 pub const ACTIVATED: &str = "ok";
 
 pub fn claim() -> bool {
-    let Ok(addr) = address() else { return true };
     let activation_token = std::env::var("XDG_ACTIVATION_TOKEN").unwrap_or_default();
     claim_with(
-        || match UnixListener::bind_addr(&addr) {
-            Ok(l) => {
+        || match rendezvous::bind() {
+            Ok(Some(l)) => {
                 *crate::sync::lock(&LISTENER) = Some(l);
                 true
             }
-            Err(_) => false,
+            Ok(None) => false,
+            Err(e) => {
+                log::warn!("cannot tell whether Perch is already running: {e}");
+                true
+            }
         },
         || ask(&format!("activate {activation_token}")),
         Duration::from_secs(5),
@@ -147,7 +158,7 @@ fn claim_with(
 }
 
 pub fn ask(line: &str) -> Option<String> {
-    let mut s = UnixStream::connect_addr(&address().ok()?).ok()?;
+    let mut s = rendezvous::connect().ok()?;
     let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
     s.write_all(format!("{line}\n").as_bytes()).ok()?;
     let _ = s.shutdown(std::net::Shutdown::Write);
@@ -306,8 +317,14 @@ mod tests {
 
     #[test]
     fn a_connection_from_this_user_is_recognised() {
-        let (ours, _theirs) = UnixStream::pair().unwrap();
-        assert_eq!(peer_uid_even_outside_our_pid_namespace(&ours), Some(uid()));
+        let folder = tempfile::tempdir().unwrap();
+        let listener = UnixListener::bind(folder.path().join("sock")).unwrap();
+        let _caller = UnixStream::connect(folder.path().join("sock")).unwrap();
+        let (accepted, _) = listener.accept().unwrap();
+        assert_eq!(
+            peer_uid_even_outside_our_pid_namespace(&accepted),
+            Some(uid())
+        );
     }
 
     #[test]

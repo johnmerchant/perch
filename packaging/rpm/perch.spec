@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           perch
-Version:        %{!?perch_version:0.4.5}%{?perch_version}
+Version:        %{!?perch_version:0.5.0}%{?perch_version}
 Release:        1%{?dist}
 Summary:        Desktop client for the Frigate NVR
 License:        GPL-3.0-or-later
@@ -70,6 +70,12 @@ notifications for alerts.
 
 %build
 export QMAKE=${QMAKE:-$(command -v qmake6 || echo %{_qt6_bindir}/qmake)}
+%if 0%{?suse_version}
+%ifarch aarch64
+gcc_asks_lld_for_a_workaround_it_lacks_unless="-mno-fix-cortex-a53-835769"
+export RUSTFLAGS="${RUSTFLAGS:-} -Clink-arg=$gcc_asks_lld_for_a_workaround_it_lacks_unless"
+%endif
+%endif
 cargo build --release --locked
 
 %install
@@ -96,6 +102,11 @@ appstreamcli validate --no-net %{buildroot}%{_datadir}/metainfo/dev.johnmerchant
 %{_datadir}/icons/hicolor/*/apps/dev.johnmerchant.Perch*
 
 %changelog
+* Sat Jan 02 2027 John Merchant <john@johnmerchant.dev> - 0.5.0-1
+- Package Perch for ARM64
+- Build and run on FreeBSD 14 and 15
+- Offer only the features this desktop has
+
 * Sat Jan 02 2027 John Merchant <john@johnmerchant.dev> - 0.4.5-1
 - Use less memory and video memory, and fewer threads, while live video plays
 - Use less memory and wake the computer far less often while in the tray

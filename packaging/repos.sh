@@ -32,7 +32,7 @@ echo "== APT"
 for r in "${newest_first[@]}"; do
     for deb in "$r"/*.deb; do
         [ -e "$deb" ] || continue
-        suite=$(basename "$deb" | sed -E 's/.*\.([a-z]+[0-9.]*[a-z]*)_amd64\.deb$/\1/')
+        suite=$(basename "$deb" | sed -E 's/.*\.([a-z]+[0-9.]*[a-z]*)_(amd64|arm64)\.deb$/\1/')
         mkdir -p "$out/apt/pool/$suite"
         cp "$deb" "$out/apt/pool/$suite/"
     done
@@ -41,16 +41,21 @@ suites=$(ls "$out/apt/pool" 2>/dev/null || true)
 (
     cd "$out/apt"
     for suite in $suites; do
-        dir=dists/$suite/main/binary-amd64
-        mkdir -p "$dir"
-        apt-ftparchive packages "pool/$suite" > "$dir/Packages"
-        gzip -9kn "$dir/Packages"
+        architectures=()
+        for arch in amd64 arm64; do
+            compgen -G "pool/$suite/*_$arch.deb" >/dev/null || continue
+            architectures+=("$arch")
+            dir=dists/$suite/main/binary-$arch
+            mkdir -p "$dir"
+            apt-ftparchive --arch "$arch" packages "pool/$suite" > "$dir/Packages"
+            gzip -9kn "$dir/Packages"
+        done
         apt-ftparchive \
             -o APT::FTPArchive::Release::Origin=Perch \
             -o APT::FTPArchive::Release::Label=Perch \
             -o APT::FTPArchive::Release::Suite="$suite" \
             -o APT::FTPArchive::Release::Codename="$suite" \
-            -o APT::FTPArchive::Release::Architectures=amd64 \
+            -o APT::FTPArchive::Release::Architectures="${architectures[*]}" \
             -o APT::FTPArchive::Release::Components=main \
             release "dists/$suite" > "dists/$suite/Release"
         sign --clearsign --output "dists/$suite/InRelease" "dists/$suite/Release"
@@ -60,9 +65,9 @@ suites=$(ls "$out/apt/pool" 2>/dev/null || true)
 
 echo "== RPM"
 for r in "${newest_first[@]}"; do
-    for rpm in "$r"/*.x86_64.rpm; do
+    for rpm in "$r"/*.x86_64.rpm "$r"/*.aarch64.rpm; do
         [ -e "$rpm" ] || continue
-        os=$(basename "$rpm" | sed -E 's/.*-[0-9]+\.([a-z]+[0-9]*)\.x86_64\.rpm$/\1/')
+        os=$(basename "$rpm" | sed -E 's/.*-[0-9]+\.([a-z]+[0-9]*)\.(x86_64|aarch64)\.rpm$/\1/')
         mkdir -p "$out/rpm/$os"
         cp "$rpm" "$out/rpm/$os/"
     done
@@ -106,12 +111,14 @@ fi
 
 echo "== Flatpak"
 newest=${newest_first[0]}
-if [ -e "$newest/dev.johnmerchant.Perch.flatpak" ]; then
+bundles=("$newest"/dev.johnmerchant.Perch*.flatpak)
+if [ -e "${bundles[0]}" ]; then
     repo=$out/flatpak/repo
     mkdir -p "$repo"
     ostree init --mode=archive-z2 --repo="$repo"
-    flatpak build-import-bundle --gpg-sign="$fpr" --gpg-homedir="$GNUPGHOME" \
-        "$repo" "$newest/dev.johnmerchant.Perch.flatpak"
+    for bundle in "${bundles[@]}"; do
+        flatpak build-import-bundle --gpg-sign="$fpr" --gpg-homedir="$GNUPGHOME" "$repo" "$bundle"
+    done
     flatpak build-update-repo --gpg-sign="$fpr" --gpg-homedir="$GNUPGHOME" \
         --title="Perch" --default-branch=master --generate-static-deltas --prune "$repo"
     key=$(gpg --batch --export "$fpr" | base64 -w0)
@@ -148,7 +155,8 @@ pre{background:#f3f3f3;padding:.8em;overflow-x:auto}code{font-size:.92em}</style
 <h1>Perch packages</h1>
 <p>Package repositories for <a href="https://github.com/johnmerchant/perch">Perch</a>,
 a KDE client for the Frigate NVR, signed with
-<a href="perch-release-key.asc">Perch's release key</a> (<code>$fpr</code>).</p>
+<a href="perch-release-key.asc">Perch's release key</a> (<code>$fpr</code>).
+The Flatpak, APT and RPM repositories are for x86_64 and ARM64 (aarch64); Arch Linux is x86_64 only.</p>
 
 <h2>Nix and NixOS</h2>
 <p>Perch has a Nix flake for x86_64 and aarch64 Linux. Try it without installing:</p>
