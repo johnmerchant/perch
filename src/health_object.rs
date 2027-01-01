@@ -111,8 +111,9 @@ use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::{QColor, QString, QUrl, QVariant};
 use serde_json::Value;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, Mutex, OnceLock};
+use std::thread::Thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const STATS_INTERVAL_WHEN_UNTIMED: Duration = Duration::from_secs(15);
 const STATS_READS_PER_STORAGE_READ: u32 = 20;
@@ -169,6 +170,15 @@ struct Shared {
     read_now: AtomicBool,
     report_disconnection: AtomicBool,
     plan: Mutex<Plan>,
+    thread: OnceLock<Thread>,
+}
+
+impl Shared {
+    fn wake(&self) {
+        if let Some(thread) = self.thread.get() {
+            thread.unpark();
+        }
+    }
 }
 
 static NETWORK_CHANGED_SINCE_LAST_LOOK: AtomicBool = AtomicBool::new(false);
@@ -222,6 +232,7 @@ impl cxx_qt::Initialize for qobject::FrigateHealth {
         let spawned = std::thread::Builder::new()
             .name("frigate-health".into())
             .spawn(move || {
+                let _ = shared.thread.set(std::thread::current());
                 let mut session_seen: Option<Arc<session::Session>> = None;
                 let mut stats_reads: u32 = 0;
                 let mut album: Option<(String, Album)> = None;
@@ -288,13 +299,18 @@ impl cxx_qt::Initialize for qobject::FrigateHealth {
                             return;
                         }
                     }
-                    let mut waited = Duration::ZERO;
-                    while waited < every && !shared.read_now.swap(false, Ordering::Relaxed) {
+                    let until = Instant::now() + every;
+                    let refresh_storage_too = loop {
                         accept_what_was_asked(&shared.plan, album.as_mut().map(|(_, a)| a));
-                        std::thread::sleep(Duration::from_millis(250));
-                        waited += Duration::from_millis(250);
-                    }
-                    let refresh_storage_too = waited < every;
+                        if shared.read_now.swap(false, Ordering::Relaxed) {
+                            break true;
+                        }
+                        let left = until.saturating_duration_since(Instant::now());
+                        if left.is_zero() {
+                            break false;
+                        }
+                        std::thread::park_timeout(left);
+                    };
                     if refresh_storage_too {
                         stats_reads = 0;
                     }
@@ -387,6 +403,7 @@ impl qobject::FrigateHealth {
 
     pub fn refresh(self: Pin<&mut Self>) {
         self.rust().shared.read_now.store(true, Ordering::Relaxed);
+        self.rust().shared.wake();
     }
 
     pub fn accept_view(mut self: Pin<&mut Self>, camera: &QString) {
@@ -395,6 +412,7 @@ impl qobject::FrigateHealth {
         crate::sync::lock(&self.rust().shared.plan)
             .accepted
             .push(camera);
+        self.rust().shared.wake();
         self.show_problems();
     }
 

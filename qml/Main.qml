@@ -40,7 +40,22 @@ Kirigami.ApplicationWindow {
         id: memoryReleaseInTray
         interval: 15000
         running: !root.visible && livePopup.window === null
-        onTriggered: App.live.releaseMemory()
+        onTriggered: {
+            App.live.releaseMemory()
+            if (root.section === "live" && root.pageStack.depth === 1) {
+                root.pageStack.clear()
+                root.resting = true
+            }
+        }
+    }
+    property bool resting: App.client.startedInBackground()
+    Timer {
+        interval: 5000
+        running: root.resting && !root.visible
+        onTriggered: {
+            gc()
+            App.live.releaseMemory()
+        }
     }
     readonly property bool trayInUse: appletHosted || (App.settings.showTray && tray.available)
 
@@ -57,6 +72,7 @@ Kirigami.ApplicationWindow {
 
     Loader {
         id: keptLive
+        active: !root.resting
         asynchronous: true
         visible: false
         source: "LivePage.qml"
@@ -65,6 +81,8 @@ Kirigami.ApplicationWindow {
     function go(name: string, props: var): void {
         if (!App.connected)
             return
+        keptLive.asynchronous = name !== "live"
+        resting = false
         section = name
         pageStack.clear()
         pageStack.push(name === "live" && keptLive.item ? keptLive.item : Qt.resolvedUrl(sections[name]), props || {})
@@ -75,7 +93,7 @@ Kirigami.ApplicationWindow {
         pageStack.push(Qt.resolvedUrl("ConnectPage.qml"))
     }
     function openCamera(camera: string): void {
-        if (section !== "live") go("live")
+        if (section !== "live" || resting) go("live")
         pageStack.push(Qt.resolvedUrl("CameraPage.qml"), { camera: camera })
         showMain()
     }
@@ -94,6 +112,7 @@ Kirigami.ApplicationWindow {
     }
     function openReviewList(camera: string): void { go("review", { camera: camera }) }
     function openEvent(ev: var): void {
+        if (resting) go("live")
         pageStack.push(Qt.resolvedUrl("EventPage.qml"), { event: ev })
     }
     function openEventId(id: string): void { eventFetch.sendTo("GET", "/api/events/" + id, undefined) }
@@ -225,6 +244,7 @@ Kirigami.ApplicationWindow {
     Component { id: fullscreenComponent; FullscreenVideo {} }
 
     function showMain(): void {
+        if (resting) App.connected ? go("live") : showConnect()
         if (!visible) show()
         if (visibility === Window.Minimized) showNormal()
         raise()
@@ -269,7 +289,8 @@ Kirigami.ApplicationWindow {
         target: App.client
         function onConnectedChanged(): void {
             if (App.client.connected) {
-                if (root.section === "") root.go("live")
+                if (root.section === "" && !(root.resting && !root.visible)) root.go("live")
+                else if (root.section === "") root.section = "live"
                 root._testPage()
             } else if (App.client.needsLogin) {
                 root.showConnect()
@@ -790,6 +811,7 @@ Kirigami.ApplicationWindow {
                 label: qsTr("What Led Up to This")
                 onActivated: {
                     App.client.setActivationToken(n.xdgActivationToken)
+                    if (root.resting) root.go("live")
                     root.pageStack.push(Qt.resolvedUrl("PreRollPage.qml"), { camera: n.review.camera, keptClip: n.preRollClip })
                     root.showMain()
                 }

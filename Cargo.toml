@@ -48,6 +48,10 @@ audio-codec-algorithms = "0.8"
 [dev-dependencies]
 fastrand = "2"
 
+[profile.release]
+lto = "thin"
+codegen-units = 1
+
 [build-dependencies]
 cxx-qt-build = "0.10"
 
