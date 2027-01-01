@@ -1,5 +1,5 @@
 use crate::bus::{self, At, Bus};
-use crate::{frigate, instance, session, sync::lock};
+use crate::{desktop, frigate, instance, session, sync::lock};
 use std::io::Read;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::os::unix::net::UnixStream;
@@ -45,7 +45,7 @@ static ALLOWED: Mutex<Allowed> = Mutex::new(Allowed {
 pub fn available() -> bool {
     let greeter_sees_another_runtime_directory =
         std::env::var_os("FLATPAK_ID").is_some() || std::env::var_os("SNAP").is_some();
-    directory().is_some() && !greeter_sees_another_runtime_directory
+    desktop::plasma() && directory().is_some() && !greeter_sees_another_runtime_directory
 }
 
 fn directory() -> Option<PathBuf> {

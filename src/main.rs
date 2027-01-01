@@ -8,6 +8,7 @@ mod client_object;
 mod copies;
 mod copies_object;
 mod decoding;
+mod desktop;
 mod drag_object;
 mod events;
 mod explore_object;

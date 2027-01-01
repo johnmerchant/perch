@@ -162,6 +162,62 @@ jobs:
           path: dist/*.rpm
           if-no-files-found: error
 
+  mock:
+    name: mock Frigate, for any distribution
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build it without shared libraries
+        working-directory: tools/mock-frigate
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: cargo build --locked --target x86_64-unknown-linux-gnu
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: mock-frigate
+          path: tools/mock-frigate/target/x86_64-unknown-linux-gnu/debug/mock-frigate
+          if-no-files-found: error
+
+  password-store:
+    name: password store (${{ matrix.store }}, ${{ matrix.distro.name }})
+    needs: [deb, rpm, mock]
+    runs-on: ubuntu-latest
+    container:
+      image: ${{ matrix.distro.image }}
+      options: --cap-add=IPC_LOCK
+    strategy:
+      fail-fast: false
+      matrix:
+        store: [none, gnome-keyring, kwallet6]
+        distro:
+          - { name: debian-13, image: 'debian:trixie', package: deb-debian-13 }
+          - { name: ubuntu-26.04, image: 'ubuntu:26.04', package: deb-ubuntu-26.04 }
+          - { name: fedora-44, image: 'registry.fedoraproject.org/fedora:44', package: rpm-fedora-44 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ matrix.distro.package }}
+          path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: mock-frigate
+          path: mock
+      - name: Install Perch and only this password store
+        env:
+          STORE: ${{ matrix.store }}
+        run: packaging/install-with-store.sh "$STORE"
+      - name: Sign in, restart, and see whether Perch remembers the password
+        env:
+          STORE: ${{ matrix.store }}
+        run: |
+          chmod +x mock/mock-frigate
+          MOCK=mock/mock-frigate tools/password-store-check.sh "$STORE"
+
   snap:
     name: snap
     runs-on: ubuntu-latest
@@ -252,7 +308,7 @@ jobs:
   passed:
     name: CI passed
     if: always()
-    needs: [check, pages, nix, cargo-sources, deb, rpm, snap, arch, flatpak]
+    needs: [check, pages, nix, cargo-sources, deb, rpm, mock, password-store, snap, arch, flatpak]
     runs-on: ubuntu-latest
     permissions: {}
     steps:
@@ -263,7 +319,7 @@ jobs:
   release:
     name: GitHub release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [check, pages, nix, cargo-sources, deb, rpm, arch, flatpak, snap]
+    needs: [check, pages, nix, cargo-sources, deb, rpm, mock, password-store, arch, flatpak, snap]
     runs-on: ubuntu-latest
     permissions:
       contents: write

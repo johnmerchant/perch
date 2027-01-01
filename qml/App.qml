@@ -125,6 +125,7 @@ QtObject {
             return false
         }
     }
+    readonly property bool systemSettingsAvailable: client.systemSettingsAvailable()
     readonly property FrigateChat chat: FrigateChat {}
 
     function time(ts: real): string {

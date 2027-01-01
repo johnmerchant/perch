@@ -287,6 +287,22 @@ pub mod qobject {
         fn lock_screen_available(&self) -> bool;
 
         #[qinvokable]
+        #[cxx_name = "passwordStoreAvailable"]
+        fn password_store_available(&self) -> bool;
+
+        #[qinvokable]
+        #[cxx_name = "desktopKeepsPopupsOnTop"]
+        fn desktop_keeps_popups_on_top(&self) -> bool;
+
+        #[qinvokable]
+        #[cxx_name = "krunnerAvailable"]
+        fn krunner_available(&self) -> bool;
+
+        #[qinvokable]
+        #[cxx_name = "systemSettingsAvailable"]
+        fn system_settings_available(&self) -> bool;
+
+        #[qinvokable]
         #[cxx_name = "lockScreenCameras"]
         fn lock_screen_cameras(
             &self,
@@ -492,8 +508,8 @@ pub mod qobject {
 
 use crate::variant::{from_variant, string_list, to_variant};
 use crate::{
-    events, frigate, health, instance, lock, model, movement, preroll, proxy, servers, session,
-    tray,
+    desktop, events, frigate, health, instance, lock, model, movement, preroll, proxy, servers,
+    session, tray,
 };
 use core::pin::Pin;
 use cxx_qt::{CxxQtType, Threading};
@@ -2010,6 +2026,22 @@ impl qobject::FrigateClient {
         QString::from(
             frigate::with_muted(&muted_setting.to_string(), &camera.to_string(), on).as_str(),
         )
+    }
+
+    pub fn password_store_available(&self) -> bool {
+        desktop::password_store()
+    }
+
+    pub fn desktop_keeps_popups_on_top(&self) -> bool {
+        desktop::keeps_popups_on_top()
+    }
+
+    pub fn krunner_available(&self) -> bool {
+        desktop::krunner()
+    }
+
+    pub fn system_settings_available(&self) -> bool {
+        desktop::system_settings()
     }
 
     pub fn lock_screen_available(&self) -> bool {

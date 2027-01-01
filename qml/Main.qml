@@ -453,9 +453,14 @@ Kirigami.ApplicationWindow {
                 enabled: root.paused
                 onTriggered: root.pausedUntilMs = 0
             }
-            Controls.MenuSeparator {}
+            Controls.MenuSeparator {
+                visible: App.systemSettingsAvailable
+                height: visible ? implicitHeight : 0
+            }
             Controls.MenuItem {
                 text: qsTr("Configure Notifications…"); icon.name: "preferences-desktop-notification"
+                visible: App.systemSettingsAvailable
+                height: visible ? implicitHeight : 0
                 onTriggered: Qt.openUrlExternally("systemsettings://kcm_notifications")
             }
         }

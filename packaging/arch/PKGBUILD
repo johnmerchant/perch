@@ -24,6 +24,7 @@ depends=(
     qt6-svg
 )
 optdepends=(
+    'org.freedesktop.secrets: remember passwords'
     'layer-shell-qt: the live pop-up in a screen corner on Wayland'
     'purpose: share clips, snapshots and exports through KDE'
 )
