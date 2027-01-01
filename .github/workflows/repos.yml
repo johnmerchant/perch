@@ -34,7 +34,7 @@ jobs:
           for tag in $(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases \
                          --limit 5 --json tagName --jq '.[].tagName'); do
             gh release download "$tag" --repo "$GITHUB_REPOSITORY" --dir "releases/$tag" \
-              --pattern '*.deb' --pattern '*.x86_64.rpm' --pattern '*.pkg.tar.zst' \
+              --pattern '*.deb' --pattern '*.x86_64.rpm' --pattern '*.aarch64.rpm' --pattern '*.pkg.tar.zst' \
               --pattern '*.pkg.tar.zst.sig' --pattern '*.flatpak' \
               --pattern SHA256SUMS --pattern SHA256SUMS.asc --pattern perch-release-key.asc
             (cd "releases/$tag" && sha256sum --check --ignore-missing SHA256SUMS)
