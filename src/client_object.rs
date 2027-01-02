@@ -70,6 +70,14 @@ pub mod qobject {
         fn tray_item(&self, review: &QVariant, thumb: &QString) -> QVariant;
 
         #[qinvokable]
+        #[cxx_name = "dismissNotifications"]
+        fn dismiss_notifications(
+            self: Pin<&mut Self>,
+            notifications: &QVariant,
+            newest_shown_ms: &QString,
+        ) -> QVariant;
+
+        #[qinvokable]
         #[cxx_name = "trayCameras"]
         fn tray_cameras(&self, cameras: &QStringList, quality: &QString) -> QVariant;
 
@@ -301,6 +309,14 @@ pub mod qobject {
         #[qinvokable]
         #[cxx_name = "systemSettingsAvailable"]
         fn system_settings_available(&self) -> bool;
+
+        #[qinvokable]
+        #[cxx_name = "plasmaPartsOverridingTheInstalled"]
+        fn plasma_parts_overriding_the_installed(&self) -> QStringList;
+
+        #[qinvokable]
+        #[cxx_name = "folderHolding"]
+        fn folder_holding(&self, path: &QString) -> QUrl;
 
         #[qinvokable]
         #[cxx_name = "lockScreenCameras"]
@@ -1608,6 +1624,19 @@ impl qobject::FrigateClient {
         to_variant(&self.tray_value(&from_variant(review), &thumb.to_string()))
     }
 
+    pub fn dismiss_notifications(
+        self: Pin<&mut Self>,
+        notifications: &QVariant,
+        newest_shown_ms: &QString,
+    ) -> QVariant {
+        let dismissal = tray::dismiss(
+            frigate::items(&from_variant(notifications)),
+            &newest_shown_ms.to_string(),
+        );
+        self.mark_reviewed(&string_list(dismissal.to_review));
+        to_variant(&Value::Array(dismissal.kept))
+    }
+
     pub fn tray_cameras(&self, cameras: &QStringList, quality: &QString) -> QVariant {
         let quality = quality.to_string();
         let config = &self.rust().config;
@@ -2042,6 +2071,20 @@ impl qobject::FrigateClient {
 
     pub fn system_settings_available(&self) -> bool {
         desktop::system_settings()
+    }
+
+    pub fn plasma_parts_overriding_the_installed(&self) -> QStringList {
+        string_list(
+            desktop::plasma_parts_overriding_the_installed()
+                .iter()
+                .map(|part| part.display().to_string()),
+        )
+    }
+
+    pub fn folder_holding(&self, path: &QString) -> QUrl {
+        let path = PathBuf::from(path.to_string());
+        let folder = path.parent().unwrap_or(&path);
+        QUrl::from(&QString::from(&crate::urls::file_url(folder)))
     }
 
     pub fn lock_screen_available(&self) -> bool {

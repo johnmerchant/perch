@@ -190,6 +190,10 @@ Its runtime comes from Flathub.</p>
 then log out and in. Do it again after an update that changes them:</p>
 <pre><code>mkdir -p ~/.local/share
 cp -r "\$(flatpak info --show-location dev.johnmerchant.Perch)/files/share/plasma" ~/.local/share/</code></pre>
+<p>Plasma uses these copies instead of any other package's. If you later install Perch another way, delete them,
+then log out and in:</p>
+<pre><code>rm -rf ~/.local/share/plasma/plasmoids/dev.johnmerchant.perch.{tray,cameras} \\
+  ~/.local/share/plasma/wallpapers/dev.johnmerchant.perch.wallpaper</code></pre>
 
 <h2>Debian and Ubuntu</h2>
 <p>For x86_64 (amd64) and ARM64.</p>

@@ -6,6 +6,11 @@ use std::path::{Path, PathBuf};
 const PASSWORD_STORE: &str = "org.freedesktop.secrets";
 const KRUNNER: &str = "org.kde.krunner";
 const SYSTEM_SETTINGS_LINKS: &str = "x-scheme-handler/systemsettings";
+const PLASMA_PARTS: [&str; 3] = [
+    "plasma/plasmoids/dev.johnmerchant.perch.tray",
+    "plasma/plasmoids/dev.johnmerchant.perch.cameras",
+    "plasma/wallpapers/dev.johnmerchant.perch.wallpaper",
+];
 
 enum Services {
     Known(HashSet<String>),
@@ -79,6 +84,26 @@ fn data_folders() -> Vec<PathBuf> {
         .collect()
 }
 
+pub fn plasma_parts_overriding_the_installed() -> Vec<PathBuf> {
+    if hidden_by_a_sandbox() || !plasma() {
+        return Vec::new();
+    }
+    match data_folders().split_first() {
+        Some((own, shared)) => parts_overriding(own, shared),
+        None => Vec::new(),
+    }
+}
+
+fn parts_overriding(own: &Path, shared: &[PathBuf]) -> Vec<PathBuf> {
+    let has = |folder: &Path, part: &str| folder.join(part).join("metadata.json").is_file();
+    PLASMA_PARTS
+        .iter()
+        .filter(|part| has(own, part))
+        .filter(|part| shared.iter().any(|dir| dir != own && has(dir, part)))
+        .map(|part| own.join(part))
+        .collect()
+}
+
 fn opens_system_settings(data_folders: &[PathBuf]) -> bool {
     data_folders
         .iter()
@@ -130,6 +155,44 @@ mod tests {
         assert!(is_plasma("custom:kde"));
         assert!(!is_plasma("ubuntu:GNOME"));
         assert!(!is_plasma(""));
+    }
+
+    fn with_plasma_parts(parts: &[&str]) -> tempfile::TempDir {
+        let data = tempfile::tempdir().unwrap();
+        for part in parts {
+            let part = data.path().join(part);
+            std::fs::create_dir_all(&part).unwrap();
+            std::fs::write(part.join("metadata.json"), "{}").unwrap();
+        }
+        data
+    }
+
+    #[test]
+    fn a_users_copy_overrides_only_a_part_that_is_also_installed() {
+        let [tray, cameras, wallpaper] = PLASMA_PARTS;
+        let home = with_plasma_parts(&[tray, wallpaper]);
+        let system = with_plasma_parts(&[tray, cameras]);
+        let (own, shared) = (home.path(), system.path().to_owned());
+        let none: [PathBuf; 0] = [];
+        assert_eq!(
+            parts_overriding(own, &["/nowhere".into(), shared.clone()]),
+            [own.join(tray)]
+        );
+        assert_eq!(parts_overriding(own, &[]), none);
+        assert_eq!(parts_overriding(own, &[own.to_owned()]), none);
+        assert_eq!(parts_overriding(Path::new("/nowhere"), &[shared]), none);
+    }
+
+    #[test]
+    fn plasma_parts_are_named_as_the_installer_names_them() {
+        let script = include_str!("../packaging/install.sh");
+        let installed: Vec<String> = script
+            .lines()
+            .filter_map(|line| line.strip_prefix("plasma_part "))
+            .filter_map(|line| line.split(' ').nth(1))
+            .map(|part| format!("plasma/{part}"))
+            .collect();
+        assert_eq!(installed, PLASMA_PARTS);
     }
 
     fn with_an_application(file: &str, text: &str) -> tempfile::TempDir {

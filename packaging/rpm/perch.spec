@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           perch
-Version:        %{!?perch_version:0.5.1}%{?perch_version}
+Version:        %{!?perch_version:0.5.2}%{?perch_version}
 Release:        1%{?dist}
 Summary:        Desktop client for the Frigate NVR
 License:        GPL-3.0-or-later
@@ -102,6 +102,10 @@ appstreamcli validate --no-net %{buildroot}%{_datadir}/metainfo/dev.johnmerchant
 %{_datadir}/icons/hicolor/*/apps/dev.johnmerchant.Perch*
 
 %changelog
+* Sat Jan 02 2027 John Merchant <john@johnmerchant.dev> - 0.5.2-1
+- Warn when copies of the Plasma parts in the home folder override the installed ones
+- Open the tray popup on Notifications when there are new ones, and let them all be dismissed
+
 * Sat Jan 02 2027 John Merchant <john@johnmerchant.dev> - 0.5.1-1
 - Let the Flatpak's tray applet, widget and wallpaper work once copied to the desktop
 

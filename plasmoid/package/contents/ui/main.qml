@@ -29,9 +29,22 @@ PlasmoidItem {
     toolTipMainText: i18n("Perch")
     toolTipSubText: !status ? "" : !running ? i18n("Not running") : (status.tooltip || "")
 
+    property bool newWhenOpened: false
+    property bool openedBeforeAnswer: false
+    signal opened()
+
+    function open() {
+        newWhenOpened = running && status.newNotifications === true
+        opened()
+    }
+
     PerchApp {
         id: app
-        onStatusChanged: root.now = Date.now() / 1000
+        onStatusChanged: {
+            root.now = Date.now() / 1000
+            if (root.openedBeforeAnswer && root.running && root.status.newNotifications === true) root.open()
+            root.openedBeforeAnswer = false
+        }
     }
 
     function refresh() {
@@ -70,7 +83,11 @@ PlasmoidItem {
         triggeredOnStart: true
         onTriggered: root.refresh()
     }
-    onExpandedChanged: refresh()
+    onExpandedChanged: {
+        openedBeforeAnswer = root.expanded
+        if (root.expanded) open()
+        refresh()
+    }
 
     Plasmoid.contextualActions: [
         PlasmaCore.Action {
@@ -261,13 +278,31 @@ PlasmoidItem {
 
                 PlasmaComponents3.TabBar {
                     id: tabs
+                    readonly property int timeline: 0
+                    readonly property int notifications: 1
                     Layout.fillWidth: true
+                    function pickForOpening() { currentIndex = root.newWhenOpened ? notifications : timeline }
+                    Component.onCompleted: pickForOpening()
+                    Connections {
+                        target: root
+                        function onOpened() { tabs.pickForOpening() }
+                    }
                     PlasmaComponents3.TabButton {
                         text: root.alerts > 0 ? i18n("Timeline (%1)", root.alerts) : i18n("Timeline")
                     }
                     PlasmaComponents3.TabButton {
                         text: i18n("Notifications")
                     }
+                }
+
+                PlasmaComponents3.Button {
+                    Layout.alignment: Qt.AlignRight
+                    Layout.margins: Kirigami.Units.smallSpacing
+                    visible: tabs.currentIndex === tabs.notifications && root.notifications.length > 0
+                    icon.name: "edit-clear-all"
+                    text: i18n("Dismiss All")
+                    onClicked: root.command("dismiss", root.notifications[0].at)
+                    PlasmaComponents3.ToolTip { text: i18n("Clear this list and mark its alerts and detections reviewed") }
                 }
 
                 PlasmaComponents3.ScrollView {
@@ -351,7 +386,7 @@ PlasmoidItem {
                             visible: tabs.currentIndex === 1 && root.notifications.length === 0
                             horizontalAlignment: Text.AlignHCenter
                             wrapMode: Text.Wrap
-                            text: i18n("No notifications since Perch started")
+                            text: i18n("No new notifications")
                             opacity: 0.7
                         }
                     }

@@ -57,6 +57,29 @@ pub fn status(expanded: bool) -> String {
     state.to_string()
 }
 
+pub struct Dismissal {
+    pub to_review: Vec<String>,
+    pub kept: Vec<Value>,
+}
+
+pub fn dismiss(notifications: Vec<Value>, newest_shown_ms: &str) -> Dismissal {
+    let newest_shown = if newest_shown_ms.is_empty() {
+        f64::INFINITY
+    } else {
+        newest_shown_ms.parse().unwrap_or(f64::NEG_INFINITY)
+    };
+    let (dismissed, kept): (Vec<Value>, Vec<Value>) = notifications
+        .into_iter()
+        .partition(|n| n["at"].as_f64().is_some_and(|at| at <= newest_shown));
+    let to_review = dismissed
+        .iter()
+        .filter_map(|n| n["id"].as_str())
+        .filter(|id| !id.is_empty())
+        .map(str::to_owned)
+        .collect();
+    Dismissal { to_review, kept }
+}
+
 pub fn cameras() -> String {
     let state = serde_json::from_str(&crate::sync::lock(&STATE)).unwrap_or(json!({}));
     let battery = on_battery(Path::new("/sys/class/power_supply"));
@@ -192,6 +215,26 @@ mod tests {
             camera_status(&json!({}), true),
             json!({"running": true, "connected": false, "onBattery": true, "cameras": []})
         );
+    }
+
+    #[test]
+    fn dismissing_leaves_what_came_after_the_popup_was_drawn() {
+        let all = || {
+            vec![
+                json!({"at": 3000.0, "id": "new"}),
+                json!({"at": 2000, "id": "seen"}),
+                json!({"at": 1000, "severity": "connection"}),
+            ]
+        };
+        let seen = dismiss(all(), "2000");
+        assert_eq!(seen.to_review, ["seen"]);
+        assert_eq!(seen.kept, [json!({"at": 3000.0, "id": "new"})]);
+        let everything = dismiss(all(), "");
+        assert_eq!(everything.to_review, ["new", "seen"]);
+        assert_eq!(everything.kept.len(), 0);
+        let nonsense = dismiss(all(), "x");
+        assert_eq!(nonsense.to_review.len(), 0);
+        assert_eq!(nonsense.kept.len(), 3);
     }
 
     #[test]

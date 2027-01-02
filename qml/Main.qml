@@ -565,6 +565,20 @@ Kirigami.ApplicationWindow {
                 icon.name: "network-disconnect"
             }
             Kirigami.InlineMessage {
+                id: overridden
+                readonly property list<string> copies: Array.from(App.client.plasmaPartsOverridingTheInstalled())
+                Layout.fillWidth: true
+                position: Kirigami.InlineMessage.Position.Header
+                type: Kirigami.MessageType.Warning
+                visible: copies.length > 0
+                text: qsTr("Plasma is using copies of Perch's desktop parts from your home folder instead of the installed ones, so they may be out of date or not show. Delete these folders, then log out and in: %1").arg(copies.join(", "))
+                actions: Kirigami.Action {
+                    icon.name: "folder-open"
+                    text: qsTr("Open Folder")
+                    onTriggered: Qt.openUrlExternally(App.client.folderHolding(overridden.copies[0]))
+                }
+            }
+            Kirigami.InlineMessage {
                 Layout.fillWidth: true
                 position: Kirigami.InlineMessage.Position.Header
                 visible: App.settings.updateCheck && App.updates.available !== "" && App.updates.available !== App.settings.updateSkipped
@@ -700,6 +714,7 @@ Kirigami.ApplicationWindow {
             else if (name === "event") { if (App.connected) { root.openEventId(arg); root.showMain() } }
             else if (name === "review") reviewFetch.sendTo("GET", "/api/review/" + encodeURIComponent(arg), undefined)
             else if (name === "reviewed") App.client.markReviewed([arg])
+            else if (name === "dismiss") root.trayNotifications = Array.from(App.client.dismissNotifications(root.trayNotifications, arg))
             else if (name === "pause") root.pauseFor(parseInt(arg) || 0)
             else if (name === "resume") root.pausedUntilMs = 0
             else if (name === "popup") { if (App.cameras.indexOf(arg) >= 0) livePopup.popup.toggle(arg) }
