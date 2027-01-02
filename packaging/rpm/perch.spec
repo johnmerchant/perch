@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           perch
-Version:        %{!?perch_version:0.5.0}%{?perch_version}
+Version:        %{!?perch_version:0.5.1}%{?perch_version}
 Release:        1%{?dist}
 Summary:        Desktop client for the Frigate NVR
 License:        GPL-3.0-or-later
@@ -102,6 +102,9 @@ appstreamcli validate --no-net %{buildroot}%{_datadir}/metainfo/dev.johnmerchant
 %{_datadir}/icons/hicolor/*/apps/dev.johnmerchant.Perch*
 
 %changelog
+* Sat Jan 02 2027 John Merchant <john@johnmerchant.dev> - 0.5.1-1
+- Let the Flatpak's tray applet, widget and wallpaper work once copied to the desktop
+
 * Sat Jan 02 2027 John Merchant <john@johnmerchant.dev> - 0.5.0-1
 - Package Perch for ARM64
 - Build and run on FreeBSD 14 and 15

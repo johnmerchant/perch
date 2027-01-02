@@ -81,6 +81,13 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.5.1" date="2027-01-02">
+      <description>
+        <ul>
+          <li>The Flatpak's tray applet, widget and wallpaper work once copied to the desktop, as the install page shows.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.5.0" date="2027-01-02">
       <description>
         <ul>
