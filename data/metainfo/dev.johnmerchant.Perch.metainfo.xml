@@ -81,6 +81,13 @@
   </supports>
   <content_rating type="oars-1.1"/>
   <releases>
+    <release version="0.5.2" date="2027-01-02">
+      <description>
+        <ul>
+          <li>Perch says when Plasma uses copies of its tray applet, widget or wallpaper from your home folder instead of the installed ones, which could hide the tray icon.</li>
+        </ul>
+      </description>
+    </release>
     <release version="0.5.1" date="2027-01-02">
       <description>
         <ul>
