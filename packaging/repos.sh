@@ -186,6 +186,10 @@ Use <code>aarch64-linux</code> on ARM, and append a release tag such as <code>/$
 <pre><code>flatpak install $url/flatpak/dev.johnmerchant.Perch.flatpakref</code></pre>
 <p>Or add the repository: <code>flatpak remote-add perch $url/flatpak/perch.flatpakrepo</code>.
 Its runtime comes from Flathub.</p>
+<p>A Flatpak can't add to the Plasma desktop itself. For the tray applet, widget and wallpaper, copy them out of it,
+then log out and in. Do it again after an update that changes them:</p>
+<pre><code>mkdir -p ~/.local/share
+cp -r "\$(flatpak info --show-location dev.johnmerchant.Perch)/files/share/plasma" ~/.local/share/</code></pre>
 
 <h2>Debian and Ubuntu</h2>
 <p>For x86_64 (amd64) and ARM64.</p>

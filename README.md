@@ -48,7 +48,8 @@ Perch doesn't edit Frigate's configuration or manage its users.
 
 Add Perch's package repository to get updates with the rest of the system:
 [www.johnmerchant.dev/perch](https://www.johnmerchant.dev/perch/) says how for
-APT, dnf, zypper, pacman and Flatpak.
+APT, dnf, zypper, pacman and Flatpak. The Flatpak's tray applet, widget and
+wallpaper need one more command, given there.
 
 Or download a package from the
 [releases](https://github.com/johnmerchant/perch/releases). Each is signed with

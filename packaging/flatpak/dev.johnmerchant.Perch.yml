@@ -42,6 +42,7 @@ modules:
         CARGO_HOME: /run/build/perch/cargo
         CARGO_NET_OFFLINE: 'true'
         QMAKE: /usr/bin/qmake
+        PERCH_RUN_BY_PLASMASHELL: flatpak run --command=perch dev.johnmerchant.Perch
     build-commands:
       - cargo --offline build --release --locked
       - packaging/install.sh "" /app

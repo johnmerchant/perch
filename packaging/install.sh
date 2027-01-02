@@ -44,7 +44,8 @@ plasma_part() {
     copy_tree "$source_dir" "$part"
     copy_tree "$src/plasmoid/shared" "$part/contents/ui"
     absolute_as_plasmashell_may_lack_it_on_path=$prefix/bin/perch
-    sed -i.orig "s|\"@PERCH@\"|\"$absolute_as_plasmashell_may_lack_it_on_path\"|g" "$part/contents/ui/PerchApp.qml"
+    run_by_plasmashell=${PERCH_RUN_BY_PLASMASHELL:-$absolute_as_plasmashell_may_lack_it_on_path}
+    sed -i.orig "s|\"@PERCH@\"|\"$run_by_plasmashell\"|g" "$part/contents/ui/PerchApp.qml"
     rm "$part/contents/ui/PerchApp.qml.orig"
     if grep -rq '"@PERCH@"' "$part"; then
         echo "error: @PERCH@ left in $2" >&2
