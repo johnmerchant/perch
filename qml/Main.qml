@@ -714,6 +714,7 @@ Kirigami.ApplicationWindow {
             else if (name === "event") { if (App.connected) { root.openEventId(arg); root.showMain() } }
             else if (name === "review") reviewFetch.sendTo("GET", "/api/review/" + encodeURIComponent(arg), undefined)
             else if (name === "reviewed") App.client.markReviewed([arg])
+            else if (name === "dismiss") root.trayNotifications = Array.from(App.client.dismissNotifications(root.trayNotifications, arg))
             else if (name === "pause") root.pauseFor(parseInt(arg) || 0)
             else if (name === "resume") root.pausedUntilMs = 0
             else if (name === "popup") { if (App.cameras.indexOf(arg) >= 0) livePopup.popup.toggle(arg) }

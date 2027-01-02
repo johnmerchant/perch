@@ -31,6 +31,7 @@ pub const COMMANDS: &[&str] = &[
     "event",
     "review",
     "reviewed",
+    "dismiss",
     "pause",
     "resume",
     "popup",
@@ -41,13 +42,13 @@ pub const COMMANDS: &[&str] = &[
 static STARTED_FOR: Mutex<Option<(String, String)>> = Mutex::new(None);
 
 pub fn starts_perch(command: &str) -> bool {
-    command != "reviewed"
+    !matches!(command, "reviewed" | "dismiss")
 }
 
 pub fn in_background(command: &str) -> bool {
     matches!(
         command,
-        "reviewed" | "pause" | "resume" | "pausetoggle" | "popup"
+        "reviewed" | "dismiss" | "pause" | "resume" | "pausetoggle" | "popup"
     )
 }
 
@@ -307,6 +308,7 @@ mod tests {
     #[test]
     fn nothing_can_be_marked_reviewed_with_no_perch_running() {
         assert!(!starts_perch("reviewed"));
+        assert!(!starts_perch("dismiss"));
     }
 
     #[test]

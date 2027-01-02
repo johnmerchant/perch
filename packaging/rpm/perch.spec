@@ -104,6 +104,7 @@ appstreamcli validate --no-net %{buildroot}%{_datadir}/metainfo/dev.johnmerchant
 %changelog
 * Sat Jan 02 2027 John Merchant <john@johnmerchant.dev> - 0.5.2-1
 - Warn when copies of the Plasma parts in the home folder override the installed ones
+- Open the tray popup on Notifications when there are new ones, and let them all be dismissed
 
 * Sat Jan 02 2027 John Merchant <john@johnmerchant.dev> - 0.5.1-1
 - Let the Flatpak's tray applet, widget and wallpaper work once copied to the desktop

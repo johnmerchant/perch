@@ -70,6 +70,14 @@ pub mod qobject {
         fn tray_item(&self, review: &QVariant, thumb: &QString) -> QVariant;
 
         #[qinvokable]
+        #[cxx_name = "dismissNotifications"]
+        fn dismiss_notifications(
+            self: Pin<&mut Self>,
+            notifications: &QVariant,
+            newest_shown_ms: &QString,
+        ) -> QVariant;
+
+        #[qinvokable]
         #[cxx_name = "trayCameras"]
         fn tray_cameras(&self, cameras: &QStringList, quality: &QString) -> QVariant;
 
@@ -1614,6 +1622,19 @@ impl qobject::FrigateClient {
 
     pub fn tray_item(&self, review: &QVariant, thumb: &QString) -> QVariant {
         to_variant(&self.tray_value(&from_variant(review), &thumb.to_string()))
+    }
+
+    pub fn dismiss_notifications(
+        self: Pin<&mut Self>,
+        notifications: &QVariant,
+        newest_shown_ms: &QString,
+    ) -> QVariant {
+        let dismissal = tray::dismiss(
+            frigate::items(&from_variant(notifications)),
+            &newest_shown_ms.to_string(),
+        );
+        self.mark_reviewed(&string_list(dismissal.to_review));
+        to_variant(&Value::Array(dismissal.kept))
     }
 
     pub fn tray_cameras(&self, cameras: &QStringList, quality: &QString) -> QVariant {
