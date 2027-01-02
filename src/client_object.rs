@@ -303,6 +303,14 @@ pub mod qobject {
         fn system_settings_available(&self) -> bool;
 
         #[qinvokable]
+        #[cxx_name = "plasmaPartsOverridingTheInstalled"]
+        fn plasma_parts_overriding_the_installed(&self) -> QStringList;
+
+        #[qinvokable]
+        #[cxx_name = "folderHolding"]
+        fn folder_holding(&self, path: &QString) -> QUrl;
+
+        #[qinvokable]
         #[cxx_name = "lockScreenCameras"]
         fn lock_screen_cameras(
             &self,
@@ -2042,6 +2050,20 @@ impl qobject::FrigateClient {
 
     pub fn system_settings_available(&self) -> bool {
         desktop::system_settings()
+    }
+
+    pub fn plasma_parts_overriding_the_installed(&self) -> QStringList {
+        string_list(
+            desktop::plasma_parts_overriding_the_installed()
+                .iter()
+                .map(|part| part.display().to_string()),
+        )
+    }
+
+    pub fn folder_holding(&self, path: &QString) -> QUrl {
+        let path = PathBuf::from(path.to_string());
+        let folder = path.parent().unwrap_or(&path);
+        QUrl::from(&QString::from(&crate::urls::file_url(folder)))
     }
 
     pub fn lock_screen_available(&self) -> bool {
