@@ -145,6 +145,7 @@ EOF
 fi
 
 echo "== How to use them"
+newest_tag=$(basename "$newest")
 cat > "$out/index.html" <<EOF
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>Perch packages</title>
@@ -178,39 +179,54 @@ The Flatpak, APT and RPM repositories are for x86_64 and ARM64 (aarch64); Arch L
   };
 }</code></pre>
 <p>With home-manager, put <code>perch.packages.x86_64-linux.perch</code> in <code>home.packages</code> instead.
-Use <code>aarch64-linux</code> on ARM, and append a release tag such as <code>/v0.4.4</code> to pin one.</p>
+Use <code>aarch64-linux</code> on ARM, and append a release tag such as <code>/$newest_tag</code> to pin one.</p>
 
 <h2>Flatpak</h2>
+<p>For x86_64 and ARM64.</p>
 <pre><code>flatpak install $url/flatpak/dev.johnmerchant.Perch.flatpakref</code></pre>
 <p>Or add the repository: <code>flatpak remote-add perch $url/flatpak/perch.flatpakrepo</code>.
 Its runtime comes from Flathub.</p>
 
 <h2>Debian and Ubuntu</h2>
+<p>For x86_64 (amd64) and ARM64.</p>
 <pre><code>curl -fsSL $url/perch-release-key.asc | sudo gpg --dearmor -o /usr/share/keyrings/perch.gpg
 echo "deb [signed-by=/usr/share/keyrings/perch.gpg] $url/apt SUITE main" | sudo tee /etc/apt/sources.list.d/perch.list
 sudo apt update &amp;&amp; sudo apt install perch</code></pre>
 <p>SUITE is one of: $(echo $suites | sed 's/ /, /g').</p>
 
 <h2>Fedora</h2>
+<p>For x86_64 and ARM64 (aarch64).</p>
 <pre><code>sudo dnf config-manager addrepo --from-repofile=$url/rpm/perch-fc44.repo
 sudo dnf install perch</code></pre>
 <p>Use <code>fc45</code> on Fedora 45.</p>
 
 <h2>AlmaLinux, Rocky Linux and RHEL 10</h2>
+<p>For x86_64 and ARM64 (aarch64).</p>
 <pre><code>sudo dnf install epel-release   # on RHEL: the EPEL release RPM from Fedora
 sudo dnf config-manager --add-repo $url/rpm/perch-el10.repo
 sudo dnf install perch</code></pre>
 
 <h2>openSUSE</h2>
+<p>For x86_64 and ARM64 (aarch64).</p>
 <pre><code>sudo zypper addrepo $url/rpm/perch-tw.repo
 sudo zypper install perch</code></pre>
 <p>Use <code>lp160</code> or <code>lp161</code> on Leap 16.0 or 16.1.</p>
 
 <h2>Arch Linux</h2>
+<p>For x86_64 only.</p>
 <pre><code>curl -fsSL $url/perch-release-key.asc | sudo pacman-key --add -
 sudo pacman-key --lsign-key $fpr
 printf '[perch]\nServer = $url/arch/\$arch\n' | sudo tee -a /etc/pacman.conf
 sudo pacman -Sy perch</code></pre>
+
+<h2>FreeBSD</h2>
+<p>There is no package repository for FreeBSD yet, but Perch builds on FreeBSD 14 and 15 (tested on x86_64). As root:</p>
+<pre><code>pkg install git
+git clone --branch $newest_tag https://github.com/johnmerchant/perch
+cd perch
+sh packaging/freebsd/build.sh</code></pre>
+<p>This installs what Perch needs with <code>pkg</code>, builds and tests it, then installs it as a package, which is also left in
+<code>dist</code>. To update, build a newer release the same way. Gamepads do not work on FreeBSD yet.</p>
 </body></html>
 EOF
 echo "Repositories in $out"
